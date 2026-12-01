@@ -77,10 +77,10 @@ function ResetPasswordContent() {
             </div>
             <div className="space-y-1">
               <h1 className="text-2xl md:text-[26px] font-extrabold tracking-tight text-[var(--text-color)] leading-tight">
-                Set a new password
+                ตั้งรหัสผ่านใหม่
               </h1>
               <p className="text-gray-500 font-medium">
-                Your new password must be at least 8 characters long.
+                รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัวอักษร
               </p>
             </div>
           </div>
@@ -88,7 +88,7 @@ function ResetPasswordContent() {
           <form onSubmit={handleSubmit} className="space-y-5">
             <div className="space-y-2 relative">
               <label htmlFor="password" className="block text-sm font-semibold text-gray-700 ml-1">
-                New Password
+                รหัสผ่านใหม่
               </label>
               <input
                 id="password"
@@ -104,7 +104,7 @@ function ResetPasswordContent() {
                 type="button"
                 onClick={() => setShowPassword((value) => !value)}
                 className="absolute right-4 top-[44px] text-gray-400 hover:text-gray-600"
-                aria-label="toggle password"
+                aria-label="แสดงหรือซ่อนรหัสผ่าน"
               >
                 {showPassword ? <FaEye /> : <FaEyeSlash />}
               </button>
@@ -112,7 +112,7 @@ function ResetPasswordContent() {
 
             <div className="space-y-2 relative">
               <label htmlFor="confirmPassword" className="block text-sm font-semibold text-gray-700 ml-1">
-                Confirm New Password
+                ยืนยันรหัสผ่านใหม่
               </label>
               <input
                 id="confirmPassword"
@@ -128,7 +128,7 @@ function ResetPasswordContent() {
                 type="button"
                 onClick={() => setShowConfirmPassword((value) => !value)}
                 className="absolute right-4 top-[44px] text-gray-400 hover:text-gray-600"
-                aria-label="toggle confirm password"
+                aria-label="แสดงหรือซ่อนรหัสผ่านที่ยืนยัน"
               >
                 {showConfirmPassword ? <FaEye /> : <FaEyeSlash />}
               </button>
@@ -146,13 +146,13 @@ function ResetPasswordContent() {
                   : 'shadow-orange-200 hover:shadow-orange-300 hover:-translate-y-0.5 active:scale-[0.98] bg-[linear-gradient(135deg,#fb8c00_0%,#e65100_100%)]'
               }`}
             >
-              {loading ? 'กำลังบันทึกรหัสผ่าน...' : 'Save New Password'}
+              {loading ? 'กำลังบันทึกรหัสผ่าน...' : 'บันทึกรหัสผ่านใหม่'}
             </button>
           </form>
 
           <div className="text-center text-sm text-gray-500 font-medium">
             <Link href="/login" className="text-[#fb8c00] font-bold hover:text-[#e65100] transition-colors">
-              Back to Sign In
+              กลับไปเข้าสู่ระบบ
             </Link>
           </div>
         </div>

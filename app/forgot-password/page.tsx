@@ -53,10 +53,10 @@ export default function ForgotPasswordPage() {
             </div>
             <div className="space-y-1">
               <h1 className="text-2xl md:text-[26px] font-extrabold tracking-tight text-[var(--text-color)] leading-tight">
-                Forgot your password?
+                ลืมรหัสผ่าน?
               </h1>
               <p className="text-gray-500 font-medium">
-                Enter your email and we&apos;ll send you a reset link.
+                กรอกอีเมลของคุณ แล้วเราจะส่งลิงก์ตั้งรหัสผ่านใหม่ไปให้
               </p>
             </div>
           </div>
@@ -64,7 +64,7 @@ export default function ForgotPasswordPage() {
           <form onSubmit={handleSubmit} className="space-y-5">
             <div className="space-y-2">
               <label htmlFor="email" className="block text-sm font-semibold text-gray-700 ml-1">
-                Email Address
+                อีเมล
               </label>
               <input
                 id="email"
@@ -89,14 +89,14 @@ export default function ForgotPasswordPage() {
                   : 'shadow-orange-200 hover:shadow-orange-300 hover:-translate-y-0.5 active:scale-[0.98] bg-[linear-gradient(135deg,#fb8c00_0%,#e65100_100%)]'
               }`}
             >
-              {loading ? 'กำลังส่งลิงก์...' : 'Send Reset Link'}
+              {loading ? 'กำลังส่งลิงก์...' : 'ส่งลิงก์ตั้งรหัสผ่านใหม่'}
             </button>
           </form>
 
           <div className="text-center text-sm text-gray-500 font-medium">
-            Remembered your password?
+            จำรหัสผ่านได้แล้ว?
             <Link href="/login" className="ml-1 text-[#fb8c00] font-bold hover:text-[#e65100] transition-colors">
-              Back to Sign In
+              กลับไปเข้าสู่ระบบ
             </Link>
           </div>
         </div>

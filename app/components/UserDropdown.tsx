@@ -175,23 +175,24 @@ function UserMenuBody({
   );
 }
 
+const PUBLIC_PATHS = ['/', '/login', '/register', '/forgot-password', '/reset-password'];
+
 export default function UserDropdown() {
   const { data: session, status } = useSession();
   const pathname = usePathname();
   const router = useRouter();
 
+  // Pages a visitor may open without signing in. Without this check a fresh
+  // load of /register or of the emailed /reset-password link bounced to /login.
+  const isPublicPage = PUBLIC_PATHS.includes(pathname);
+
   useEffect(() => {
-    if (status === 'unauthenticated') router.push('/login');
-  }, [status, router]);
+    if (status === 'unauthenticated' && !isPublicPage) router.push('/login');
+  }, [status, router, isPublicPage]);
 
   if (status === 'loading') return null;
 
-  if (
-    pathname === '/' ||
-    pathname === '/login' ||
-    pathname === '/register' ||
-    !session?.user
-  ) {
+  if (isPublicPage || !session?.user) {
     return null;
   }
 
