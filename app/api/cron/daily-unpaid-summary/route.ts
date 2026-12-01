@@ -106,7 +106,9 @@ export async function GET(req: Request) {
     const userId = s.userId as mongoose.Types.ObjectId;
 
     // bills ที่ user นี้ยัง unpaid
+    // Published bills only: nobody owes anything on a draft yet.
     const bills = await Bill.find({
+      stage: { $ne: 'draft' },
       participants: { $elemMatch: { userId, paymentStatus: 'unpaid' } },
     })
       .select('title participants createdAt')

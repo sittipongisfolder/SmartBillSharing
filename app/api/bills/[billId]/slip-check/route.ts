@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import type { Session } from "next-auth";
 import { authOptions } from "@/lib/authOptions";
 import { connectMongoDB } from "@/lib/mongodb";
+import { maskedMatch } from "@/lib/slipMatch";
 import Bill from "@/models/bill";
 import Guest from "@/models/guest";
 import GuestAccessLink from "@/models/guestAccessLink";
@@ -194,28 +195,7 @@ function hashGuestAccessToken(rawToken: string): string {
   return createHash("sha256").update(rawToken.trim()).digest("hex");
 }
 
-/** mask match: 086xxx7894 / xxx-x-x3109-x */
-function maskedMatch(maskedRaw: string, plainRaw: string): boolean {
-  const masked = (maskedRaw ?? "").toLowerCase().replace(/[^0-9x]/g, "");
-  const plain = digitsOnly(plainRaw);
-
-  if (!masked || !plain) return false;
-
-  if (masked.length === plain.length) {
-    if (!masked.includes("x")) return masked === plain;
-    const re = new RegExp("^" + masked.replace(/x/g, "\\d") + "$");
-    return re.test(plain);
-  }
-
-  const firstX = masked.indexOf("x");
-  const lastX = masked.lastIndexOf("x");
-  const prefix = firstX === -1 ? masked : masked.slice(0, firstX);
-  const suffix = lastX === -1 ? "" : masked.slice(lastX + 1);
-
-  const prefixOk = prefix ? plain.startsWith(prefix) : true;
-  const suffixOk = suffix ? plain.endsWith(suffix) : true;
-  return prefixOk && suffixOk;
-}
+// The receiver match (086xxx7894 / xxx-x-x3109-x) lives in lib/slipMatch.ts.
 
 function normalizeName(s: string) {
   return s.replace(/\s+/g, "").toLowerCase();
@@ -419,7 +399,11 @@ async function findDuplicateSlipReference(
   reference: string,
 ): Promise<DupHit | null> {
   const doc = await Bill.findOne(
-    { participants: { $elemMatch: { "slipInfo.reference": reference } } },
+    {
+      participants: {
+        $elemMatch: { "slipInfo.reference": reference, "slipInfo.verified": true },
+      },
+    },
     { _id: 1, participants: 1 },
   ).lean();
 
@@ -430,12 +414,13 @@ async function findDuplicateSlipReference(
     participants?: Array<{
       userId?: IdLike;
       guestId?: IdLike;
-      slipInfo?: { reference?: string };
+      slipInfo?: { reference?: string; verified?: boolean };
     }>;
   };
 
   const hit = (d.participants ?? []).find(
-    (p) => (p.slipInfo?.reference ?? "") === reference,
+    (p) =>
+      (p.slipInfo?.reference ?? "") === reference && p.slipInfo?.verified === true,
   );
 
   return {
@@ -542,6 +527,19 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
       return NextResponse.json<SlipCheckResponse>(
         { ok: false, message: "Bill not found" },
         { status: 404 },
+      );
+    }
+
+    // No payment on a draft: its total and shares can still change before the
+    // owner publishes it, and an unpublished draft is deleted after 24 hours.
+    if ((billDoc as unknown as { stage?: string }).stage === "draft") {
+      return NextResponse.json<SlipCheckResponse>(
+        {
+          ok: false,
+          message:
+            "บิลนี้ยังเป็นฉบับร่าง เจ้าของบิลยังไม่ได้ยืนยันยอด กรุณาเก็บสลิปไว้ แล้วแนบอีกครั้งหลังเจ้าของบิลเปิดบิล",
+        },
+        { status: 409 },
       );
     }
 
