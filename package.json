@@ -23,7 +23,7 @@
     "mongoose": "^7.6.3",
     "next": "^15.3.2",
     "next-auth": "^4.24.11",
-    "nodemailer": "^7.0.13",
+    "nodemailer": "^10.6.2",
     "promptpay-qr": "^0.5.0",
     "qrcode": "^1.5.4",
     "react": "^19.1.0",
@@ -35,7 +35,7 @@
     "@tailwindcss/postcss": "^4",
     "@types/bcryptjs": "^2.4.6",
     "@types/jsonwebtoken": "^9.0.9",
-    "@types/node": "^20",
+    "@types/node": "^22.20.7",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
@@ -45,6 +45,6 @@
     "postcss": "^8.5.5",
     "tailwindcss": "^4.1.9",
     "typescript": "^5",
-    "vitest": "^3.2.7"
+    "vitest": "^5.1.2"
   }
 }
