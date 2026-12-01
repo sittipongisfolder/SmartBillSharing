@@ -1,5 +1,6 @@
 // app/api/cron/daily-unpaid-summary/route.ts
 import { NextResponse } from 'next/server';
+import { createHash, timingSafeEqual } from 'crypto';
 import mongoose from 'mongoose';
 import { connectMongoDB } from '@/lib/mongodb';
 import Bill from '@/models/bill';
@@ -49,14 +50,22 @@ function extractBearerToken(req: Request): string {
   return auth.slice(7).trim();
 }
 
+// Compares in constant time, so the response time does not reveal the secret.
+function secretsMatch(given: string, expected: string): boolean {
+  const a = createHash('sha256').update(given).digest();
+  const b = createHash('sha256').update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
 export async function GET(req: Request) {
-  // กันยิงมั่วด้วย secret (ถ้าอยากใช้)
+  // กันยิงมั่วด้วย secret
   const url = new URL(req.url);
   const secretFromQuery = url.searchParams.get('secret') ?? '';
   const secretFromHeader = extractBearerToken(req);
   const secret = secretFromQuery || secretFromHeader;
   const expected = process.env.CRON_SECRET ?? '';
-  if (expected && secret !== expected) {
+  // Closed when the secret is not configured: an unset variable must not open the route.
+  if (!expected || !secretsMatch(secret, expected)) {
     return NextResponse.json({ ok: false, message: 'Forbidden' } satisfies Res, { status: 403 });
   }
 

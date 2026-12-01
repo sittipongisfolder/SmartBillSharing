@@ -121,9 +121,10 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const targetUserId = isTargetUser ? String(body.userId) : '';
     const targetGuestId = typeof body.guestId === 'string' && body.guestId.length > 0 ? String(body.guestId) : '';
 
-    const isSelf = isTargetUser ? sessionUserId === targetUserId : false;
-
-    if (!isOwner && !isSelf) {
+    // Only the bill owner may set a payment status by hand (for example cash).
+    // A participant pays through the slip check, which verifies the slip itself;
+    // letting them call this would let anyone mark themselves, or a guest, paid.
+    if (!isOwner) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 

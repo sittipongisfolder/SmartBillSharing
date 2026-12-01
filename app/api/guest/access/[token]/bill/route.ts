@@ -262,7 +262,8 @@ export async function GET(
           name: participant.name,
           amount: Number(participant.amount ?? 0),
           paymentStatus: participant.paymentStatus ?? 'unpaid',
-          slipInfo: participant.slipInfo ?? null,
+          // A guest sees only their own slip, as a registered participant does.
+          slipInfo: index === participantIndex ? participant.slipInfo ?? null : null,
           canUploadSlip: index === participantIndex && participant.paymentStatus !== 'paid',
         })),
       },

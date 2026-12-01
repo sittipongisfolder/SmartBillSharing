@@ -5,6 +5,7 @@ import { authOptions } from "@/lib/authOptions";
 import Bill from "@/models/bill";
 import { connectMongoDB } from "@/lib/mongodb";
 import { notifyBillAddedYou, notifyBillCreatedOwner } from "@/lib/notify";
+import { redactSlipsForViewer } from "@/lib/billAccess";
 
 type ParticipantPaymentStatus = "unpaid" | "paid";
 type BillStatus = "unpaid" | "pending" | "paid";
@@ -91,11 +92,24 @@ function getCreatedById(createdBy: unknown): string {
   return toIdString(createdBy);
 }
 
+// The caller's own bills only: the ones they created or take part in.
 export async function GET() {
   try {
+    const session = await getServerSession(authOptions);
+    const sessionUserId = (session?.user as { id?: string } | undefined)?.id ?? "";
+
+    if (!mongoose.Types.ObjectId.isValid(sessionUserId)) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     await connectMongoDB();
 
-    const bills = await Bill.find({ stage: { $ne: "draft" } })
+    const me = new mongoose.Types.ObjectId(sessionUserId);
+
+    const bills = await Bill.find({
+      stage: { $ne: "draft" },
+      $or: [{ createdBy: me }, { "participants.userId": me }],
+    })
       .populate("createdBy", "name email")
       .populate("participants.userId", "name email")
       .sort({ createdAt: -1 })
@@ -116,10 +130,13 @@ export async function GET() {
         createdById,
       );
 
-      return {
-        ...b,
-        billStatus: bill.billStatus ?? fallbackStatus,
-      };
+      return redactSlipsForViewer(
+        {
+          ...(b as { createdBy?: unknown; participants?: Array<{ userId?: unknown; slipInfo?: unknown }> }),
+          billStatus: bill.billStatus ?? fallbackStatus,
+        },
+        sessionUserId,
+      );
     });
 
     return NextResponse.json({ bills: mapped }, { status: 200 });

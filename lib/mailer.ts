@@ -37,7 +37,11 @@ async function sendMail(options: MailOptions) {
 
   if (!smtpConfig) {
     console.warn('SMTP is not configured. Email was not sent.');
-    console.info(`Password reset email preview for ${options.to}:\n${options.text}`);
+    // The preview holds the reset link, which is a credential: print it for
+    // local development only, never into a deployment's logs.
+    if (process.env.NODE_ENV !== 'production') {
+      console.info(`Password reset email preview for ${options.to}:\n${options.text}`);
+    }
     return { delivered: false };
   }
 
