@@ -12,12 +12,18 @@ if (dirty) {
 }
 
 const head = execSync("git rev-parse --short HEAD", { encoding: "utf8" }).trim();
-const jobs = ["lint", "typecheck", "test", "build"];
+// "deps" resolves the dependency tree strictly, as a fresh install on the host
+// does. The local npm only warns about a peer-dependency conflict and installs
+// anyway; Vercel's install stops on it.
+const commands = {
+  deps: "npm install --dry-run --ignore-scripts --strict-peer-deps",
+};
+const jobs = ["deps", "lint", "typecheck", "test", "build"];
 const results = [];
 for (const job of jobs) {
   console.log(`\n=== ${job} ===`);
   try {
-    run(`npm run ${job}`);
+    run(commands[job] ?? `npm run ${job}`);
     results.push(`${job}: passed`);
   } catch {
     results.push(`${job}: FAILED`);

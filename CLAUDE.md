@@ -12,7 +12,7 @@ TypeScript, NextAuth, Mongoose on MongoDB, deployed on Vercel.
 | Lint | `npm run lint` |
 | Typecheck | `npm run typecheck` |
 | Unit tests | `npm test` (Vitest; one file: `npx vitest run lib/billStatus.test.ts`) |
-| Full check | `npm run ci:local` (lint, typecheck, test, build on the committed state; run it before every push) |
+| Full check | `npm run ci:local` (strict dependency resolution, lint, typecheck, test, build on the committed state; run it before every push) |
 
 Tests sit next to the code they test as `*.test.ts` and import with the
 `@/` alias, as the app does.
