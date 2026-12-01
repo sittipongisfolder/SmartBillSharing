@@ -9,6 +9,8 @@ import { ImageZoomModal } from '@/components/ImageZoomModal';
 import { useOcrPreview } from '@/lib/useOcrPreview';
 import { AddParticipantDropdown } from '@/components/AddParticipantDropdown';
 import Image from 'next/image';
+import MoneyInput from '@/components/MoneyInput';
+import { splitEqually } from '@/lib/money';
 
 
 interface User {
@@ -737,17 +739,8 @@ function CreateBillPageInner() {
     const total = typeof totalPrice === 'number' && totalPrice > 0 ? money(totalPrice) : 0;
     if (total <= 0 || selectedCount <= 0) return [] as number[];
 
-    const base = money(total / selectedCount);
-    const amounts = Array.from({ length: selectedCount }, () => base);
-    const sum = money(amounts.reduce((s, v) => s + v, 0));
-    const diff = money(total - sum);
-
-    if (diff !== 0) {
-      const last = amounts.length - 1;
-      amounts[last] = money(amounts[last] + diff);
-    }
-
-    return amounts;
+    // Same split as the server, so the preview equals what is stored.
+    return splitEqually(total, selectedCount);
   }, [totalPrice, selectedCount]);
 
   useEffect(() => {
@@ -1626,13 +1619,13 @@ function CreateBillPageInner() {
           </div>
 
           <div className="mb-6">
-            <label className="block mb-1 text-sm text-gray-600">ยอดรวมทั้งหมด</label>
-            <input
-              type="text"
-              inputMode="decimal"
+            <label htmlFor="bill-total" className="block mb-1 text-sm text-gray-600">ยอดรวมทั้งหมด</label>
+            <MoneyInput
+              id="bill-total"
               className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
               placeholder="0.00"
-              value={totalPrice === '' ? '' : money(totalPrice).toFixed(2)}
+              value={totalPrice === '' ? '' : money(totalPrice)}
+              normalize={normalizeMoneyInput}
               onChange={handleAmountChange}
             />
           </div>

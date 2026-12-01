@@ -5,6 +5,7 @@ import { authOptions } from "@/lib/authOptions";
 import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
 import User from "@/models/user";
+import { splitEqually } from "@/lib/money";
 import { notifyBillAddedYou, notifyBillCreatedOwner } from "@/lib/notify";
 
 type SplitType = "equal" | "percentage" | "personal";
@@ -491,22 +492,12 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 
     if (nextSplitType === "equal") {
       const count = finalParticipants.length;
-      const share = count > 0 ? money(effectiveTotal / count) : 0;
+      const shares = splitEqually(effectiveTotal, count);
 
-      finalParticipants = finalParticipants.map((p, index) => {
-        if (index === count - 1) {
-          const subtotal = money(share * (count - 1));
-          return {
-            ...p,
-            amount: money(effectiveTotal - subtotal),
-          };
-        }
-
-        return {
+        finalParticipants = finalParticipants.map((p, index) => ({
           ...p,
-          amount: share,
-        };
-      });
+          amount: shares[index] ?? 0,
+        }));
     }
 
     // ✅ owner paid เสมอ

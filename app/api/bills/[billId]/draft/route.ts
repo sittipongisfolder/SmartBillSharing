@@ -5,6 +5,7 @@ import { authOptions } from "@/lib/authOptions";
 import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
 import User from "@/models/user";
+import { splitEqually } from "@/lib/money";
 
 type SplitType = "equal" | "percentage" | "personal";
 type ParticipantKind = "user" | "guest_placeholder" | "guest";
@@ -454,22 +455,12 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       const count = finalParticipants.length;
 
       if (count > 0) {
-        const share = money(effectiveTotal / count);
+        const shares = splitEqually(effectiveTotal, count);
 
-        finalParticipants = finalParticipants.map((p, index) => {
-          if (index === count - 1) {
-            const subtotal = money(share * (count - 1));
-            return {
-              ...p,
-              amount: money(effectiveTotal - subtotal),
-            };
-          }
-
-          return {
-            ...p,
-            amount: share,
-          };
-        });
+        finalParticipants = finalParticipants.map((p, index) => ({
+          ...p,
+          amount: shares[index] ?? 0,
+        }));
       }
     }
 

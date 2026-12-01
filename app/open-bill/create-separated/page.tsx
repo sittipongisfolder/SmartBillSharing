@@ -10,6 +10,7 @@ import { ImageZoomModal } from '@/components/ImageZoomModal';
 import { useOcrPreview } from '@/lib/useOcrPreview';
 import { AddParticipantDropdown } from '@/components/AddParticipantDropdown';
 import Image from 'next/image';
+import MoneyInput from '@/components/MoneyInput';
 
 interface User {
   _id: string;
@@ -536,7 +537,9 @@ function CreateBillPersonalPageInner() {
     });
 
     const sumAmt = money(perParticipant.reduce((s, p) => s + p.amount, 0));
-    const diff = money(total - sumAmt);
+    const rawDiff = round2(total - sumAmt);
+    const isRoundingOnly = Math.abs(rawDiff) <= perParticipant.length * 0.01 + 1e-9;
+    const diff = rawDiff < 0 && !isRoundingOnly ? 0 : rawDiff;
 
     if (perParticipant.length > 0 && diff !== 0) {
       perParticipant[perParticipant.length - 1] = {
@@ -1880,13 +1883,13 @@ function CreateBillPersonalPageInner() {
           </div>
 
           <div className="mb-6">
-            <label className="block mb-1 text-sm text-gray-600">ยอดรวมทั้งหมด</label>
-            <input
-              type="text"
-              inputMode="decimal"
+            <label htmlFor="bill-total" className="block mb-1 text-sm text-gray-600">ยอดรวมทั้งหมด</label>
+            <MoneyInput
+              id="bill-total"
               className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
               placeholder="0.00"
-              value={totalPrice === '' ? '' : money(totalPrice).toFixed(2)}
+              value={totalPrice === '' ? '' : money(totalPrice)}
+              normalize={normalizeMoneyInput}
               onChange={handleAmountChange}
             />
           </div>
