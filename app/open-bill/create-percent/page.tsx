@@ -1368,7 +1368,7 @@ function CreatePercentPageInner() {
           pctMode: (p.pctMode ?? 'percent') as PercentMode,
         }));
 
-      if (!title.trim()) return alert('กรุณากรอก Bill Title');
+      if (!title.trim()) return alert('กรุณากรอกชื่อบิล');
       if (cleanedItems.length === 0) return alert('กรุณาเพิ่มรายการอาหารอย่างน้อย 1 รายการ');
       if (cleanedParticipantsBase.length === 0) return alert('กรุณาเลือก Participants อย่างน้อย 1 คน');
       if (cleanedParticipantsBase.length <= 1) {

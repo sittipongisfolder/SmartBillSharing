@@ -387,7 +387,7 @@ export default function PaySlipClient({ billId, forcedGuestAccessToken }: { bill
   async function onSubmit() {
     if (!file) return;
     if (isAlreadyPaid) {
-      setResult({ ok: false, message: 'Guest นี้ได้ทำการจ่ายแล้ว' });
+      setResult({ ok: false, message: 'รายการนี้ชำระเงินแล้ว' });
       return;
     }
 
@@ -789,9 +789,9 @@ export default function PaySlipClient({ billId, forcedGuestAccessToken }: { bill
 
             <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-end gap-3">
               <p className="text-xs sm:text-sm text-black text-center sm:text-left">
-                * สลีปจากธนาคารกรุงเทพ
+                * สลิปจากธนาคารกรุงเทพ
                 <span className="font-bold text-red-500">กรุณารอ 7 นาที</span>
-                {' '}และสลีปจากธนาคารไทยพาณิชย์
+                {' '}และสลิปจากธนาคารไทยพาณิชย์
                 <span className="font-bold text-red-500">กรุณารอ 2 นาทีก่อนแนบสลิปตรวจสอบ</span>
               </p>
 

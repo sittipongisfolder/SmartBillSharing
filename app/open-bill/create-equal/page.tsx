@@ -444,18 +444,15 @@ function CreateBillPageInner() {
             ? parsed.raw_text.trim()
             : '';
 
-        console.log('[DEBUG] OCR response received, opening preview modal');
 
         // ✅ Create image preview from file (using URL.createObjectURL for speed)
         const imagePreviewUrl = URL.createObjectURL(compressed);
 
         // ✅ Display preview in upload area immediately
         setSelectedImagePreview(imagePreviewUrl);
-        console.log('[DEBUG] Image preview set:', imagePreviewUrl);
 
         // ✅ Map OCR items
         const mappedItems = Array.isArray(parsed.items) ? parsed.items : [];
-        console.log('[DEBUG] Mapped items:', mappedItems.length);
 
         // ✅ Open preview modal with all data
         ocrPreview.openPreview(
@@ -473,7 +470,6 @@ function CreateBillPageInner() {
 
         // ✅ Store the file for later upload if user accepts
         setOcrImageFile(compressed);
-        console.log('[DEBUG] OCR preview modal opened and image file stored');
       } finally {
         clearTimeout(timeoutId);
       }
@@ -868,7 +864,7 @@ function CreateBillPageInner() {
     const payload = buildDraftPayload();
 
     if (!payload.title.trim()) {
-      throw new Error('กรุณากรอก Bill Title');
+      throw new Error('กรุณากรอกชื่อบิล');
     }
     if (payload.items.length === 0) {
       throw new Error('กรุณาเพิ่มรายการอาหารอย่างน้อย 1 รายการ');

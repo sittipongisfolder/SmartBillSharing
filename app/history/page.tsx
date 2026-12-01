@@ -5,6 +5,8 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, Fragment, Dispatch, SetStateAction } from 'react';
 import { useSession } from 'next-auth/react';
 import Link from 'next/link';
+import { formatBaht } from '@/lib/money';
+import { splitTypeLabel } from '@/lib/labels';
 import { useSearchParams } from 'next/navigation';
 import {
   ChevronDownIcon,
@@ -112,7 +114,7 @@ function formatDateTimeTH(iso: string): string {
 
 function formatMoneyTHB(n: number): string {
   if (!Number.isFinite(n)) return '-';
-  return `${n.toLocaleString('th-TH', { maximumFractionDigits: 2 })} บาท`;
+  return formatBaht(n);
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -218,7 +220,7 @@ function BillExpandedContent({
             <span className="text-gray-500">ชื่อบิล:</span> {detail.title}
           </div>
           <div>
-            <span className="text-gray-500">ประเภทการแบ่ง:</span> {String(detail.splitType)}
+            <span className="text-gray-500">ประเภทการแบ่ง:</span> {splitTypeLabel(detail.splitType)}
           </div>
           <div>
             <span className="text-gray-500">ยอดรวม:</span> {formatMoneyTHB(detail.totalPrice)}
@@ -579,7 +581,7 @@ function EditBillModal({
         <div className="flex items-center justify-between px-5 py-4 border-b">
           <div>
             <div className="text-lg font-bold text-gray-800">แก้ไขบิล</div>
-            <div className="text-xs text-gray-500">แก้ Title / Items / Participants / Description</div>
+            <div className="text-xs text-gray-500">แก้ชื่อบิล รายการ ผู้ร่วมบิล และรายละเอียด</div>
           </div>
           <button onClick={onClose} className="p-2 rounded-xl hover:bg-gray-100">
             <XMarkIcon className="h-5 w-5 text-gray-600" />
@@ -598,7 +600,7 @@ function EditBillModal({
 
           <div className="border rounded-2xl p-4">
             <div className="flex items-center justify-between mb-3">
-              <div className="font-semibold text-gray-800">Items</div>
+              <div className="font-semibold text-gray-800">รายการ</div>
               <button
                 type="button"
                 onClick={() => setDraft({ ...draft, items: [...draft.items, { items: '', price: '' }] })}
@@ -656,7 +658,7 @@ function EditBillModal({
 
           <div className="border rounded-2xl p-4">
             <div className="flex items-center justify-between mb-3">
-              <div className="font-semibold text-gray-800">Participants</div>
+              <div className="font-semibold text-gray-800">ผู้ร่วมบิล</div>
 
               {!hasGuestParticipants && !isPersonalSplit ? (
                 <button
@@ -770,7 +772,7 @@ function EditBillModal({
           </div>
 
           <div>
-            <label className="block text-sm text-gray-600 mb-1">Description</label>
+            <label className="block text-sm text-gray-600 mb-1">รายละเอียดเพิ่มเติม</label>
             <textarea
               value={draft.description}
               onChange={(e) => setDraft({ ...draft, description: e.target.value })}
@@ -1151,7 +1153,7 @@ function HistoryPageContent() {
               <div className="mb-2 flex items-center gap-2">
                 <span className="text-xs text-gray-600">สถานะตรวจสอบ:</span>
                 <span className={`text-xs font-semibold ${slipModal.verified ? 'text-green-700' : 'text-red-600'}`}>
-                  {slipModal.verified ? 'Verified' : 'Not verified'}
+                  {slipModal.verified ? 'ตรวจสอบแล้ว' : 'ยังไม่ผ่านการตรวจสอบ'}
                 </span>
               </div>
 
@@ -1638,11 +1640,11 @@ function HistoryPageContent() {
           {/* Footer / Pagination */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-4 sm:px-5 py-4 text-sm text-gray-600 border-t">
             <div className="text-center sm:text-left">
-              Showing{' '}
+              แสดง{' '}
               <span className="font-semibold">
                 {filtered.length === 0 ? 0 : (page - 1) * pageSize + 1}-{Math.min(page * pageSize, filtered.length)}
               </span>{' '}
-              of <span className="font-semibold">{filtered.length}</span> results
+              จาก <span className="font-semibold">{filtered.length}</span> รายการ
             </div>
 
             <div className="flex items-center justify-center gap-2">
@@ -1652,7 +1654,7 @@ function HistoryPageContent() {
                 disabled={page <= 1}
                 className="px-3 py-2 rounded-xl border bg-white disabled:opacity-50 hover:bg-gray-50 transition min-w-20"
               >
-                Previous
+                ก่อนหน้า
               </button>
 
               <div className="px-3 py-2 rounded-xl bg-[#fb8c00] text-white font-semibold">{page}</div>
@@ -1663,16 +1665,12 @@ function HistoryPageContent() {
                 disabled={page >= totalPages}
                 className="px-3 py-2 rounded-xl border bg-white disabled:opacity-50 hover:bg-gray-50 transition min-w-20"
               >
-                Next
+                ถัดไป
               </button>
             </div>
           </div>
         </div>
 
-        <p className="text-xs text-gray-500 mt-4">
-          * ลูกบิลอ้างอิงจาก <code className="px-1 bg-gray-100 rounded">participants[].paymentStatus</code> ของ “ตัวเอง” / หัวบิลอ้างอิง{' '}
-          <code className="px-1 bg-gray-100 rounded">billStatus</code> (Hybrid: ไม่นับหัวบิล)
-        </p>
       </div>
     </div>
   );

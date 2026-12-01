@@ -4,6 +4,8 @@ import GuestAccessLink from '@/models/guestAccessLink';
 import Bill from '@/models/bill';
 import { hashToken } from '@/lib/tokens';
 import GuestAccessClient from './GuestAccessClient';
+import { formatBaht } from '@/lib/money';
+import { paymentStatusLabel, splitTypeLabel } from '@/lib/labels';
 
 export const runtime = 'nodejs';
 
@@ -125,13 +127,13 @@ export default async function GuestAccessPage({
           <div className="rounded-2xl bg-[#f5f5f5] p-4">
             <p className="text-sm text-gray-500">ยอดของฉัน</p>
             <p className="mt-1 text-2xl font-bold text-[#4a4a4a]">
-              ฿{myAmount.toFixed(2)}
+              {formatBaht(myAmount)}
             </p>
           </div>
 
           <div className="rounded-2xl bg-[#f5f5f5] p-4">
             <p className="text-sm text-gray-500">สถานะของฉัน</p>
-            <p className="mt-1 text-2xl font-bold text-[#4a4a4a]">{myStatus}</p>
+            <p className="mt-1 text-2xl font-bold text-[#4a4a4a]">{paymentStatusLabel(myStatus)}</p>
           </div>
         </div>
 
@@ -143,11 +145,11 @@ export default async function GuestAccessPage({
 
           <p className="mt-3 text-sm text-gray-500">ยอดรวมบิล</p>
           <p className="mt-1 font-semibold text-[#4a4a4a]">
-            ฿{Number(bill.totalPrice ?? 0).toFixed(2)}
+            {formatBaht(Number(bill.totalPrice ?? 0))}
           </p>
 
           <p className="mt-3 text-sm text-gray-500">รูปแบบการหาร</p>
-          <p className="mt-1 font-semibold text-[#4a4a4a]">{bill.splitType}</p>
+          <p className="mt-1 font-semibold text-[#4a4a4a]">{splitTypeLabel(bill.splitType)}</p>
         </div>
 
         <GuestAccessClient

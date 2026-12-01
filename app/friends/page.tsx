@@ -284,17 +284,17 @@ function FriendsPageInner() {
                   {friends.map((friend) => (
                     <div
                       key={friend._id}
-                      className="flex items-center justify-between p-4 border border-gray-200 rounded-lg hover:bg-gray-50 transition"
+                      className="flex items-center justify-between gap-3 p-4 border border-gray-200 rounded-lg hover:bg-gray-50 transition"
                     >
-                      <div className="flex-1">
-                        <p className="font-medium text-gray-900">{friend.name}</p>
-                        <p className="text-sm text-gray-500">{friend.email}</p>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-medium text-gray-900">{friend.name}</p>
+                        <p className="truncate text-sm text-gray-500">{friend.email}</p>
                       </div>
                       <button
                         onClick={() => handleRemoveFriend(friend._id)}
                         disabled={actionLoading === friend._id}
                         className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition disabled:opacity-50"
-                        title="ลบเพื่อน"
+                        title="ลบเพื่อน" aria-label="ลบเพื่อน"
                       >
                         <TrashIcon className="h-5 w-5" />
                       </button>
@@ -320,13 +320,13 @@ function FriendsPageInner() {
                     {incomingRequests.map((request) => (
                       <div
                         key={request._id}
-                        className="flex items-center justify-between p-4 border border-gray-200 rounded-lg"
+                        className="flex flex-wrap items-center justify-between gap-3 p-4 border border-gray-200 rounded-lg"
                       >
-                        <div className="flex-1">
-                          <p className="font-medium text-gray-900">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium text-gray-900">
                             {request.name}
                           </p>
-                          <p className="text-sm text-gray-500">
+                          <p className="truncate text-sm text-gray-500">
                             {request.email}
                           </p>
                         </div>
@@ -366,13 +366,13 @@ function FriendsPageInner() {
                     {outgoingRequests.map((request) => (
                       <div
                         key={request._id}
-                        className="flex items-center justify-between p-4 border border-gray-200 rounded-lg"
+                        className="flex flex-wrap items-center justify-between gap-3 p-4 border border-gray-200 rounded-lg"
                       >
-                        <div className="flex-1">
-                          <p className="font-medium text-gray-900">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium text-gray-900">
                             {request.name}
                           </p>
-                          <p className="text-sm text-gray-500">
+                          <p className="truncate text-sm text-gray-500">
                             {request.email}
                           </p>
                         </div>
@@ -425,11 +425,11 @@ function FriendsPageInner() {
                   {searchResults.map((user) => (
                     <div
                       key={user._id}
-                      className="flex items-center justify-between p-4 border border-gray-200 rounded-lg hover:bg-gray-50 transition"
+                      className="flex items-center justify-between gap-3 p-4 border border-gray-200 rounded-lg hover:bg-gray-50 transition"
                     >
-                      <div className="flex-1">
-                        <p className="font-medium text-gray-900">{user.name}</p>
-                        <p className="text-sm text-gray-500">{user.email}</p>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-medium text-gray-900">{user.name}</p>
+                        <p className="truncate text-sm text-gray-500">{user.email}</p>
                       </div>
                       <button
                         onClick={() => handleSendRequest(user._id)}

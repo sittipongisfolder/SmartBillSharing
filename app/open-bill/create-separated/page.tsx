@@ -1243,7 +1243,7 @@ function CreateBillPersonalPageInner() {
 
     try {
       if (!title.trim()) {
-        alert('กรุณากรอก Bill Title');
+        alert('กรุณากรอกชื่อบิล');
         return;
       }
 
@@ -1967,7 +1967,7 @@ function CreateBillPersonalPageInner() {
               type="button"
             >
               <CheckCircleIcon className="w-5 h-5" />
-              <span>{submitting ? 'Saving...' : 'Confirm and Save Bill'}</span>
+              <span>{submitting ? 'กำลังบันทึก...' : 'ยืนยันและบันทึกบิล'}</span>
             </button>
           </div>
         </div>
