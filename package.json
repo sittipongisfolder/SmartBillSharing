@@ -6,7 +6,11 @@
     "dev": "next dev --turbo",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "ci:local": "node scripts/ci-local.mjs"
   },
   "dependencies": {
     "@headlessui/react": "^2.2.9",
@@ -40,6 +44,7 @@
     "eslint-config-next": "15.3.2",
     "postcss": "^8.5.5",
     "tailwindcss": "^4.1.9",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^3.2.7"
   }
 }
