@@ -9,6 +9,7 @@ import { ImageZoomModal } from '@/components/ImageZoomModal';
 import { useOcrPreview } from '@/lib/useOcrPreview';
 import { AddParticipantDropdown } from '@/components/AddParticipantDropdown';
 import Image from 'next/image';
+import MoneyInput from '@/components/MoneyInput';
 
 interface User {
   _id: string;
@@ -791,7 +792,7 @@ function CreatePercentPageInner() {
       }
 
       // กันเศษสตางค์ — ปรับคนสุดท้าย
-      const diff = money(total - sumAmounts(next));
+      const diff = round2(total - sumAmounts(next));
       if (diff !== 0) {
         const lastIdx = others[others.length - 1];
         const cur = money(toNumber(next[lastIdx].amount, 0));
@@ -847,7 +848,7 @@ function CreatePercentPageInner() {
       }
 
       // กันเศษสตางค์
-      const diff = money(total - sumAmounts(next));
+      const diff = round2(total - sumAmounts(next));
       if (diff !== 0) {
         const lastIdx = others[others.length - 1];
         const cur = money(toNumber(next[lastIdx].amount, 0));
@@ -936,7 +937,7 @@ function CreatePercentPageInner() {
           }
 
           // กันเศษสตางค์
-          const diff = money(total - sumAmounts(next));
+          const diff = round2(total - sumAmounts(next));
           if (diff !== 0) {
             const lastFlex = flexIndices[flexIndices.length - 1];
             const cur = money(toNumber(next[lastFlex].amount, 0));
@@ -1002,7 +1003,7 @@ function CreatePercentPageInner() {
     // ปรับ diff ให้รวม = total (กันเศษสตางค์) — ปรับคนท้ายสุด
     if (rows.length > 0 && total > 0) {
       const sumAmt = money(rows.reduce((s, r) => s + r.amount, 0));
-      const diff = money(total - sumAmt);
+      const diff = round2(total - sumAmt);
       if (diff !== 0) {
         const last = rows.length - 1;
         const newAmt = money(rows[last].amount + diff);
@@ -1367,7 +1368,7 @@ function CreatePercentPageInner() {
           pctMode: (p.pctMode ?? 'percent') as PercentMode,
         }));
 
-      if (!title.trim()) return alert('กรุณากรอก Bill Title');
+      if (!title.trim()) return alert('กรุณากรอกชื่อบิล');
       if (cleanedItems.length === 0) return alert('กรุณาเพิ่มรายการอาหารอย่างน้อย 1 รายการ');
       if (cleanedParticipantsBase.length === 0) return alert('กรุณาเลือก Participants อย่างน้อย 1 คน');
       if (cleanedParticipantsBase.length <= 1) {
@@ -1411,7 +1412,7 @@ function CreatePercentPageInner() {
       if (hasMissing) return alert('โหมด %: กรุณาใส่ "เปอร์เซ็นต์" หรือ "จำนวนเงิน" ให้ครบทุกคนที่เลือก');
 
       const sumAmt0 = money(temp.reduce((s, p) => s + p.amount, 0));
-      const diff0 = money(effectiveTotal - sumAmt0);
+      const diff0 = round2(effectiveTotal - sumAmt0);
 
       // ปรับเศษให้คนท้ายสุดที่ไม่ใช่ amount-fix ก่อน
       if (diff0 !== 0 && temp.length > 0) {
@@ -1895,13 +1896,13 @@ function CreatePercentPageInner() {
 
           {/* Total Amount */}
           <div className="mb-6">
-            <label className="block mb-1 text-sm text-gray-600">ยอดรวมทั้งหมด</label>
-            <input
-              type="text"
-              inputMode="decimal"
+            <label htmlFor="bill-total" className="block mb-1 text-sm text-gray-600">ยอดรวมทั้งหมด</label>
+            <MoneyInput
+              id="bill-total"
               className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
               placeholder="0.00"
-              value={totalPrice === '' ? '' : money(totalPrice).toFixed(2)}
+              value={totalPrice === '' ? '' : money(totalPrice)}
+              normalize={normalizeMoneyInput}
               onChange={handleAmountChange}
             />
             <p className="mt-1 text-xs text-gray-400">สูงสุด 999999.99</p>

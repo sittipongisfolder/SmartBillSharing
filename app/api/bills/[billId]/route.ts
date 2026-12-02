@@ -137,6 +137,12 @@ function normalizeSlipInfo(slipInfo?: {
   };
 }
 
+/** A Mongoose document or subdocument as a plain object with its fields. */
+function toPlain<T>(doc: T): T {
+  const maybe = doc as unknown as { toObject?: () => T };
+  return typeof maybe?.toObject === "function" ? maybe.toObject() : doc;
+}
+
 /** ✅ Hybrid: billStatus คิดจาก "ลูกบิล" เท่านั้น (ไม่นับ createdBy) */
 function computeBillStatusHybrid(
   participants: Array<{
@@ -147,10 +153,10 @@ function computeBillStatusHybrid(
 ): PaymentStatus {
   if (!participants || participants.length === 0) return "unpaid";
 
-  const others = participants.filter((p) => {
-    const pid = toIdString(p.userId);
-    return pid.length > 0 && pid !== createdById;
-  });
+  // Everyone but the owner counts, guests included (a guest row has no userId).
+  const others = participants.filter(
+    (p) => toIdString(p.userId) !== createdById,
+  );
 
   if (others.length === 0) return "paid";
 
@@ -309,8 +315,9 @@ export async function PATCH(
       ""
     ).trim();
 
-    const prevItemsRaw =
-      (billDoc.items as unknown as BillItemDoc[]) ?? [];
+    const prevItemsRaw = (
+      (billDoc.items as unknown as BillItemDoc[]) ?? []
+    ).map((it) => toPlain(it));
 
     const rawItems = Array.isArray(body.items)
       ? body.items
@@ -354,8 +361,11 @@ export async function PATCH(
         ? Number(body.totalPrice)
         : itemsTotal;
 
-    const oldParticipants =
-      (billDoc.participants as unknown as ParticipantDoc[]) ?? [];
+    // Plain copies: spreading a Mongoose subdocument copies its internals, not
+    // its fields, so `{ ...p }` had no userId or paymentStatus.
+    const oldParticipants = (
+      (billDoc.participants as unknown as ParticipantDoc[]) ?? []
+    ).map((p) => toPlain(p));
 
     const hasGuestParticipants = oldParticipants.some(
       (p) =>

@@ -10,6 +10,11 @@ const compat = new FlatCompat({
 });
 
 const eslintConfig = [
+  // Build output, dependencies and local working files are not our code: lint only the source.
+  {
+    ignores: [".next/**", "node_modules/**", "coverage/**", ".scratch/**", ".claude/**"],
+  },
+
   ...compat.extends("next/core-web-vitals", "next/typescript"),
 
   // ✅ อย่า lint rule นี้กับไฟล์ next-env.d.ts (Next สร้างมาให้เอง)

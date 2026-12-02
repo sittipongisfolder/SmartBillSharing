@@ -112,7 +112,7 @@ function SettingsPageInner() {
 
                 <div className="min-w-0">
                   <div className="font-semibold text-lg text-gray-900 truncate">{userName}</div>
-                  <div className=" gap-2text-sm text-gray-500 truncate">{userEmail}</div>
+                  <div className="text-sm text-gray-500 truncate">{userEmail}</div>
                 </div>
               </div>
             </div>
@@ -344,7 +344,7 @@ function AccountInfoCard() {
     'focus:border-[#fb8c00] focus:ring-4 focus:ring-orange-100 focus:bg-white text-sm';
 
   const inputClass2 =
-    'w-full px-4 py-3 rounded-xl text-gray-300 border border-gray-200 bg-gray-50/50 transition-all duration-200 outline-none ' +
+    'w-full px-4 py-3 rounded-xl text-gray-500 border border-gray-200 bg-gray-50/50 transition-all duration-200 outline-none ' +
     'focus:border-[#fb8c00] focus:ring-4 focus:ring-orange-100 focus:bg-white text-sm';
 
   const selectClass =

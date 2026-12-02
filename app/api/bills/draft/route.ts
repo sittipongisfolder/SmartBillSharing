@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/authOptions";
 import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
 import User from "@/models/user";
+import { splitEqually } from "@/lib/money";
 
 type SplitType = "equal" | "percentage" | "personal";
 type ParticipantKind = "user" | "guest_placeholder" | "guest";
@@ -242,22 +243,12 @@ export async function POST(req: NextRequest) {
       const count = participants.length;
 
       if (count > 0) {
-        const share = money(totalPrice / count);
+        const shares = splitEqually(totalPrice, count);
 
-        participants = participants.map((p, index) => {
-          if (index === count - 1) {
-            const subtotal = money(share * (count - 1));
-            return {
-              ...p,
-              amount: money(totalPrice - subtotal),
-            };
-          }
-
-          return {
-            ...p,
-            amount: share,
-          };
-        });
+        participants = participants.map((p, index) => ({
+          ...p,
+          amount: shares[index] ?? 0,
+        }));
       }
     }
 

@@ -189,6 +189,10 @@ export default function PaySlipClient({ billId, forcedGuestAccessToken }: { bill
   // ---------- QR ----------
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
+  // Until the bill has loaded there is no owner to show: say so, instead of
+  // "the owner has no PromptPay" with empty bank details.
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [reloadKey, setReloadKey] = useState(0);
 
   // preview image
   useEffect(() => {
@@ -206,6 +210,7 @@ export default function PaySlipClient({ billId, forcedGuestAccessToken }: { bill
     let alive = true;
 
     (async () => {
+      let loaded = false;
       try {
         if (isGuestMode) {
           const res = await fetch(`/api/guest/access/${encodeURIComponent(guestAccessToken)}/bill`, {
@@ -237,6 +242,7 @@ export default function PaySlipClient({ billId, forcedGuestAccessToken }: { bill
           setMyShare(Number(json.guest.amount) || 0);
           setViewerName(json.guest.name ?? 'Guest');
           setCurrentPaymentStatus(json.guest.paymentStatus ?? 'unpaid');
+          loaded = true;
           return;
         }
 
@@ -277,6 +283,7 @@ export default function PaySlipClient({ billId, forcedGuestAccessToken }: { bill
           setViewerName('');
           setCurrentPaymentStatus('unpaid');
         }
+        loaded = true;
       } catch {
         if (!alive) return;
         setOwner(null);
@@ -284,13 +291,15 @@ export default function PaySlipClient({ billId, forcedGuestAccessToken }: { bill
         setMyShare(0);
         setViewerName('');
         setCurrentPaymentStatus('unpaid');
+      } finally {
+        if (alive) setLoadState(loaded ? 'ready' : 'error');
       }
     })();
 
     return () => {
       alive = false;
     };
-  }, [billId, guestAccessToken, isGuestMode, myUserId, session?.user?.name]);
+  }, [billId, guestAccessToken, isGuestMode, myUserId, session?.user?.name, reloadKey]);
 
   // QR Logic
   useEffect(() => {
@@ -378,7 +387,7 @@ export default function PaySlipClient({ billId, forcedGuestAccessToken }: { bill
   async function onSubmit() {
     if (!file) return;
     if (isAlreadyPaid) {
-      setResult({ ok: false, message: 'Guest นี้ได้ทำการจ่ายแล้ว' });
+      setResult({ ok: false, message: 'รายการนี้ชำระเงินแล้ว' });
       return;
     }
 
@@ -649,6 +658,27 @@ export default function PaySlipClient({ billId, forcedGuestAccessToken }: { bill
                 <div className="text-sm text-gray-400 text-center">
                   {qrError ? <div className="mt-2 text-xs text-red-500">{qrError}</div> : 'กำลังสร้าง QR...'}
                 </div>
+              ) : loadState === 'loading' ? (
+                <div className="w-full py-10 text-center text-sm text-gray-500" role="status">
+                  กำลังโหลดข้อมูลบิล...
+                </div>
+              ) : loadState === 'error' ? (
+                <div className="w-full rounded-xl border border-red-200 bg-red-50 px-4 py-5 text-center" role="alert">
+                  <div className="text-sm font-semibold text-red-700">โหลดข้อมูลบิลไม่สำเร็จ</div>
+                  <div className="mt-1 text-xs text-red-600">
+                    ลิงก์อาจหมดอายุ หรือคุณไม่มีสิทธิ์ดูบิลนี้ ลองใหม่อีกครั้งได้
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoadState('loading');
+                      setReloadKey((k) => k + 1);
+                    }}
+                    className="mt-3 inline-flex min-h-10 items-center rounded-xl border bg-white px-4 text-sm font-semibold text-gray-700 hover:bg-gray-50"
+                  >
+                    ลองใหม่
+                  </button>
+                </div>
               ) : (
                 <div className="w-full space-y-4 text-center">
                   <div className="rounded-2xl border-2 border-dashed border-orange-200 bg-orange-50 p-5">
@@ -759,9 +789,9 @@ export default function PaySlipClient({ billId, forcedGuestAccessToken }: { bill
 
             <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-end gap-3">
               <p className="text-xs sm:text-sm text-black text-center sm:text-left">
-                * สลีปจากธนาคารกรุงเทพ
+                * สลิปจากธนาคารกรุงเทพ
                 <span className="font-bold text-red-500">กรุณารอ 7 นาที</span>
-                {' '}และสลีปจากธนาคารไทยพาณิชย์
+                {' '}และสลิปจากธนาคารไทยพาณิชย์
                 <span className="font-bold text-red-500">กรุณารอ 2 นาทีก่อนแนบสลิปตรวจสอบ</span>
               </p>
 

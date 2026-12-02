@@ -33,7 +33,9 @@ export async function GET(req: Request) {
 
   const url = new URL(req.url);
   const filter = (url.searchParams.get('filter') ?? 'unread') as QueryFilter;
-  const limit = Math.min(Number(url.searchParams.get('limit') ?? 20), 50);
+  // 1 to 50, default 20: in MongoDB a limit of 0 means "no limit", and NaN throws.
+  const requestedLimit = Math.floor(Number(url.searchParams.get('limit') ?? 20));
+  const limit = Number.isFinite(requestedLimit) ? Math.min(Math.max(requestedLimit, 1), 50) : 20;
 
   await connectMongoDB();
 

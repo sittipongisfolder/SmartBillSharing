@@ -42,6 +42,11 @@ export const authOptions: NextAuthOptions = {
 
         const { username, password } = credentials;
 
+        // A JSON body can carry objects here; an object would reach the query
+        // as a MongoDB operator ({ $ne: "" }) and match an arbitrary user.
+        if (typeof username !== "string" || typeof password !== "string") return null;
+        if (!username || !password) return null;
+
         try {
           await connectMongoDB();
 

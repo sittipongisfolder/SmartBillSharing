@@ -34,12 +34,12 @@ const timeAgo = (iso: string) => {
   const d = new Date(iso).getTime();
   const diff = Date.now() - d;
   const m = Math.floor(diff / 60000);
-  if (m < 1) return 'just now';
-  if (m < 60) return `${m}m ago`;
+  if (m < 1) return 'เมื่อสักครู่';
+  if (m < 60) return `${m} นาทีที่แล้ว`;
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
+  if (h < 24) return `${h} ชั่วโมงที่แล้ว`;
   const days = Math.floor(h / 24);
-  return `${days}d ago`;
+  return `${days} วันที่แล้ว`;
 };
 
 // ✅ กัน popover ซ้อนกัน (event bus)
@@ -234,10 +234,10 @@ export default function NotificationBell() {
 
           <div className="max-h-[60vh] sm:max-h-[420px] overflow-y-auto">
             {loading ? (
-              <div className="p-4 text-sm text-gray-500">Loading...</div>
+              <div className="p-4 text-sm text-gray-500">กำลังโหลด...</div>
             ) : items.length === 0 ? (
               <div className="p-6 text-center">
-                <div className="text-sm font-semibold text-gray-900">No notifications</div>
+                <div className="text-sm font-semibold text-gray-900">ไม่มีการแจ้งเตือน</div>
                 <div className="text-xs text-gray-500 mt-1">คุณไม่มีแจ้งเตือนในตอนนี้</div>
               </div>
             ) : (
