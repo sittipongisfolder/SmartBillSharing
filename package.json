@@ -33,6 +33,12 @@
   "overrides": {
     "next-auth": {
       "nodemailer": "$nodemailer"
+    },
+    "next": {
+      "postcss": "$postcss"
+    },
+    "minimatch@3": {
+      "brace-expansion": "^1.1.21"
     }
   },
   "devDependencies": {
