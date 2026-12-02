@@ -80,6 +80,17 @@ export function OcrPreviewModal({
   const [editableItems, setEditableItems] = useState<OcrPreviewItem[]>([]);
   const [isImageZoomOpen, setIsImageZoomOpen] = useState(false);
 
+  // Escape closes the preview, as it does every other dialog in the app (not
+  // while the zoomed picture is open: Escape closes that first).
+  useEffect(() => {
+    if (!isOpen || isImageZoomOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onReject();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, isImageZoomOpen, onReject]);
+
   useEffect(() => {
     if (!isOpen) return;
     setChecked(items.map((item) => shouldCheckByDefault(item)));
@@ -170,10 +181,15 @@ export function OcrPreviewModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2 sm:p-4">
-      <div className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-xl bg-white shadow-2xl sm:rounded-2xl">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ocr-preview-title"
+        className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-xl bg-white shadow-2xl sm:rounded-2xl"
+      >
         {/* Header */}
         <div className="sticky top-0 z-10 border-b border-gray-200 bg-white p-4 sm:p-6">
-          <h2 className="text-xl font-bold text-gray-900 sm:text-2xl">ตรวจสอบข้อมูล OCR</h2>
+          <h2 id="ocr-preview-title" className="text-xl font-bold text-gray-900 sm:text-2xl">ตรวจรายการที่อ่านได้</h2>
           <p className="mt-1 text-sm text-gray-600">ไฟล์: {fileName}</p>
         </div>
 

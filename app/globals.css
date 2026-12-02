@@ -1,40 +1,406 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-  --brand-primary: #fb8c00;        /* สีหลักของแบรนด์ (สีส้ม) */
-  --brand-secondary: #e65100;      /* สีรองของแบรนด์ (ส้มเข้ม) */
-  --text-color: #4a4a4a;           /* สีของข้อความ */
-  --background-light: #ffffff;     /* พื้นหลังสีขาว */
-  --background-medium: #f5f5f5;    /* พื้นหลังสีเทาอ่อน */
+/*
+  SmartBill's look, in one place.
+
+  The page is a table top; a bill is a paper receipt lying on it. Only bills
+  look like paper (a torn edge, dotted leaders, a rubber stamp for the payment
+  status). Everything else stays flat and quiet so the receipts carry the page.
+
+  Ink is the navy of a PromptPay slip, saffron is the app's own orange and is
+  kept for the one thing to do next. Green and red mean paid and owed, nothing
+  else.
+*/
+
+@theme {
+  --color-ink: #16233b;
+  --color-ink-soft: #4a5871;
+  --color-ink-faint: #7b879c;
+  --color-table: #eef1f5;
+  --color-paper: #ffffff;
+  --color-line: #d7dde8;
+  --color-line-soft: #e6eaf1;
+  --color-saffron: #fb8c00;
+  --color-saffron-deep: #b45a00;
+  --color-saffron-wash: #fff4e2;
+  --color-paid: #12805c;
+  --color-paid-wash: #e4f4ec;
+  --color-owe: #c8372d;
+  --color-owe-wash: #fbe9e7;
+
+  --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-heading), var(--font-body), ui-sans-serif, system-ui, sans-serif;
+
+  --radius-control: 0.625rem;
+
+  --animate-stamp: stamp 420ms cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  --animate-sheet-up: sheet-up 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-fade-in: fade-in 160ms ease-out both;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-thai), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono);
+@layer base {
+  /* One light theme: telling the browser keeps form controls and inherited text
+     dark on a dark-mode phone. */
+  :root {
+    color-scheme: light;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    /* No 300 ms wait before a tap counts on a phone. */
+    touch-action: manipulation;
+  }
+
+  /* Anything that can be clicked shows it. */
+  button:not(:disabled),
+  [role="button"],
+  [role="tab"],
+  [role="switch"],
+  summary,
+  label[for] {
+    cursor: pointer;
+  }
+
+  body {
+    background: var(--color-table);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.6;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    line-height: 1.25;
+    letter-spacing: -0.005em;
+  }
+
+  /* Every interactive thing shows where the keyboard is. */
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
 }
 
-/* The app has one light theme: every page sets light backgrounds. Telling the
-   browser so keeps form controls and inherited text dark on a dark-mode phone
-   (a dark-mode block here used to turn inherited text near white on white). */
-:root {
-  color-scheme: light;
+/* 16px in every field on a phone: a smaller size makes iOS zoom the page on
+   focus. Outside every layer on purpose, so it wins over a text-sm utility. */
+@media (max-width: 640px) {
+  input:not([type=checkbox]):not([type=radio]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-sans);
-}
-
-@keyframes slideUp {
+@keyframes stamp {
   from {
-    transform: translateY(100%);
+    opacity: 0;
+    transform: rotate(-14deg) scale(1.7);
   }
   to {
+    opacity: 1;
+    transform: rotate(-4deg) scale(1);
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Components live in their layer, so a utility on the same element (pl-10, w-28) still wins. */
+@layer components {
+  /* ---------- money ---------- */
+
+  /* Amounts line up digit under digit, like the column of a receipt. */
+  .amount {
+    font-family: var(--font-display);
+    font-variant-numeric: tabular-nums lining-nums;
+    font-feature-settings: "tnum" 1, "lnum" 1;
+    white-space: nowrap;
+  }
+
+  /* ---------- the receipt ---------- */
+
+  .receipt-wrap {
+    /* The shadow sits on the wrapper: the paper itself is cut by a mask. */
+    filter: drop-shadow(0 1px 0 rgb(22 35 59 / 0.06)) drop-shadow(0 6px 10px rgb(22 35 59 / 0.07));
+  }
+
+  .receipt {
+    --tooth: 7px;
+    background: var(--color-paper);
+    padding-bottom: calc(var(--tooth) + 0.25rem);
+    -webkit-mask:
+      conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / calc(2 * var(--tooth))
+        var(--tooth) repeat-x,
+      linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth) + 0.5px) no-repeat;
+    mask:
+      conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / calc(2 * var(--tooth))
+        var(--tooth) repeat-x,
+      linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth) + 0.5px) no-repeat;
+  }
+
+  /* "ผัดไทย ........ 120.00": the dots that lead the eye from a name to its amount. */
+  .leader {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+  .leader > .leader-label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .leader > .leader-dots {
+    flex: 1 1 1.5rem;
+    min-width: 1.5rem;
+    border-bottom: 2px dotted var(--color-line);
+    transform: translateY(-0.28em);
+  }
+
+  /* The line a cashier tears along. */
+  .perforation {
+    border: 0;
+    border-top: 2px dashed var(--color-line);
+    margin: 0;
+  }
+
+  /* ---------- the stamp ---------- */
+
+  .stamp {
+    display: inline-flex;
+    align-items: center;
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 0.8125rem;
+    line-height: 1;
+    padding: 0.3rem 0.5rem 0.26rem;
+    border: 2px solid currentColor;
+    border-radius: 6px;
+    transform: rotate(-4deg);
+    white-space: nowrap;
+  }
+  .stamp-paid {
+    color: var(--color-paid);
+  }
+  .stamp-owe {
+    color: var(--color-owe);
+  }
+  .stamp-wait {
+    color: var(--color-saffron-deep);
+  }
+  .stamp-draft {
+    color: var(--color-ink-faint);
+    border-style: dashed;
+  }
+
+
+
+
+  /* ---------- controls ---------- */
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 1rem;
+    border: 1.5px solid transparent;
+    border-radius: var(--radius-control);
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 0.9375rem;
+    line-height: 1.2;
+    text-align: center;
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease,
+      color 120ms ease;
+  }
+  .btn:disabled,
+  .btn[aria-disabled="true"] {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+  /* The one thing to do next on a screen. Dark text: white on this orange is too faint to read. */
+  .btn-primary {
+    background: var(--color-saffron);
+    color: var(--color-ink);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: #ffa01f;
+  }
+
+  .btn-ink {
+    background: var(--color-ink);
+    color: #fff;
+  }
+  .btn-ink:hover:not(:disabled) {
+    background: #22345a;
+  }
+
+  .btn-quiet {
+    background: var(--color-paper);
+    border-color: var(--color-line);
+    color: var(--color-ink);
+  }
+  .btn-quiet:hover:not(:disabled) {
+    border-color: var(--color-ink-faint);
+  }
+
+  .btn-ghost {
+    background: transparent;
+    color: var(--color-ink-soft);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background: rgb(22 35 59 / 0.06);
+    color: var(--color-ink);
+  }
+
+  .btn-danger {
+    background: var(--color-paper);
+    border-color: #eab9b4;
+    color: var(--color-owe);
+  }
+  .btn-danger:hover:not(:disabled) {
+    background: var(--color-owe-wash);
+  }
+
+  .btn-sm {
+    min-height: 2.25rem;
+    padding: 0.3rem 0.75rem;
+    font-size: 0.875rem;
+  }
+
+  .btn-block {
+    width: 100%;
+  }
+
+  /* 16px text in every field: a smaller size makes iOS zoom the page on focus. */
+  .field {
+    display: block;
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.55rem 0.75rem;
+    background: var(--color-paper);
+    border: 1.5px solid var(--color-line);
+    border-radius: var(--radius-control);
+    color: var(--color-ink);
+    font-size: 1rem;
+    line-height: 1.4;
+    transition: border-color 120ms ease;
+  }
+  .field::placeholder {
+    color: var(--color-ink-faint);
+  }
+  .field:hover {
+    border-color: #b9c2d2;
+  }
+  .field:focus {
+    outline: none;
+    border-color: var(--color-ink);
+    box-shadow: 0 0 0 3px rgb(22 35 59 / 0.12);
+  }
+  .field[aria-invalid="true"] {
+    border-color: var(--color-owe);
+  }
+  .field:disabled {
+    background: var(--color-table);
+    color: var(--color-ink-soft);
+  }
+
+  .label {
+    display: block;
+    margin-bottom: 0.3rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--color-ink);
+  }
+
+  .hint {
+    margin-top: 0.3rem;
+    font-size: 0.8125rem;
+    color: var(--color-ink-soft);
+  }
+
+  .error-text {
+    margin-top: 0.3rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--color-owe);
+  }
+
+  /* A flat block of settings or a form: paper with a hairline, no shadow. */
+  .panel {
+    background: var(--color-paper);
+    border: 1px solid var(--color-line);
+    border-radius: 0.875rem;
+  }
+
+  /* A message about what happened. */
+  .note {
+    padding: 0.7rem 0.875rem;
+    border-radius: var(--radius-control);
+    border: 1px solid var(--color-line);
+    background: var(--color-paper);
+    font-size: 0.9375rem;
+  }
+  .note-error {
+    border-color: #eab9b4;
+    background: var(--color-owe-wash);
+    color: #8c241d;
+  }
+  .note-ok {
+    border-color: #a9d9c4;
+    background: var(--color-paid-wash);
+    color: #0c5a40;
+  }
+  .note-warn {
+    border-color: #f3cf96;
+    background: var(--color-saffron-wash);
+    color: #7a3d00;
+  }
+
+  /* Room for the bottom bar on a phone, and for the phone's own home indicator. */
+  .pb-nav {
+    padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+  }
+  @media (min-width: 768px) {
+    .pb-nav {
+      padding-bottom: 3rem;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
   }
 }

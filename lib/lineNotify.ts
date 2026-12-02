@@ -7,9 +7,36 @@ import {
   pushTextWithButtons,
 } from "@/lib/line";
 import { connectMongoDB } from "@/lib/mongodb";
+import { ownCloudinaryUrl } from "@/lib/validation";
 
+/** The app's own address, the only place a LINE button may lead. */
+function appOrigin(): string {
+  const raw = (
+    process.env.PUBLIC_APP_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    process.env.NEXTAUTH_URL ||
+    process.env.VERCEL_URL ||
+    "https://smart-bill-sharing.vercel.app"
+  ).trim();
+  try {
+    return new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`).origin;
+  } catch {
+    return "https://smart-bill-sharing.vercel.app";
+  }
+}
+
+// A message holds text typed by users (a bill's title, a name). Only links to
+// the app itself become buttons: an address someone typed into a title stays
+// plain text, so a bill cannot put a button to another site in a friend's LINE.
 function extractUrls(text: string) {
-  const matches = text.match(/https?:\/\/\S+/gi) ?? [];
+  const origin = appOrigin();
+  const matches = (text.match(/https?:\/\/\S+/gi) ?? []).filter((candidate) => {
+    try {
+      return new URL(candidate).origin === origin;
+    } catch {
+      return false;
+    }
+  });
   return Array.from(new Set(matches));
 }
 
@@ -55,13 +82,10 @@ export async function pushToUserLine(userObjectId: string, text: string) {
   }
 }
 
+// Pictures the app stored itself, nothing else: LINE fetches the address, and
+// the bill's picture address once came straight from the browser.
 function canUseLineImageUrl(imageUrl: string) {
-  try {
-    const url = new URL(imageUrl);
-    return url.protocol === "https:";
-  } catch {
-    return false;
-  }
+  return ownCloudinaryUrl(imageUrl) !== "";
 }
 
 export async function pushToUserLineWithImage(userObjectId: string, text: string, imageUrl: string) {

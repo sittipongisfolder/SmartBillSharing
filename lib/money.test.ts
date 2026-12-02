@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { formatAmount, formatBaht, splitEqually, toSatang } from "@/lib/money";
+import {
+  allocateByWeights,
+  formatAmount,
+  formatBaht,
+  normalizeMoneyText,
+  parseMoney,
+  sharesMatchTotal,
+  splitByItems,
+  splitEqually,
+  toSatang,
+} from "@/lib/money";
 
 // Expected shares are worked out by hand in satang, not taken from the code.
 const sumSatang = (shares: number[]) => shares.reduce((s, v) => s + Math.round(v * 100), 0);
@@ -70,5 +80,165 @@ describe("formatting", () => {
 
   it("shows 0.00 for a value that is not a number", () => {
     expect(formatAmount(Number.NaN)).toBe("0.00");
+  });
+});
+
+
+describe("allocateByWeights", () => {
+  it("gives 50 / 30 / 20 percent of 200", () => {
+    expect(allocateByWeights(200, [50, 30, 20])).toEqual([100, 60, 40]);
+  });
+
+  it("hands the left-over satang to the largest fraction first, earlier rows on a tie", () => {
+    // 100.00 / 3 = 33.333...: one satang is left, the first row takes it.
+    expect(allocateByWeights(100, [1, 1, 1])).toEqual([33.34, 33.33, 33.33]);
+    // 100.01 at 50/30/20 = 50.005, 30.003, 20.002: the 0.5 satang fraction wins.
+    expect(allocateByWeights(100.01, [50, 30, 20])).toEqual([50.01, 30, 20]);
+  });
+
+  it("gives nothing to a weight of zero", () => {
+    expect(allocateByWeights(10, [0, 1, 0])).toEqual([0, 10, 0]);
+  });
+
+  it("gives everyone zero when no weight is positive", () => {
+    expect(allocateByWeights(10, [0, 0])).toEqual([0, 0]);
+    expect(allocateByWeights(10, [])).toEqual([]);
+  });
+
+  it("always sums to the total", () => {
+    for (const total of [0.01, 1, 99.99, 1234.57]) {
+      expect(sumSatang(allocateByWeights(total, [7, 13, 29, 51]))).toBe(Math.round(total * 100));
+    }
+  });
+});
+
+describe("splitByItems", () => {
+  const people = ["owner", "ann", "bob"];
+
+  it("divides each item between the people picked for it", () => {
+    const { shares, unassigned } = splitByItems({
+      total: 300,
+      items: [
+        { price: 100, assignedKeys: ["ann"] },
+        { price: 200, assignedKeys: ["owner", "bob"] },
+      ],
+      participantKeys: people,
+      ownerKey: "owner",
+    });
+    expect(shares).toEqual({ owner: 100, ann: 100, bob: 100 });
+    expect(unassigned).toBe(0);
+  });
+
+  it("spreads a service charge in proportion to each person's items", () => {
+    // Items 100 + 200, total 330: 10% on top of each.
+    const { shares } = splitByItems({
+      total: 330,
+      items: [
+        { price: 100, assignedKeys: ["ann"] },
+        { price: 200, assignedKeys: ["bob"] },
+      ],
+      participantKeys: people,
+      ownerKey: "owner",
+    });
+    expect(shares).toEqual({ owner: 0, ann: 110, bob: 220 });
+  });
+
+  it("puts an item nobody was picked for on the owner, not on the last person", () => {
+    const { shares, unassigned } = splitByItems({
+      total: 300,
+      items: [
+        { price: 100, assignedKeys: ["ann"] },
+        { price: 200, assignedKeys: [] },
+      ],
+      participantKeys: people,
+      ownerKey: "owner",
+    });
+    expect(shares).toEqual({ owner: 200, ann: 100, bob: 0 });
+    expect(unassigned).toBe(200);
+  });
+
+  it("spreads a discount in proportion too", () => {
+    // Items 100 + 300, total 360: everyone pays 90%.
+    const { shares } = splitByItems({
+      total: 360,
+      items: [
+        { price: 100, assignedKeys: ["ann"] },
+        { price: 300, assignedKeys: ["bob"] },
+      ],
+      participantKeys: people,
+      ownerKey: "owner",
+    });
+    expect(shares).toEqual({ owner: 0, ann: 90, bob: 270 });
+  });
+
+  it("always sums to the total, with odd satang", () => {
+    const { shares } = splitByItems({
+      total: 99.99,
+      items: [
+        { price: 33.35, assignedKeys: ["owner", "ann", "bob"] },
+        { price: 80, assignedKeys: ["ann", "bob"] },
+      ],
+      participantKeys: people,
+      ownerKey: "owner",
+    });
+    expect(sumSatang(Object.values(shares))).toBe(9999);
+  });
+
+  it("gives the whole total to the owner when nobody has an item", () => {
+    const { shares } = splitByItems({
+      total: 50,
+      items: [],
+      participantKeys: people,
+      ownerKey: "owner",
+    });
+    expect(shares).toEqual({ owner: 50, ann: 0, bob: 0 });
+  });
+
+  it("ignores a key that is not on the bill", () => {
+    const { shares } = splitByItems({
+      total: 100,
+      items: [{ price: 100, assignedKeys: ["ann", "stranger"] }],
+      participantKeys: people,
+      ownerKey: "owner",
+    });
+    expect(shares).toEqual({ owner: 0, ann: 100, bob: 0 });
+  });
+});
+
+describe("sharesMatchTotal", () => {
+  it("accepts shares that add up exactly", () => {
+    expect(sharesMatchTotal([33.34, 33.33, 33.33], 100)).toBe(true);
+    expect(sharesMatchTotal([0.1, 0.2], 0.3)).toBe(true);
+  });
+
+  it("refuses a sum that is off by a satang, a negative, a non-number or a third decimal", () => {
+    expect(sharesMatchTotal([33.33, 33.33, 33.33], 100)).toBe(false);
+    expect(sharesMatchTotal([150, -50], 100)).toBe(false);
+    expect(sharesMatchTotal([100, "abc"], 100)).toBe(false);
+    expect(sharesMatchTotal([99.995, 0.005], 100)).toBe(false);
+  });
+});
+
+describe("parseMoney", () => {
+  it("keeps two decimals and the sign, gives NaN for text and 0 for nothing", () => {
+    expect(parseMoney("1,234.505")).toBe(1234.51);
+    expect(parseMoney(-50)).toBe(-50);
+    expect(Number.isNaN(parseMoney("abc"))).toBe(true);
+    expect(Number.isNaN(parseMoney(undefined))).toBe(false);
+  });
+});
+
+describe("normalizeMoneyText", () => {
+  it("keeps what a person types key by key", () => {
+    // The partial values a field holds while 12.5 is typed.
+    expect(["1", "12", "12.", "12.5"].map(normalizeMoneyText)).toEqual(["1", "12", "12.", "12.5"]);
+  });
+  it("drops a minus sign, a third decimal, a second point and letters", () => {
+    expect(normalizeMoneyText("-50")).toBe("50");
+    expect(normalizeMoneyText("12.345")).toBe("12.34");
+    expect(normalizeMoneyText("1.2.3")).toBe("1.23");
+    expect(normalizeMoneyText("฿1a2")).toBe("12");
+    expect(normalizeMoneyText(".5")).toBe("0.5");
+    expect(normalizeMoneyText("12345678")).toBe("123456");
   });
 });

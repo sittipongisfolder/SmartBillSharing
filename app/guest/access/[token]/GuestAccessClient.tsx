@@ -1,103 +1,70 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
+import { ClipboardDocumentIcon } from '@heroicons/react/24/outline';
+import { useFeedback } from '@/components/ui/Feedback';
 
 type Props = {
   rawToken: string;
-  billId: string;
   billStage: 'draft' | 'active';
-  myStatus: 'unpaid' | 'pending' | 'paid';
+  paid: boolean;
   inviteToken?: string;
 };
 
-export default function GuestAccessClient({
-  rawToken,
-  billStage,
-  myStatus,
-  inviteToken,
-}: Props) {
-  const router = useRouter();
-  const [copied, setCopied] = useState(false);
+/** While the bill is a draft, the page looks again this often for the owner to open it. */
+const DRAFT_REFRESH_MS = 10_000;
 
-  // ✅ ถ้าหน้า pay เดิมของคุณจะรองรับ guest token
+export default function GuestAccessClient({ rawToken, billStage, paid, inviteToken }: Props) {
+  const router = useRouter();
+  const { toast } = useFeedback();
+
   const payUrl = useMemo(() => {
     const base = `/guest/access/${encodeURIComponent(rawToken)}/pay`;
-    if (!inviteToken) return base;
-    return `${base}?inviteToken=${encodeURIComponent(inviteToken)}`;
+    return inviteToken ? `${base}?inviteToken=${encodeURIComponent(inviteToken)}` : base;
   }, [inviteToken, rawToken]);
 
-  const stableEntryUrl = useMemo(() => {
-    if (typeof window === 'undefined') return '';
-    if (!inviteToken) return window.location.href;
-    return `${window.location.origin}/i/${encodeURIComponent(inviteToken)}`;
-  }, [inviteToken]);
-
-  // ✅ draft -> refresh อัตโนมัติ
+  // A draft: wait for the owner, looking again while the page is in view.
   useEffect(() => {
     if (billStage !== 'draft') return;
-
     const timer = window.setInterval(() => {
-      router.refresh();
-    }, 5000);
-
+      if (document.visibilityState === 'visible') router.refresh();
+    }, DRAFT_REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [billStage, router]);
 
-  // ✅ active + unpaid -> เด้งไป pay
-  useEffect(() => {
-    if (billStage === 'active' && myStatus === 'unpaid') {
-      const t = window.setTimeout(() => {
-        router.replace(payUrl);
-      }, 1200);
-
-      return () => window.clearTimeout(t);
-    }
-  }, [billStage, myStatus, payUrl, router]);
-
-  const handleCopyLink = async () => {
+  const copyLink = async () => {
+    const link = inviteToken ? `${window.location.origin}/i/${encodeURIComponent(inviteToken)}` : window.location.href;
     try {
-      const target = stableEntryUrl || window.location.href;
-      await navigator.clipboard.writeText(target);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      await navigator.clipboard.writeText(link);
+      toast.ok('คัดลอกลิงก์แล้ว');
     } catch {
-      alert('คัดลอกลิงก์ไม่สำเร็จ');
+      toast.error('คัดลอกลิงก์ไม่ได้ กรุณาบุ๊กมาร์กหน้านี้ไว้แทน');
     }
   };
 
   return (
-    
-    <div className="mt-6 space-y-3   ">
-      
+    <div className="mt-5 space-y-4">
       {billStage === 'draft' ? (
-        <div className="rounded-2xl bg-amber-50 p-4 text-sm text-amber-800">
-          คุณเข้าร่วมบิลแล้ว ระบบจะรีเฟรชอัตโนมัติทุก 5 วินาที
-          เมื่อหัวบิลเปิดบิลแล้ว ระบบจะพาคุณไปหน้าจ่ายเงินอัตโนมัติ
+        <div className="note note-warn">
+          <p className="font-semibold">รอเจ้าของบิลแบ่งยอด</p>
+          <p className="mt-1">ยังไม่ต้องโอน เมื่อเจ้าของบิลเปิดบิล หน้านี้จะขึ้นยอดของคุณและปุ่มจ่ายเอง</p>
         </div>
-      ) : myStatus === 'unpaid' ? (
-        <div className="rounded-2xl bg-green-50 p-4 text-sm text-green-800">
-          บิลพร้อมแล้ว กำลังพาคุณไปหน้าจ่ายเงิน...
-        </div>
-      ) : null}
+      ) : !paid ? (
+        <Link href={payUrl} className="btn btn-primary btn-block">
+          จ่ายส่วนของฉัน
+        </Link>
+      ) : (
+        <p className="note note-ok">คุณจ่ายบิลนี้แล้ว ไม่ต้องทำอะไรเพิ่ม</p>
+      )}
 
-      <div className="flex flex-wrap gap-3">
-        {billStage === 'active' && myStatus === 'unpaid' ? (
-          <button
-            type="button"
-            onClick={() => router.push(payUrl)}
-            className="rounded-xl bg-[#fb8c00] px-4 py-2 font-semibold text-white hover:bg-[#e65100]"
-          >
-            ไปหน้าจ่ายเงินตอนนี้
-          </button>
-        ) : null}
-
-        <button
-          type="button"
-          onClick={handleCopyLink}
-          className="rounded-xl border border-gray-300 bg-white px-4 py-2 text-gray-700 hover:bg-gray-50"
-        >
-          {copied ? 'คัดลอกแล้ว' : 'คัดลอกลิงก์นี้ไว้จ่ายรอบหน้า'}
+      <div className="panel p-4">
+        <p className="font-semibold text-ink">เก็บลิงก์นี้ไว้</p>
+        <p className="mt-1 text-sm text-ink-soft">คุณไม่ได้สมัครสมาชิก ลิงก์นี้คือทางกลับมาที่บิลนี้</p>
+        <button type="button" className="btn btn-quiet btn-sm mt-3" onClick={() => void copyLink()}>
+          <ClipboardDocumentIcon className="h-5 w-5" aria-hidden="true" />
+          คัดลอกลิงก์
         </button>
       </div>
     </div>

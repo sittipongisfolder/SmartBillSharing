@@ -1,18 +1,14 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth/next";
 import mongoose from "mongoose";
-import { authOptions } from "@/lib/authOptions";
+import { isAdminUser, requireAdmin } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import User from "@/models/user";
 import Bill from "@/models/bill";
+import { escapeRegex } from "@/lib/validation";
+import { toInt } from "@/lib/adminQuery";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const toInt = (v: string | null, fallback: number) => {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-};
 
 const pickOwnerId = (b: Record<string, unknown>): string | null => {
   const raw = b.createdBy as unknown;
@@ -40,13 +36,8 @@ const pickOwnerId = (b: Record<string, unknown>): string | null => {
 };
 
 export async function GET(req: Request) {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== "admin") {
-    return NextResponse.json(
-      { ok: false, error: "Unauthorized" },
-      { status: 401 },
-    );
-  }
+  const admin = await requireAdmin();
+  if (!isAdminUser(admin)) return admin;
 
   await connectMongoDB();
 
@@ -84,9 +75,11 @@ export async function GET(req: Request) {
     and.push({ createdBy: oid });
   }
 
-  // Canonical status field: billStatus
-  if (status) {
-    and.push({ billStatus: status });
+  // "draft" is a stage; the others are the status of a published bill.
+  if (status === "draft") {
+    and.push({ stage: "draft" });
+  } else if (status === "unpaid" || status === "pending" || status === "paid") {
+    and.push({ billStatus: status, stage: { $ne: "draft" } });
   }
 
   // ✅ splitType filter
@@ -96,13 +89,16 @@ export async function GET(req: Request) {
 
   // search q: title or owner(name/email)
   if (q) {
+    // Typed text is matched as text, never run as a pattern.
+    const pattern = escapeRegex(q.slice(0, 100));
     const users = await User.find({
       $or: [
-        { email: { $regex: q, $options: "i" } },
-        { name: { $regex: q, $options: "i" } },
+        { email: { $regex: pattern, $options: "i" } },
+        { name: { $regex: pattern, $options: "i" } },
       ],
     })
       .select("_id")
+      .limit(200)
       .lean();
 
     const ids = users
@@ -115,7 +111,7 @@ export async function GET(req: Request) {
 
     and.push({
       $or: [
-        { title: { $regex: q, $options: "i" } },
+        { title: { $regex: pattern, $options: "i" } },
         ...(ids.length ? [{ createdBy: { $in: ids } }] : []),
       ],
     });
@@ -210,6 +206,8 @@ export async function GET(req: Request) {
       total: totalVal,
       splitType: splitVal,
       status: st,
+      stage: b.stage === "draft" ? "draft" : "active",
+      people: Array.isArray(b.participants) ? b.participants.length : 0,
       owner,
       createdAt,
       updatedAt,

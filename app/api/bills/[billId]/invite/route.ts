@@ -20,6 +20,8 @@ type RouteContext = {
   params: Promise<{ billId: string }>;
 };
 
+const INVITE_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
+
 function isInviteNotExpired(expiresAt?: Date | null): boolean {
   return !expiresAt || expiresAt.getTime() > Date.now();
 }
@@ -123,7 +125,9 @@ export async function POST(req: Request, { params }: RouteContext) {
     );
   }
 
-  const expiresAt: Date | null = null;
+  // An invite is for joining a draft, and a draft lives a day at a time: a
+  // link nobody used stops working after a week.
+  const expiresAt: Date | null = new Date(Date.now() + INVITE_LIFETIME_MS);
 
   const existingInvite = (await Invite.findOne({
     billId: bill._id,

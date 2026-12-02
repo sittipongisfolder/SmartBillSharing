@@ -1,167 +1,212 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
-import { useState } from 'react';
-import {
-  ScaleIcon,
-  ChartPieIcon,
-  ClipboardDocumentListIcon,
-  ArrowRightIcon,
-} from '@heroicons/react/24/outline';
-import { CheckIcon } from '@heroicons/react/24/solid';
+import Link from 'next/link';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSession } from 'next-auth/react';
+import { PlusIcon } from '@heroicons/react/24/outline';
+import { Avatar, EmptyState, Spinner } from '@/components/ui/Bits';
+import AccountChecklist from '@/components/AccountChecklist';
+import { Leader, Receipt } from '@/components/ui/Receipt';
+import { api } from '@/lib/client/api';
+import { participantName, viewBill, type ApiBill, type BillForViewer, ownerName } from '@/lib/client/billView';
+import { formatAmount } from '@/lib/money';
+import { formatThaiDate } from '@/lib/dates';
 
+/** How many bills each list shows before "see all". */
+const SHOWN = 5;
 
-type SplitKey = 'equal' | 'percentage' | 'personal';
+function sumSatang(values: number[]): number {
+  return values.reduce((s, v) => s + Math.round(v * 100), 0) / 100;
+}
+
+function ToPayRow({ view }: { view: BillForViewer }) {
+  const { bill, mine } = view;
+  return (
+    <li className="flex items-center gap-3 py-3">
+      <Avatar name={ownerName(bill)} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-medium text-ink">{bill.title}</p>
+        <p className="truncate text-sm text-ink-soft">
+          จ่ายให้ {ownerName(bill) || 'เจ้าของบิล'} · {formatThaiDate(bill.createdAt)}
+        </p>
+      </div>
+      <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
+        <span className="amount text-lg font-bold text-owe">{formatAmount(mine?.amount ?? 0)}</span>
+        <Link href={`/bills/${bill._id}/pay`} className="btn btn-primary btn-sm">
+          จ่าย
+        </Link>
+      </div>
+    </li>
+  );
+}
+
+function WaitingRow({ view }: { view: BillForViewer }) {
+  const { bill, unpaid, owedToOwner } = view;
+  const names = unpaid.map(participantName).filter(Boolean);
+  return (
+    <li>
+      <Link href={`/history?billId=${bill._id}`} className="flex items-center gap-3 rounded-lg py-3 hover:bg-table/60">
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-medium text-ink">{bill.title}</p>
+          <p className="truncate text-sm text-ink-soft">
+            ยังไม่จ่าย {unpaid.length} คน: {names.slice(0, 3).join(', ')}
+            {names.length > 3 ? ` และอีก ${names.length - 3} คน` : ''}
+          </p>
+        </div>
+        <span className="amount shrink-0 text-lg font-bold text-ink">{formatAmount(owedToOwner)}</span>
+      </Link>
+    </li>
+  );
+}
 
 export default function Dashboard() {
-  const router = useRouter();
-  const [selectedOption, setSelectedOption] = useState<SplitKey | null>(null);
+  const { data: session } = useSession();
+  const viewerId = (session?.user as { id?: string } | undefined)?.id ?? '';
+  const firstName = (session?.user?.name ?? '').split(/\s+/)[0];
 
-  const handleSelect = (type: SplitKey) => setSelectedOption(type);
+  const [bills, setBills] = useState<ApiBill[] | null>(null);
+  const [failed, setFailed] = useState(false);
 
-  const handleContinue = () => {
-    if (selectedOption === 'equal') {
-      router.push('/open-bill/create-equal?type=equal');
-    } else if (selectedOption === 'percentage') {
-      router.push('/open-bill/create-percent?type=percentage');
-    } else if (selectedOption === 'personal') {
-      router.push('/open-bill/create-separated?type=personal');
+  const load = useCallback(async () => {
+    try {
+      const data = await api<{ bills: ApiBill[] }>('/api/bills');
+      setBills(data.bills ?? []);
+      setFailed(false);
+    } catch {
+      setFailed(true);
     }
-  };
+  }, []);
 
-  const options: Array<{
-    key: SplitKey;
-    title: string;
-    desc: string;
-    Icon: React.ComponentType<{ className?: string }>;
-  }> = [
-    {
-      key: 'equal',
-      title: 'แบ่งบิลเท่ากัน ',
-      desc: 'แบ่งบิลเท่าๆ กันสำหรับทุกคน เหมาะสำหรับการแชร์ค่าอาหารที่ทุกคนกินเหมือนกัน',
-      Icon: ScaleIcon,
-    },
-    {
-      key: 'percentage',
-      title: 'แบ่งตามเปอร์เซ็นต์ ',
-      desc: 'แบ่งบิลตามเปอร์เซ็นต์ที่กำหนด เหมาะสำหรับระดับการจัดการที่ยืดหยุ่นและต้องการความแม่นยำมากขึ้น',
-      Icon: ChartPieIcon,
-    },
-    {
-      key: 'personal',
-      title: 'แบ่งตามรายการ ',
-      desc: 'แบ่งบิลตามรายการเฉพาะของแต่ละคน เหมาะสำหรับการจัดการค่าใช้จ่ายที่ละเอียด',
-      Icon: ClipboardDocumentListIcon,
-    },
-  ];
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const { toPay, waiting, iOwe, owedToMe } = useMemo(() => {
+    const views = (bills ?? []).map((b) => viewBill(b, viewerId));
+    const toPay = views.filter((v) => !v.isOwner && v.mine && v.mine.paymentStatus !== 'paid' && (v.mine.amount ?? 0) > 0);
+    const waiting = views.filter((v) => v.isOwner && v.unpaid.length > 0);
+    return {
+      toPay,
+      waiting,
+      iOwe: sumSatang(toPay.map((v) => v.mine?.amount ?? 0)),
+      owedToMe: sumSatang(waiting.map((v) => v.owedToOwner)),
+    };
+  }, [bills, viewerId]);
 
   return (
-    <div className="min-h-screen bg-[#fbf7f1] text-[#111827]">
-      {/* Top bar (เหมือนในรูป) */}
-      <header className="sticky top-0 z-10 bg-white/80 backdrop-blur border-b border-black/5">
-        <div className="mx-auto max-w-6xl px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#fb8c00]/10 text-[#fb8c00]">
-              <span className="text-lg">🍊</span>
-            </span>
-            <span className="font-semibold">Smart Bill Sharing System</span>
-          </div>   
-        </div>
-      </header>
+    <main className="mx-auto max-w-5xl px-4 pt-6">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:items-start">
+        {/* The balance, printed as a receipt: the one thing to know on opening the app. */}
+        <section aria-labelledby="balance-title">
+          <Receipt>
+            <div className="px-5 pb-3 pt-5">
+              <h1 id="balance-title" className="text-xl font-bold text-ink">
+                {firstName ? `สวัสดี ${firstName}` : 'ยอดของคุณ'}
+              </h1>
+              <p className="text-sm text-ink-soft">ยอดค้างทั้งหมดตอนนี้</p>
 
-      {/* Content */}
-      <main className="mx-auto max-w-6xl px-6">
-        <div className="pt-10 pb-12">
-          {/* breadcrumb */}
-          <div className="text-xs text-[#9ca3af]">
-            <span className="text-[#6b7280]">แบ่งบิล</span>
-            <span className="mx-2">/</span>
-            <span className="text-[#fb8c00]">เลือกวิธีการแบ่งบิล</span>
-          </div>
+              {bills === null && !failed ? (
+                <div className="py-6">
+                  <Spinner />
+                </div>
+              ) : (
+                <div className="mt-4 space-y-2">
+                  <Leader label="คุณต้องจ่าย" amount={<span className={iOwe > 0 ? 'text-owe' : ''}>{formatAmount(iOwe)}</span>} />
+                  <Leader
+                    label="เพื่อนต้องจ่ายคุณ"
+                    amount={<span className={owedToMe > 0 ? 'text-paid' : ''}>{formatAmount(owedToMe)}</span>}
+                  />
+                </div>
+              )}
 
-          <div className="mt-6 text-center">
-            <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">
-              เลือกวิธีการแบ่งบิล
-            </h1>
-            <p className="mt-3 text-sm md:text-base text-[#6b7280]">
-              เลือกวิธีการแบ่งบิลที่เหมาะสมกับคุณและกลุ่มของคุณที่สุด
-          
-            </p>
-          </div>
+              <hr className="perforation my-4" />
+              <Link href="/open-bill" className="btn btn-primary btn-block">
+                <PlusIcon className="h-5 w-5" aria-hidden="true" />
+                สร้างบิลใหม่
+              </Link>
+            </div>
+          </Receipt>
+        </section>
 
-          {/* Cards */}
-          <div className="mt-10 grid grid-cols-1 md:grid-cols-3 gap-6">
-            {options.map(({ key, title, desc, Icon }) => {
-              const active = selectedOption === key;
+        <div className="space-y-6">
+          <AccountChecklist />
+          {failed ? (
+            <div className="note note-error">
+              โหลดบิลไม่สำเร็จ{' '}
+              <button type="button" className="font-semibold underline" onClick={() => void load()}>
+                ลองอีกครั้ง
+              </button>
+            </div>
+          ) : null}
 
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => handleSelect(key)}
-                  className={[
-                    'relative text-left rounded-3xl bg-white border transition-all',
-                    'px-7 py-7 shadow-[0_10px_30px_rgba(0,0,0,0.06)]',
-                    active
-                      ? 'border-[#fb8c00] ring-1 ring-[#fb8c00]/20'
-                      : 'border-black/5 hover:-translate-y-0.5 hover:shadow-[0_14px_40px_rgba(0,0,0,0.08)]',
-                  ].join(' ')}
-                >
-                  {/* Selected check */}
-                  {active && (
-                    <span className="absolute right-5 top-5 inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#fb8c00]">
-                      <CheckIcon className="h-4 w-4 text-white" />
-                    </span>
-                  )}
+          <section className="panel px-4 py-3" aria-labelledby="to-pay-title">
+            <div className="flex items-baseline justify-between gap-3">
+              <h2 id="to-pay-title" className="text-lg font-bold text-ink">
+                ต้องจ่าย
+              </h2>
+              {toPay.length > SHOWN ? (
+                <Link href="/history?view=participant" className="text-sm font-semibold text-ink-soft underline underline-offset-4">
+                  ดูทั้งหมด {toPay.length} บิล
+                </Link>
+              ) : null}
+            </div>
+            {bills === null ? (
+              <div className="py-6 text-center">
+                <Spinner />
+              </div>
+            ) : toPay.length === 0 ? (
+              <p className="py-4 text-ink-soft">ไม่มีบิลค้างจ่าย</p>
+            ) : (
+              <ul className="divide-y divide-line-soft">
+                {toPay.slice(0, SHOWN).map((v) => (
+                  <ToPayRow key={v.bill._id} view={v} />
+                ))}
+              </ul>
+            )}
+          </section>
 
-                  {/* Icon bubble */}
-                  <div
-                    className={[
-                      'h-12 w-12 rounded-2xl flex items-center justify-center',
-                      active ? 'bg-[#fb8c00] text-white' : 'bg-[#fb8c00]/10 text-[#fb8c00]',
-                    ].join(' ')}
+          <section className="panel px-4 py-3" aria-labelledby="waiting-title">
+            <div className="flex items-baseline justify-between gap-3">
+              <h2 id="waiting-title" className="text-lg font-bold text-ink">
+                รอเพื่อนจ่าย
+              </h2>
+              {waiting.length > SHOWN ? (
+                <Link href="/history?view=owner" className="text-sm font-semibold text-ink-soft underline underline-offset-4">
+                  ดูทั้งหมด {waiting.length} บิล
+                </Link>
+              ) : null}
+            </div>
+            {bills === null ? (
+              <div className="py-6 text-center">
+                <Spinner />
+              </div>
+            ) : waiting.length === 0 ? (
+              (bills?.length ?? 0) === 0 ? (
+                <div className="py-3">
+                  <EmptyState
+                    title="ยังไม่มีบิล"
+                    action={
+                      <Link href="/open-bill" className="btn btn-primary">
+                        สร้างบิลแรก
+                      </Link>
+                    }
                   >
-                    <Icon className="h-6 w-6" />
-                  </div>
-
-                  <div className="mt-5">
-                    <div className="text-base font-semibold">{title}</div>
-                    <p className="mt-2 text-sm leading-relaxed text-[#6b7280]">{desc}</p>
-
-                  
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Confirm button */}
-          <div className="mt-10 flex flex-col items-center">
-            <button
-              type="button"
-              onClick={handleContinue}
-              disabled={!selectedOption}
-              className={[
-                'w-full max-w-xl rounded-full py-4 px-7 font-semibold text-white',
-                'bg-[#fb8c00] shadow-[0_12px_30px_rgba(251,140,0,0.28)]',
-                'hover:bg-[#e65100] transition flex items-center justify-center gap-2',
-                'disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-[#fb8c00]',
-              ].join(' ')}
-            >
-              เลือกวิธีนี้
-              <ArrowRightIcon className="h-5 w-5" />
-            </button>
-
-          </div>
+                    ถ่ายรูปใบเสร็จหรือกรอกรายการเอง แล้วเลือกเพื่อนที่จะหารด้วย
+                  </EmptyState>
+                </div>
+              ) : (
+                <p className="py-4 text-ink-soft">ทุกคนจ่ายครบในบิลของคุณแล้ว</p>
+              )
+            ) : (
+              <ul className="divide-y divide-line-soft">
+                {waiting.slice(0, SHOWN).map((v) => (
+                  <WaitingRow key={v.bill._id} view={v} />
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
-      </main>
-
-      {/* Footer */}
-      <footer className="border-t mt-18 border-black/5">
-        <div className="mx-auto max-w-6xl px-6 py-6 text-center text-xs text-[#9ca3af]">
-          © 2025 Smart Bill Sharing System. Designed for graduate students. All rights reserved.
-        </div>
-      </footer>
-    </div>
+      </div>
+    </main>
   );
 }

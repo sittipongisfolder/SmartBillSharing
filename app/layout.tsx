@@ -1,20 +1,27 @@
 import type { Metadata, Viewport } from "next";
-import { Noto_Sans_Thai, Geist_Mono } from "next/font/google";
+import { Bai_Jamjuree, IBM_Plex_Sans_Thai_Looped } from "next/font/google";
 import { Suspense } from "react";
 import AuthProvider from "./components/AuthProvider";
-import AppHeaderActions from "./components/AppHeaderActions";
+import AppShell from "./components/AppShell";
+import { FeedbackProvider } from "@/components/ui/Feedback";
 import "./globals.css";
 
-// One family that covers Thai and Latin, so both scripts share the same weight and height.
-const thaiSans = Noto_Sans_Thai({
-  variable: "--font-thai",
+// Two Thai families with clearly different jobs. Headings, buttons and amounts
+// use Bai Jamjuree, a loopless face with even, lining figures. Running text
+// uses IBM Plex Sans Thai Looped: the traditional looped letters are the
+// easiest Thai to read at small sizes.
+const heading = Bai_Jamjuree({
+  variable: "--font-heading",
   subsets: ["thai", "latin"],
+  weight: ["500", "600", "700"],
   display: "swap",
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+const body = IBM_Plex_Sans_Thai_Looped({
+  variable: "--font-body",
+  subsets: ["thai", "latin"],
+  weight: ["400", "500", "600"],
+  display: "swap",
 });
 
 const APP_NAME = "Smart Bill Sharing";
@@ -36,7 +43,10 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#fb8c00",
+  themeColor: "#16233b",
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({
@@ -46,12 +56,13 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="th">
-      <body className={`${thaiSans.variable} ${geistMono.variable} antialiased`}>
+      <body className={`${heading.variable} ${body.variable} antialiased`}>
         <AuthProvider>
-          <Suspense fallback={null}>
-            <AppHeaderActions />
-          </Suspense>
-          {children}
+          <FeedbackProvider>
+            <Suspense fallback={null}>
+              <AppShell>{children}</AppShell>
+            </Suspense>
+          </FeedbackProvider>
         </AuthProvider>
       </body>
     </html>

@@ -2,71 +2,62 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import bcrypt from 'bcryptjs';
 import { authOptions } from '@/lib/authOptions';
-import { connectMongoDB } from '@/lib/mongodb';
 import User from '@/models/user';
+import { generateToken, hashToken } from '@/lib/tokens';
+import { verifyCurrentPassword } from '@/lib/currentPassword';
+import { BCRYPT_COST, PASSWORD_RULE_TEXT, isAcceptablePassword } from '@/lib/validation';
+import { recordAudit } from '@/lib/audit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 type Body = {
-  currentPassword?: string;
-  newPassword?: string;
+  currentPassword?: unknown;
+  newPassword?: unknown;
 };
-
-const isBcryptHash = (s: string) =>
-  s.startsWith('$2a$') || s.startsWith('$2b$') || s.startsWith('$2y$');
 
 export async function POST(req: Request) {
   try {
     const session = await getServerSession(authOptions);
-    if (!session?.user?.email) {
-      return NextResponse.json({ ok: false, message: 'Unauthorized' }, { status: 401 });
+    const sessionUser = session?.user as { id?: string } | undefined;
+    if (!sessionUser?.id) {
+      return NextResponse.json({ ok: false, message: 'กรุณาเข้าสู่ระบบ' }, { status: 401 });
     }
 
-    const body = (await req.json()) as Body;
-    const currentPassword = (body.currentPassword ?? '').trim();
-    const newPassword = (body.newPassword ?? '').trim();
-
-    if (!currentPassword || !newPassword) {
-      return NextResponse.json({ ok: false, message: 'กรุณากรอกข้อมูลให้ครบ' }, { status: 400 });
+    // A password is used exactly as typed: trimming it here would change what
+    // the person has to type at the login page.
+    const body = ((await req.json().catch(() => null)) ?? {}) as Body;
+    const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+    if (!newPassword) {
+      return NextResponse.json({ ok: false, message: 'กรุณากรอกรหัสผ่านใหม่' }, { status: 400 });
     }
-    if (newPassword.length < 8) {
-      return NextResponse.json(
-        { ok: false, message: 'รหัสผ่านใหม่ควรมีอย่างน้อย 8 ตัวอักษร' },
-        { status: 400 }
-      );
+    if (!isAcceptablePassword(newPassword)) {
+      return NextResponse.json({ ok: false, message: PASSWORD_RULE_TEXT }, { status: 400 });
     }
 
-    await connectMongoDB();
+    const check = await verifyCurrentPassword(sessionUser.id, body.currentPassword);
+    if (!check.ok) return NextResponse.json({ ok: false, message: check.message }, { status: check.status });
 
-    // เผื่อคุณปรับ password ให้ select:false ในอนาคต ก็ยังใช้ได้
-    const user = await User.findOne({ email: session.user.email }).select('+password');
-    if (!user) {
-      return NextResponse.json({ ok: false, message: 'ไม่พบบัญชีผู้ใช้' }, { status: 404 });
-    }
+    const newHash = await bcrypt.hash(newPassword, BCRYPT_COST);
 
-    const stored = user.password;
-    if (typeof stored !== 'string' || stored.length === 0) {
-      return NextResponse.json({ ok: false, message: 'ข้อมูลรหัสผ่านไม่ถูกต้อง' }, { status: 500 });
-    }
+    // Every other signed-in session ends. This tab keeps its own by sending
+    // back the one-time key below (lib/authOptions.ts, settings page).
+    const keepSessionKey = generateToken(24);
+    await User.updateOne(
+      { _id: check.userId },
+      { $set: { password: newHash, passwordChangedAt: new Date(), passwordChangeKeyHash: hashToken(keepSessionKey) } },
+    );
 
-    // ✅ รองรับทั้ง hashed และ plain (กรณีเคยเก็บ plain มาก่อน)
-    const matched = isBcryptHash(stored)
-      ? await bcrypt.compare(currentPassword, stored)
-      : currentPassword === stored;
+    await recordAudit({
+      actor: { kind: 'user', id: check.userId, email: check.email },
+      action: 'PASSWORD_CHANGED',
+      targetType: 'user',
+      targetId: check.userId,
+    });
 
-    if (!matched) {
-      return NextResponse.json({ ok: false, message: 'รหัสผ่านเดิมไม่ถูกต้อง' }, { status: 400 });
-    }
-
-    const newHash = await bcrypt.hash(newPassword, 12);
-
-    // ใช้ updateOne เพื่อกันเคสมี pre-save hash แล้วโดน hash ซ้ำ
-    await User.updateOne({ _id: user._id }, { $set: { password: newHash } });
-
-    return NextResponse.json({ ok: true, message: 'เปลี่ยนรหัสผ่านสำเร็จ' }, { status: 200 });
+    return NextResponse.json({ ok: true, message: 'เปลี่ยนรหัสผ่านสำเร็จ', keepSessionKey }, { status: 200 });
   } catch (err) {
     console.error(err);
-    return NextResponse.json({ ok: false, message: 'Server error' }, { status: 500 });
+    return NextResponse.json({ ok: false, message: 'เกิดข้อผิดพลาด กรุณาลองอีกครั้ง' }, { status: 500 });
   }
 }

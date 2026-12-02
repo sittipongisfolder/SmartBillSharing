@@ -1,0 +1,399 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
+import MoneyInput from '@/components/MoneyInput';
+import { Sheet } from '@/components/ui/Sheet';
+import { useFeedback } from '@/components/ui/Feedback';
+import { api, errorText } from '@/lib/client/api';
+import { formatAmount, normalizeMoneyText, splitEqually, toSatang } from '@/lib/money';
+
+type IdRef = string | { _id: string } | undefined;
+
+export type EditableBill = {
+  _id: string;
+  title: string;
+  totalPrice: number;
+  splitType: string;
+  createdBy: string | { _id: string; name?: string };
+  description?: string;
+  items?: Array<{ items: string; price: number }>;
+  participants: Array<{
+    _id: string;
+    kind?: string;
+    userId?: IdRef;
+    guestId?: IdRef;
+    name: string;
+    amount: number;
+    paymentStatus?: string;
+  }>;
+};
+
+type Person = { _id: string; name: string; email: string };
+
+type ItemRow = { key: string; items: string; price: number | '' };
+type PersonRow = { key: string; userId: string; name: string; amount: number | ''; paid: boolean };
+
+const idOf = (v: unknown): string =>
+  !v ? '' : typeof v === 'string' ? v : typeof v === 'object' && '_id' in (v as object) ? String((v as { _id: unknown })._id) : '';
+
+let seq = 0;
+const nextKey = () => `row-${++seq}`;
+
+const normalizeMoney = normalizeMoneyText;
+
+const moneyOf = (text: string): number | '' => (text === '' ? '' : Number(text));
+
+const sum = (values: Array<number | ''>) => values.reduce<number>((s, v) => s + toSatang(Number(v) || 0), 0) / 100;
+
+/**
+ * Editing a published bill, under the rules the server keeps:
+ * a person who has paid keeps their amount and their place; a bill split by
+ * item, or one with guests, changes only its title and note.
+ */
+export default function EditBillSheet({
+  open,
+  onClose,
+  bill,
+  users,
+  onSaved,
+}: {
+  open: boolean;
+  onClose: () => void;
+  bill: EditableBill | null;
+  users: Person[];
+  onSaved: (updated: EditableBill) => void;
+}) {
+  const { toast } = useFeedback();
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [items, setItems] = useState<ItemRow[]>([]);
+  const [total, setTotal] = useState<number | ''>('');
+  const [people, setPeople] = useState<PersonRow[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const ownerId = bill ? idOf(bill.createdBy) : '';
+  const isEqual = bill?.splitType === 'equal';
+  const hasGuests = !!bill?.participants.some((p) => p.kind === 'guest' || p.kind === 'guest_placeholder' || idOf(p.guestId));
+  const sharesFixed = !!bill && (bill.splitType === 'personal' || hasGuests);
+
+  useEffect(() => {
+    if (!open || !bill) return;
+    setTitle(bill.title ?? '');
+    setDescription(bill.description ?? '');
+    setItems((bill.items ?? []).map((it) => ({ key: nextKey(), items: it.items, price: it.price })));
+    setTotal(Number(bill.totalPrice) || '');
+    setPeople(
+      bill.participants
+        .filter((p) => idOf(p.userId))
+        .map((p) => ({
+          key: nextKey(),
+          userId: idOf(p.userId),
+          name: p.name,
+          amount: Number(p.amount),
+          paid: idOf(p.userId) !== ownerId && (p.paymentStatus === 'paid' || p.paymentStatus === 'pending') && Number(p.amount) > 0,
+        })),
+    );
+    setError('');
+  }, [open, bill, ownerId]);
+
+  const itemsTotal = useMemo(() => sum(items.map((i) => i.price)), [items]);
+  const effectiveTotal = Number(total) || 0;
+
+  // An equal split is worked out the way the server does it, so the preview is what gets saved.
+  const shownAmounts = useMemo(() => {
+    if (!isEqual) return people.map((p) => Number(p.amount) || 0);
+    return splitEqually(effectiveTotal, people.length);
+  }, [isEqual, people, effectiveTotal]);
+
+  const sharesSum = shownAmounts.reduce((s, v) => s + toSatang(v), 0) / 100;
+  const difference = Math.round((effectiveTotal - sharesSum) * 100) / 100;
+
+  // On an equal split a paid person's share would move with the head count.
+  const equalSplitMovesPaid =
+    isEqual && people.some((p, i) => p.paid && toSatang(shownAmounts[i]) !== toSatang(Number(p.amount) || 0));
+
+  const available = users.filter((u) => !people.some((p) => p.userId === u._id));
+
+  const save = async () => {
+    if (!bill || saving) return;
+    setError('');
+    if (!title.trim()) return setError('กรุณากรอกชื่อบิล');
+
+    let body: Record<string, unknown>;
+    if (sharesFixed) {
+      body = { title: title.trim(), description: description.trim() };
+    } else {
+      const cleanItems = items
+        .map((i) => ({ items: i.items.trim(), price: Number(i.price) || 0 }))
+        .filter((i) => i.items && i.price > 0);
+      if (cleanItems.length === 0) return setError('ต้องมีรายการอย่างน้อย 1 รายการ');
+      if (!(effectiveTotal > 0)) return setError('ยอดรวมต้องมากกว่า 0');
+      if (people.some((p) => !p.userId)) return setError('เลือกผู้ร่วมบิลให้ครบทุกแถว หรือลบแถวที่ว่างออก');
+      if (people.length < 2) return setError('ต้องมีผู้ร่วมบิลอย่างน้อย 2 คน');
+      if (!isEqual && difference !== 0) {
+        return setError(
+          difference > 0
+            ? `ยอดของแต่ละคนรวมกันยังขาดอีก ${formatAmount(difference)} บาท`
+            : `ยอดของแต่ละคนรวมกันเกินยอดบิล ${formatAmount(-difference)} บาท`,
+        );
+      }
+      if (equalSplitMovesPaid) {
+        return setError('มีคนจ่ายแล้ว การหารเท่ากันใหม่จะเปลี่ยนยอดของเขา เปลี่ยนเฉพาะชื่อบิลหรือหมายเหตุ หรือสร้างบิลใหม่');
+      }
+      body = {
+        title: title.trim(),
+        description: description.trim(),
+        items: cleanItems,
+        totalPrice: effectiveTotal,
+        participants: people.map((p, i) => ({ userId: p.userId, name: p.name.trim(), amount: shownAmounts[i] })),
+      };
+    }
+
+    setSaving(true);
+    try {
+      const data = await api<{ bill: EditableBill }>(`/api/bills/${bill._id}`, { method: 'PATCH', json: body });
+      onSaved(data.bill);
+      toast.ok('บันทึกการแก้ไขแล้ว เพื่อนในบิลได้รับแจ้งแล้ว');
+      onClose();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title="แก้ไขบิล"
+      size="lg"
+      footer={
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <button type="button" className="btn btn-quiet" onClick={onClose} disabled={saving}>
+            ยกเลิก
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={saving}>
+            {saving ? 'กำลังบันทึก…' : 'บันทึก'}
+          </button>
+        </div>
+      }
+    >
+      {bill ? (
+        <div className="space-y-5">
+          <div>
+            <label className="label" htmlFor="edit-title">
+              ชื่อบิล
+            </label>
+            <input id="edit-title" className="field" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
+          </div>
+
+          {sharesFixed ? (
+            <p className="note note-warn">
+              {hasGuests
+                ? 'บิลนี้มี Guest จึงแก้ได้เฉพาะชื่อบิลและหมายเหตุ'
+                : 'บิลที่แยกตามรายการแก้ได้เฉพาะชื่อบิลและหมายเหตุ'}{' '}
+              ยอดของแต่ละคนผูกกับรายการที่เลือกตอนสร้าง ถ้ารายการหรือยอดผิด ให้ลบบิลแล้วสร้างใหม่
+            </p>
+          ) : (
+            <>
+              <fieldset>
+                <legend className="font-display font-semibold text-ink">รายการ</legend>
+                <ul className="mt-2 space-y-2">
+                  {items.map((it, idx) => (
+                    <li key={it.key} className="flex items-center gap-2">
+                      <label className="sr-only" htmlFor={`item-${it.key}`}>
+                        ชื่อรายการ {idx + 1}
+                      </label>
+                      <input
+                        id={`item-${it.key}`}
+                        className="field min-w-0 flex-1"
+                        value={it.items}
+                        placeholder="ชื่อรายการ"
+                        onChange={(e) =>
+                          setItems((prev) => prev.map((r) => (r.key === it.key ? { ...r, items: e.target.value } : r)))
+                        }
+                      />
+                      <label className="sr-only" htmlFor={`price-${it.key}`}>
+                        ราคา {idx + 1}
+                      </label>
+                      <MoneyInput
+                        id={`price-${it.key}`}
+                        className="field amount w-28 text-right"
+                        placeholder="0.00"
+                        value={it.price}
+                        normalize={normalizeMoney}
+                        onChange={(e) => {
+                          const price = moneyOf(normalizeMoney(e.target.value));
+                          setItems((prev) => prev.map((r) => (r.key === it.key ? { ...r, price } : r)));
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-ink-soft hover:bg-table"
+                        aria-label={`ลบรายการ ${it.items || idx + 1}`}
+                        onClick={() => setItems((prev) => prev.filter((r) => r.key !== it.key))}
+                      >
+                        <TrashIcon className="h-5 w-5" aria-hidden="true" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm mt-2"
+                  onClick={() => setItems((prev) => [...prev, { key: nextKey(), items: '', price: '' }])}
+                >
+                  <PlusIcon className="h-5 w-5" aria-hidden="true" />
+                  เพิ่มรายการ
+                </button>
+              </fieldset>
+
+              <div>
+                <label className="label" htmlFor="edit-total">
+                  ยอดรวมของบิล
+                </label>
+                <MoneyInput
+                  id="edit-total"
+                  className="field amount text-right sm:w-48"
+                  value={total}
+                  normalize={normalizeMoney}
+                  onChange={(e) => setTotal(moneyOf(normalizeMoney(e.target.value)))}
+                />
+                {toSatang(itemsTotal) !== toSatang(effectiveTotal) ? (
+                  <p className="hint">
+                    รายการรวมกัน {formatAmount(itemsTotal)} บาท ส่วนต่างอาจเป็นค่าบริการหรือส่วนลด{' '}
+                    <button type="button" className="font-semibold text-ink underline" onClick={() => setTotal(itemsTotal)}>
+                      ใช้ยอดจากรายการ
+                    </button>
+                  </p>
+                ) : null}
+              </div>
+
+              <fieldset>
+                <legend className="font-display font-semibold text-ink">
+                  ผู้ร่วมบิล {isEqual ? <span className="font-sans text-sm font-normal text-ink-soft">(หารเท่ากัน)</span> : null}
+                </legend>
+                <ul className="mt-2 divide-y divide-line-soft">
+                  {people.map((p, idx) => {
+                    const isOwnerRow = p.userId === ownerId;
+                    const locked = p.paid || isOwnerRow;
+                    return (
+                      <li key={p.key} className="flex flex-wrap items-center gap-2 py-2">
+                        {p.userId ? (
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-medium text-ink">
+                              {p.name}
+                              {isOwnerRow ? <span className="text-ink-soft"> (คุณ)</span> : null}
+                            </span>
+                            {p.paid ? <span className="text-xs font-semibold text-paid">จ่ายแล้ว ยอดนี้แก้ไม่ได้</span> : null}
+                          </span>
+                        ) : (
+                          <span className="min-w-0 flex-1">
+                            <label className="sr-only" htmlFor={`person-${p.key}`}>
+                              เลือกผู้ร่วมบิล
+                            </label>
+                            <select
+                              id={`person-${p.key}`}
+                              className="field"
+                              value=""
+                              onChange={(e) => {
+                                const u = users.find((x) => x._id === e.target.value);
+                                if (!u) return;
+                                setPeople((prev) => prev.map((r) => (r.key === p.key ? { ...r, userId: u._id, name: u.name } : r)));
+                              }}
+                            >
+                              <option value="">เลือกจากเพื่อนและคนที่เคยหารด้วย</option>
+                              {available.map((u) => (
+                                <option key={u._id} value={u._id}>
+                                  {u.name}
+                                </option>
+                              ))}
+                            </select>
+                          </span>
+                        )}
+
+                        {isEqual ? (
+                          <span className="amount w-28 text-right font-semibold">{formatAmount(shownAmounts[idx] ?? 0)}</span>
+                        ) : (
+                          <>
+                            <label className="sr-only" htmlFor={`amount-${p.key}`}>
+                              ยอดของ {p.name || `แถว ${idx + 1}`}
+                            </label>
+                            <MoneyInput
+                              id={`amount-${p.key}`}
+                              className="field amount w-28 text-right"
+                              value={p.amount}
+                              disabled={p.paid}
+                              normalize={normalizeMoney}
+                              onChange={(e) => {
+                                const amount = moneyOf(normalizeMoney(e.target.value));
+                                setPeople((prev) => prev.map((r) => (r.key === p.key ? { ...r, amount } : r)));
+                              }}
+                            />
+                          </>
+                        )}
+
+                        <button
+                          type="button"
+                          className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-ink-soft hover:bg-table disabled:invisible"
+                          aria-label={`นำ ${p.name || `แถว ${idx + 1}`} ออกจากบิล`}
+                          disabled={locked}
+                          onClick={() => setPeople((prev) => prev.filter((r) => r.key !== p.key))}
+                        >
+                          <TrashIcon className="h-5 w-5" aria-hidden="true" />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {available.length > 0 ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm mt-1"
+                    onClick={() => setPeople((prev) => [...prev, { key: nextKey(), userId: '', name: '', amount: '', paid: false }])}
+                  >
+                    <PlusIcon className="h-5 w-5" aria-hidden="true" />
+                    เพิ่มคน
+                  </button>
+                ) : null}
+
+                {!isEqual ? (
+                  <p className={`mt-2 text-sm ${difference === 0 ? 'text-paid' : 'text-owe'}`} aria-live="polite">
+                    {difference === 0
+                      ? 'ยอดของทุกคนรวมกันเท่ากับยอดบิลแล้ว'
+                      : difference > 0
+                        ? `ยังไม่ได้แบ่งอีก ${formatAmount(difference)} บาท`
+                        : `แบ่งเกินยอดบิล ${formatAmount(-difference)} บาท`}
+                  </p>
+                ) : null}
+              </fieldset>
+            </>
+          )}
+
+          <div>
+            <label className="label" htmlFor="edit-note">
+              หมายเหตุ
+            </label>
+            <textarea
+              id="edit-note"
+              className="field"
+              rows={3}
+              maxLength={500}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </div>
+
+          {error ? (
+            <p className="note note-error" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </Sheet>
+  );
+}

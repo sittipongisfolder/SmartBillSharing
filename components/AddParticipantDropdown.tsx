@@ -1,7 +1,11 @@
 'use client';
 
-import { useEffect, useState, useRef, useMemo } from 'react';
-import { CheckIcon } from '@heroicons/react/24/solid';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { MagnifyingGlassIcon } from '@heroicons/react/24/outline';
+import { Avatar, Spinner } from '@/components/ui/Bits';
+import { useFeedback } from '@/components/ui/Feedback';
+import { api, errorText } from '@/lib/client/api';
+import { MIN_SEARCH_LENGTH, useUserSearch } from '@/lib/client/useUserSearch';
 
 interface User {
   _id: string;
@@ -18,12 +22,8 @@ interface AddParticipantDropdownProps {
 }
 
 type TabType = 'friends' | 'search';
-type FriendRequestStatus = 'none' | 'friend' | 'request-sent' | 'request-received';
 
-interface FriendStatus {
-  [userId: string]: FriendRequestStatus;
-}
-
+/** Choosing who joins a bill: friends first, anyone else by search. */
 export function AddParticipantDropdown({
   isOpen,
   onClose,
@@ -31,283 +31,196 @@ export function AddParticipantDropdown({
   selectedUserIds,
   currentUserEmail,
 }: AddParticipantDropdownProps) {
+  const { toast } = useFeedback();
   const [activeTab, setActiveTab] = useState<TabType>('friends');
   const [friends, setFriends] = useState<User[]>([]);
-  const [allUsers, setAllUsers] = useState<User[]>([]);
-  const [friendStatus, setFriendStatus] = useState<FriendStatus>({});
-  const [searchQuery, setSearchQuery] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [sendingRequest, setSendingRequest] = useState<string | null>(null);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [friendsLoading, setFriendsLoading] = useState(false);
+  const [query, setQuery] = useState('');
+  const [sendingTo, setSendingTo] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const search = useUserSearch(activeTab === 'search' ? query : '');
 
-  // ✅ Fetch friends list
   useEffect(() => {
     if (!isOpen) return;
-
-    const fetchFriends = async () => {
-      try {
-        setLoading(true);
-        const res = await fetch('/api/friends/list');
-        const data = await res.json();
-        setFriends(data.friends || []);
-      } catch (error) {
-        console.error('Error fetching friends:', error);
-      } finally {
-        setLoading(false);
-      }
+    let cancelled = false;
+    setFriendsLoading(true);
+    // Friends and anyone already on one of the owner's bills: the people the
+    // server lets onto a bill (lib/billParticipants.ts addableUserIds).
+    api<{ users?: User[]; meId?: string }>('/api/users?scope=contacts')
+      .then((data) => {
+        if (!cancelled) setFriends((data.users ?? []).filter((u) => u._id !== data.meId));
+      })
+      .catch(() => {
+        if (!cancelled) setFriends([]);
+      })
+      .finally(() => {
+        if (!cancelled) setFriendsLoading(false);
+      });
+    return () => {
+      cancelled = true;
     };
-
-    fetchFriends();
   }, [isOpen]);
 
-  // ✅ Fetch all users for search
   useEffect(() => {
-    if (!isOpen) return;
-
-    const fetchUsers = async () => {
-      try {
-        const res = await fetch('/api/users');
-        const data = await res.json();
-        setAllUsers(data || []);
-
-        // ✅ Get status for each user
-        const statusMap: FriendStatus = {};
-        for (const user of data) {
-          const statusRes = await fetch(
-            `/api/friends/request-status?userId=${user._id}`
-          );
-          const statusData = await statusRes.json();
-          statusMap[user._id] = statusData.status;
-        }
-        setFriendStatus(statusMap);
-      } catch (error) {
-        console.error('Error fetching users:', error);
-      }
-    };
-
-    fetchUsers();
-  }, [isOpen]);
-
-  // ✅ Focus search input when tab changes
-  useEffect(() => {
-    if (activeTab === 'search' && isOpen) {
-      setTimeout(() => searchInputRef.current?.focus(), 0);
-    }
+    if (activeTab === 'search' && isOpen) searchRef.current?.focus();
   }, [activeTab, isOpen]);
 
-  // ✅ Filter search results
-  const searchResults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
+  const availableFriends = useMemo(
+    () => friends.filter((f) => !selectedUserIds.has(f._id) && f.email !== currentUserEmail),
+    [friends, selectedUserIds, currentUserEmail],
+  );
 
-    return allUsers
-      .filter((u) => !selectedUserIds.has(u._id))
-      .filter((u) => {
-        const name = (u.name ?? '').toLowerCase();
-        const email = (u.email ?? '').toLowerCase();
-        return name.includes(q) || email.includes(q);
-      })
-      .filter(
-        (u) => u.email !== currentUserEmail // Exclude current user
-      )
-      .slice(0, 20);
-  }, [allUsers, selectedUserIds, searchQuery, currentUserEmail]);
+  const results = search.results.filter((u) => !selectedUserIds.has(u._id));
 
-  // ✅ Filter friends (exclude already selected)
-  const availableFriends = useMemo(() => {
-    return friends.filter(
-      (f) => !selectedUserIds.has(f._id) && f.email !== currentUserEmail
-    );
-  }, [friends, selectedUserIds, currentUserEmail]);
-
-  // ✅ Send friend request
-  const handleSendRequest = async (userId: string) => {
+  const sendRequest = async (userId: string) => {
+    setSendingTo(userId);
     try {
-      setSendingRequest(userId);
-      const res = await fetch('/api/friends/request', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targetUserId: userId }),
-      });
-
-      if (res.ok) {
-        setFriendStatus((prev) => ({
-          ...prev,
-          [userId]: 'request-sent',
-        }));
-      } else {
-        const error = await res.json();
-        alert(`ข้อผิดพลาด: ${error.error}`);
-      }
+      await api('/api/friends/request', { method: 'POST', json: { targetUserId: userId } });
+      search.patch(userId, { friendStatus: 'request-sent' });
+      toast.ok('ส่งคำขอเป็นเพื่อนแล้ว');
     } catch (error) {
-      console.error('Error sending friend request:', error);
-      alert('ไม่สามารถส่งคำขอเพื่อนได้');
+      toast.error(errorText(error));
     } finally {
-      setSendingRequest(null);
+      setSendingTo(null);
     }
   };
 
   if (!isOpen) return null;
 
   return (
-    <div className="mt-2 rounded-xl border border-gray-200 bg-white p-4">
-      {/* Tabs */}
-      <div className="flex gap-2 mb-3 border-b border-gray-200">
-        <button
-          onClick={() => setActiveTab('friends')}
-          className={`px-3 py-2 font-medium text-sm transition ${
-            activeTab === 'friends'
-              ? 'border-b-2 border-[#fb8c00] text-[#fb8c00]'
-              : 'text-gray-600 hover:text-gray-900'
-          }`}
-        >
-          เพื่อน ({availableFriends.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('search')}
-          className={`px-3 py-2 font-medium text-sm transition ${
-            activeTab === 'search'
-              ? 'border-b-2 border-[#fb8c00] text-[#fb8c00]'
-              : 'text-gray-600 hover:text-gray-900'
-          }`}
-        >
-          ค้นหา
-        </button>
+    <div className="panel mt-2 p-3">
+      <div className="inline-flex rounded-lg bg-table p-1" role="tablist" aria-label="วิธีเลือกผู้ร่วมบิล">
+        {(
+          [
+            ['friends', `เพื่อนและคนที่เคยหารด้วย (${availableFriends.length})`],
+            ['search', 'ค้นหาคนอื่น'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === key}
+            onClick={() => setActiveTab(key)}
+            className={`min-h-9 rounded-md px-3 text-sm font-semibold ${
+              activeTab === key ? 'bg-paper text-ink shadow-sm' : 'text-ink-soft'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
-      {/* Tab Content */}
-      {activeTab === 'friends' ? (
-        // Friends Tab
-        <div className="space-y-1 max-h-60 overflow-y-auto">
-          {loading ? (
-            <div className="py-4 text-center text-gray-500 text-sm">
-              กำลังโหลด...
+      <div className="mt-3">
+        {activeTab === 'friends' ? (
+          friendsLoading ? (
+            <div className="py-4 text-center">
+              <Spinner />
             </div>
           ) : availableFriends.length === 0 ? (
-            <div className="py-4 text-center text-gray-500 text-sm">
-              {friends.length === 0
-                ? 'ยังไม่มีเพื่อน'
-                : 'เพื่อนทั้งหมดถูกเลือกแล้ว'}
-            </div>
+            <p className="py-4 text-center text-ink-soft">
+              {friends.length === 0 ? 'ยังไม่มีเพื่อน ค้นหาด้วยชื่อหรืออีเมลได้ที่แท็บ "ค้นหาคนอื่น"' : 'เพิ่มเพื่อนทุกคนแล้ว'}
+            </p>
           ) : (
-            availableFriends.map((friend) => (
-              <button
-                key={friend._id}
-                type="button"
-                onClick={() => onAddParticipant(friend)}
-                className="w-full text-left px-3 py-2 rounded-lg hover:bg-orange-50 transition"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="flex-shrink-0 w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center text-xs font-bold text-slate-500">
-                    {friend.name?.charAt(0)?.toUpperCase() || '?'}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-gray-800 truncate">
-                      {friend.name}
-                    </p>
-                    <p className="text-[11px] text-gray-400 truncate">
-                      {friend.email}
-                    </p>
-                  </div>
-                  <span className="flex-shrink-0 text-[11px] font-semibold text-[#fb8c00] bg-orange-50 px-2 py-0.5 rounded-full">
-                    + เพิ่ม
-                  </span>
-                </div>
-              </button>
-            ))
-          )}
-        </div>
-      ) : (
-        // Search Tab
-        <div className="space-y-2">
-          <input
-            ref={searchInputRef}
-            type="text"
-            placeholder="ค้นหาชื่อหรือ Email..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#fb8c00] focus:outline-none focus:ring-1 focus:ring-[#fb8c00]"
-          />
-
-          <div className="space-y-1 max-h-60 overflow-y-auto">
-            {searchQuery.trim() === '' ? (
-              <div className="py-4 text-center text-gray-500 text-sm">
-                พิมพ์ชื่อหรือ Email เพื่อค้นหา
-              </div>
-            ) : searchResults.length === 0 ? (
-              <div className="py-4 text-center text-gray-500 text-sm">
-                ไม่พบผู้ใช้
-              </div>
-            ) : (
-              searchResults.map((user) => {
-                const status = friendStatus[user._id] || 'none';
-                return (
-                  <div
-                    key={user._id}
-                    className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-gray-50 transition"
+            <ul className="max-h-64 space-y-1 overflow-y-auto">
+              {availableFriends.map((friend) => (
+                <li key={friend._id}>
+                  <button
+                    type="button"
+                    onClick={() => onAddParticipant(friend)}
+                    className="flex min-h-12 w-full items-center gap-3 rounded-lg px-2 text-left hover:bg-table"
                   >
-                    <div className="flex-shrink-0 w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center text-xs font-bold text-slate-500">
-                      {user.name?.charAt(0)?.toUpperCase() || '?'}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-gray-800 truncate">
-                        {user.name}
-                      </p>
-                      <p className="text-[11px] text-gray-400 truncate">
-                        {user.email}
-                      </p>
-                    </div>
-                    <div className="flex gap-1.5 flex-shrink-0">
-                      {/* Add to bill button */}
-                      <button
-                        type="button"
-                        onClick={() => onAddParticipant(user)}
-                        title="เพิ่มเข้าบิล"
-                        className="text-[11px] font-semibold text-[#fb8c00] bg-orange-50 px-2 py-0.5 rounded-full hover:bg-orange-100 transition"
-                      >
-                        + เพิ่ม
-                      </button>
+                    <Avatar name={friend.name} size="sm" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium text-ink">{friend.name}</span>
+                      <span className="block truncate text-xs text-ink-soft">{friend.email}</span>
+                    </span>
+                    <span className="text-sm font-semibold text-ink">เพิ่ม</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : (
+          <div>
+            <label htmlFor="participant-search" className="sr-only">
+              ค้นหาด้วยชื่อหรืออีเมล
+            </label>
+            <div className="relative">
+              <MagnifyingGlassIcon
+                className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-ink-faint"
+                aria-hidden="true"
+              />
+              <input
+                ref={searchRef}
+                id="participant-search"
+                type="search"
+                autoComplete="off"
+                placeholder="ชื่อ หรือต้นอีเมล"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className="field pl-10"
+              />
+            </div>
 
-                      {/* Friend request button */}
-                      {status === 'none' && (
+            <div className="mt-2 max-h-64 overflow-y-auto" aria-live="polite">
+              {query.trim().length < MIN_SEARCH_LENGTH ? (
+                <p className="py-4 text-center text-ink-soft">พิมพ์อย่างน้อย {MIN_SEARCH_LENGTH} ตัวอักษร</p>
+              ) : search.loading ? (
+                <div className="py-4 text-center">
+                  <Spinner label="กำลังค้นหา" />
+                </div>
+              ) : search.error ? (
+                <p className="note note-error">{search.error}</p>
+              ) : results.length === 0 ? (
+                <p className="py-4 text-center text-ink-soft">ไม่พบใครที่ชื่อหรืออีเมลขึ้นต้นด้วย &ldquo;{query.trim()}&rdquo;</p>
+              ) : (
+                <ul className="space-y-1">
+                  <li className="px-2 pb-1 text-xs text-ink-soft">
+                    เพิ่มเข้าบิลได้เมื่อเป็นเพื่อนกันแล้ว หรือเคยอยู่ในบิลของคุณ ถ้ายังไม่ใช่ ใช้ปุ่ม &ldquo;เพิ่ม Guest&rdquo; แล้วส่งลิงก์ให้แทนได้
+                  </li>
+                  {results.map((user) => (
+                    <li key={user._id} className="flex min-h-12 items-center gap-3 rounded-lg px-2">
+                      <Avatar name={user.name} size="sm" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium text-ink">{user.name}</span>
+                        <span className="block truncate text-xs text-ink-soft">{user.email}</span>
+                      </span>
+                      {/* The server checks the same rule: a friend, or someone already on one of your bills. */}
+                      {user.friendStatus === 'friend' || friends.some((f) => f._id === user._id) ? (
                         <button
-                          onClick={() => handleSendRequest(user._id)}
-                          disabled={sendingRequest === user._id}
-                          title="ส่งคำขอเพื่อน"
-                          className="text-[11px] text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full hover:bg-gray-200 transition disabled:opacity-50"
+                          type="button"
+                          className="btn btn-quiet btn-sm"
+                          onClick={() => onAddParticipant({ _id: user._id, name: user.name, email: user.email })}
                         >
-                          ส่งคำขอ
+                          เพิ่ม
                         </button>
-                      )}
-
-                      {status === 'request-sent' && (
-                        <span className="text-[11px] text-green-600 bg-green-50 px-2 py-0.5 rounded-full flex items-center">
-                          <CheckIcon className="h-3 w-3" />
+                      ) : user.friendStatus === 'none' ? (
+                        <button
+                          type="button"
+                          className="btn btn-quiet btn-sm"
+                          disabled={sendingTo === user._id}
+                          onClick={() => void sendRequest(user._id)}
+                        >
+                          ขอเป็นเพื่อน
+                        </button>
+                      ) : (
+                        <span className="text-xs text-ink-soft">
+                          {user.friendStatus === 'request-sent' ? 'รอตอบรับ' : 'รอคุณตอบรับในหน้าเพื่อน'}
                         </span>
                       )}
-
-                      {status === 'friend' && (
-                        <span className="text-[11px] text-green-600 bg-green-50 px-2 py-0.5 rounded-full flex items-center gap-0.5">
-                          <CheckIcon className="h-3 w-3" /> เพื่อน
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })
-            )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
-      {/* Footer */}
-      <div className="mt-3 pt-3 text-right border-t border-gray-200">
-        <button
-          type="button"
-          onClick={onClose}
-          className="px-3 py-1.5 rounded-lg border border-gray-300 text-gray-700 text-sm font-medium hover:bg-gray-50 transition"
-        >
-          ปิด
+      <div className="mt-3 flex justify-end border-t border-line-soft pt-3">
+        <button type="button" className="btn btn-quiet btn-sm" onClick={onClose}>
+          เสร็จ
         </button>
       </div>
     </div>

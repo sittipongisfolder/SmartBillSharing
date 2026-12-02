@@ -1,8 +1,11 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { connectMongoDB } from '@/lib/mongodb';
-import { hashPasswordResetToken, validatePassword } from '@/lib/passwordReset';
+import { hashPasswordResetToken } from '@/lib/passwordReset';
+import { RATE_LIMITS, clientIp, consumeRateLimit, minutesText } from '@/lib/rateLimit';
+import { BCRYPT_COST, PASSWORD_RULE_TEXT, isAcceptablePassword } from '@/lib/validation';
 import User from '@/models/user';
+import { recordAudit } from '@/lib/audit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -14,9 +17,17 @@ type ResetPasswordBody = {
 
 export async function POST(req: Request) {
   try {
-    const body = (await req.json()) as ResetPasswordBody;
-    const token = (body.token ?? '').trim();
-    const password = body.password ?? '';
+    const limit = await consumeRateLimit(`reset-password:${clientIp(req.headers)}`, RATE_LIMITS.resetPasswordPerIp);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        { ok: false, message: `ลองหลายครั้งเกินไป กรุณาลองใหม่ในอีก ${minutesText(limit.retryAfterSeconds)}` },
+        { status: 429 },
+      );
+    }
+
+    const body = ((await req.json().catch(() => null)) ?? {}) as ResetPasswordBody;
+    const token = typeof body.token === 'string' ? body.token.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
 
     if (!token || !password) {
       return NextResponse.json(
@@ -25,11 +36,8 @@ export async function POST(req: Request) {
       );
     }
 
-    if (!validatePassword(password)) {
-      return NextResponse.json(
-        { ok: false, message: 'รหัสผ่านใหม่ควรมีอย่างน้อย 8 ตัวอักษร' },
-        { status: 400 },
-      );
+    if (!isAcceptablePassword(password)) {
+      return NextResponse.json({ ok: false, message: PASSWORD_RULE_TEXT }, { status: 400 });
     }
 
     await connectMongoDB();
@@ -47,18 +55,28 @@ export async function POST(req: Request) {
       );
     }
 
-    const passwordHash = await bcrypt.hash(password, 12);
+    const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
 
     await User.updateOne(
       { _id: user._id },
       {
         $set: {
           password: passwordHash,
+          // Whoever may have been signed in with the old password is signed out.
+          passwordChangedAt: new Date(),
+          passwordChangeKeyHash: null,
           resetPasswordToken: null,
           resetPasswordExpiresAt: null,
         },
       },
     );
+
+    await recordAudit({
+      actor: { kind: 'user', id: String(user._id) },
+      action: 'PASSWORD_RESET',
+      targetType: 'user',
+      targetId: String(user._id),
+    });
 
     return NextResponse.json({ ok: true, message: 'ตั้งรหัสผ่านใหม่สำเร็จ' });
   } catch (error) {

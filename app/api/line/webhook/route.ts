@@ -5,6 +5,8 @@ import { connectMongoDB } from "@/lib/mongodb";
 import LineLinkCode from "@/models/lineLinkCode";
 import User from "@/models/user";
 import { replyText, verifyLineSignature } from "@/lib/line";
+import { RATE_LIMITS, clearRateLimit, consumeRateLimit, minutesText } from "@/lib/rateLimit";
+import { recordAudit } from "@/lib/audit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -96,6 +98,21 @@ export async function POST(request: Request) {
         continue;
       }
 
+      // A 6-digit code can be guessed: a LINE account gets a few tries, then
+      // has to wait. Each try is counted before the code is looked up, so
+      // messages sent all at once cannot pass the limit together; a success
+      // clears the counter. (No counter shared by everyone: one account could
+      // fill it and lock every other user out.)
+      const attemptKey = `line-link:${lineUserId}`;
+      const perUser = await consumeRateLimit(attemptKey, RATE_LIMITS.lineLinkPerLineUser);
+      if (!perUser.allowed) {
+        await replyText(
+          e.replyToken,
+          `❌ ใส่รหัสผิดหลายครั้งเกินไป\nกรุณารอ ${minutesText(RATE_LIMITS.lineLinkPerLineUser.windowSeconds)} แล้วสร้างรหัสใหม่จากหน้าเว็บ`,
+        );
+        continue;
+      }
+
       const codeHash = hashCode(code);
 
       const linkDoc = await LineLinkCode.findOne({
@@ -120,13 +137,28 @@ export async function POST(request: Request) {
         continue;
       }
 
+      // The code is spent first, and only once: two messages with the same
+      // code cannot both link.
+      const spent = await LineLinkCode.findOneAndUpdate(
+        { _id: linkDoc._id, usedAt: null },
+        { $set: { usedAt: new Date() } },
+      );
+      if (!spent) {
+        await replyText(e.replyToken, "❌ รหัสนี้ถูกใช้ไปแล้ว\nกรุณาสร้างรหัสใหม่จากหน้าเว็บ");
+        continue;
+      }
+
       await User.updateOne(
         { _id: linkDoc.userId },
         { $set: { "line.userId": lineUserId, "line.linkedAt": new Date(), lineNotifyEnabled: true } }
       );
-
-      linkDoc.usedAt = new Date();
-      await linkDoc.save();
+      await clearRateLimit(attemptKey);
+      await recordAudit({
+        actor: { kind: "user", id: String(linkDoc.userId) },
+        action: "LINE_LINKED",
+        targetType: "user",
+        targetId: String(linkDoc.userId),
+      });
 
       await replyText(e.replyToken, "✅ เชื่อมบัญชีสำเร็จ!\nจากนี้คุณจะได้รับการแจ้งเตือนผ่าน LINE OA");
     }

@@ -1,46 +1,116 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/lib/authOptions";
 import { connectMongoDB } from "@/lib/mongodb";
 import User from "@/models/user";
 import Bill from "@/models/bill";
+import AuditLog from "@/models/auditLog";
+import { isAdminUser, requireAdmin } from "@/lib/adminAuth";
+import { bangkokStartOfDay } from "@/lib/adminQuery";
+import { auditMetaForDisplay } from "@/lib/auditMeta";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-function startOfToday() {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
+const DAY = 24 * 60 * 60 * 1000;
 
 export async function GET() {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== "admin") {
-    return NextResponse.json(
-      { ok: false, error: "Unauthorized" },
-      { status: 401 },
-    );
-  }
+  const admin = await requireAdmin();
+  if (!isAdminUser(admin)) return admin;
 
   await connectMongoDB();
+  const today = bangkokStartOfDay();
+  const weekAgo = new Date(Date.now() - 7 * DAY);
+  const fortnight = new Date(today.getTime() - 13 * DAY);
 
-  const today = startOfToday();
+  const published = { stage: { $ne: "draft" } };
 
-  const [totalUsers, totalBills, billsToday, openBills, closedBills, paidBills, unpaidBills, pendingBills] =
-    await Promise.all([
-      User.countDocuments(),
-      Bill.countDocuments(),
-      Bill.countDocuments({ createdAt: { $gte: today } }),
-      Bill.countDocuments({ billStatus: { $in: ["unpaid", "pending"] } }),
-      Bill.countDocuments({ billStatus: "paid" }),
-      Bill.countDocuments({ billStatus: "paid" }),
-      Bill.countDocuments({ billStatus: "unpaid" }),
-      Bill.countDocuments({ billStatus: "pending" }),
-    ]);
+  const [
+    totalUsers,
+    newUsersWeek,
+    suspendedUsers,
+    lineLinked,
+    publishedBills,
+    draftBills,
+    billsToday,
+    openBills,
+    paidBills,
+    outstanding,
+    perDay,
+    attention,
+    recent,
+  ] = await Promise.all([
+    User.countDocuments(),
+    User.countDocuments({ createdAt: { $gte: weekAgo } }),
+    User.countDocuments({ disabledAt: { $ne: null } }),
+    User.countDocuments({ "line.userId": { $type: "string" } }),
+    Bill.countDocuments(published),
+    Bill.countDocuments({ stage: "draft" }),
+    Bill.countDocuments({ ...published, createdAt: { $gte: today } }),
+    Bill.countDocuments({ ...published, billStatus: { $in: ["unpaid", "pending"] } }),
+    Bill.countDocuments({ ...published, billStatus: "paid" }),
+    // What participants still owe their bill owners, across published bills.
+    Bill.aggregate<{ amount: number; shares: number }>([
+      { $match: published },
+      { $unwind: "$participants" },
+      {
+        $match: {
+          "participants.paymentStatus": "unpaid",
+          $expr: { $ne: ["$participants.userId", "$createdBy"] },
+        },
+      },
+      { $group: { _id: null, amount: { $sum: "$participants.amount" }, shares: { $sum: 1 } } },
+    ]),
+    Bill.aggregate<{ _id: string; bills: number; amount: number }>([
+      { $match: { ...published, createdAt: { $gte: fortnight } } },
+      {
+        $group: {
+          _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: "Asia/Bangkok" } },
+          bills: { $sum: 1 },
+          amount: { $sum: "$totalPrice" },
+        },
+      },
+      { $sort: { _id: 1 } },
+    ]),
+    AuditLog.countDocuments({
+      action: { $in: ["LOGIN_FAILED", "LOGIN_BLOCKED", "SLIP_REJECTED"] },
+      createdAt: { $gte: new Date(Date.now() - DAY) },
+    }),
+    AuditLog.find({}).sort({ createdAt: -1 }).limit(8).lean(),
+  ]);
+
+  // Every one of the last 14 days, with 0 for a day without bills.
+  const byDay = new Map(perDay.map((d) => [d._id, d]));
+  const days = Array.from({ length: 14 }, (_, i) => {
+    const date = new Date(fortnight.getTime() + i * DAY + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const row = byDay.get(date);
+    return { date, bills: row?.bills ?? 0, amount: Math.round((row?.amount ?? 0) * 100) / 100 };
+  });
 
   return NextResponse.json({
     ok: true,
-    stats: { totalUsers, totalBills, billsToday, openBills, closedBills, paidBills, unpaidBills, pendingBills },
+    stats: {
+      totalUsers,
+      newUsersWeek,
+      suspendedUsers,
+      lineLinked,
+      publishedBills,
+      draftBills,
+      billsToday,
+      openBills,
+      paidBills,
+      outstandingAmount: Math.round((outstanding[0]?.amount ?? 0) * 100) / 100,
+      outstandingShares: outstanding[0]?.shares ?? 0,
+      attentionLastDay: attention,
+    },
+    days,
+    recent: recent.map((r) => ({
+      id: String(r._id),
+      action: r.action,
+      actorId: r.actorId,
+      actorEmail: r.actorEmail,
+      targetType: r.targetType,
+      targetId: r.targetId,
+      meta: auditMetaForDisplay(r.action, r.meta),
+      createdAt: r.createdAt,
+    })),
   });
 }

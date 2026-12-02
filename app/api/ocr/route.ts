@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/authOptions";
+import { RATE_LIMITS, consumeRateLimit, minutesText } from "@/lib/rateLimit";
+import { keepLineTotal } from "@/lib/ocrItems";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -1019,12 +1021,33 @@ export async function POST(req: Request) {
       );
     }
 
+    // Refused before the body is read into memory (the form adds a little to the file).
+    const declaredLength = Number(req.headers.get("content-length") ?? "");
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_FILE_SIZE_BYTES + 512 * 1024) {
+      return NextResponse.json(
+        { ok: false, error: "ไฟล์มีขนาดใหญ่เกินกำหนด" },
+        { status: 413 },
+      );
+    }
+
+    const ocrUserId = (session.user as { id?: string }).id ?? session.user.email ?? "unknown";
+    const limit = await consumeRateLimit(`ocr:${ocrUserId}`, RATE_LIMITS.ocrPerUser);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `สแกนใบเสร็จถี่เกินไป กรุณาลองใหม่ในอีก ${minutesText(limit.retryAfterSeconds)}`,
+        },
+        { status: 429 },
+      );
+    }
+
     const formData = await req.formData();
     const file = formData.get("file");
 
     if (!(file instanceof Blob)) {
       return NextResponse.json(
-        { ok: false, error: "Missing file" },
+        { ok: false, error: "กรุณาเลือกรูปใบเสร็จ" },
         { status: 400 },
       );
     }
@@ -1035,11 +1058,9 @@ export async function POST(req: Request) {
       process.env.TYPHOON_OCR_API_KEY;
 
     if (!apiKey) {
+      console.error("[OCR] not configured: no Typhoon API key");
       return NextResponse.json(
-        {
-          ok: false,
-          error: "Missing API key (set OPENTYPHOON_API_KEY in .env.local)",
-        },
+        { ok: false, error: "ระบบสแกนใบเสร็จยังไม่พร้อมใช้งาน" },
         { status: 500 },
       );
     }
@@ -1070,7 +1091,7 @@ export async function POST(req: Request) {
 
     if (!buf.length) {
       return NextResponse.json(
-        { ok: false, error: "Empty file" },
+        { ok: false, error: "ไฟล์ว่างเปล่า" },
         { status: 400 },
       );
     }
@@ -1091,12 +1112,6 @@ export async function POST(req: Request) {
 
     const dataUrl = `data:${mime};base64,${buf.toString("base64")}`;
 
-    console.log("[OCR] start", {
-      mime,
-      size: buf.length,
-      ocrModel,
-      textModel,
-    });
 
     // 1) OCR เอา raw_text ก่อน
     const ocrResp = await extractRawTextFromImage({
@@ -1107,9 +1122,11 @@ export async function POST(req: Request) {
     });
 
     if (!ocrResp.ok) {
+      // The service's own answer stays in the server log.
+      console.error("[OCR] service error", { status: ocrResp.status, error: ocrResp.error });
       return NextResponse.json(
-        { ok: false, error: ocrResp.error, detail: ocrResp.detail },
-        { status: ocrResp.status },
+        { ok: false, error: "สแกนใบเสร็จไม่สำเร็จ กรุณาลองอีกครั้ง หรือกรอกรายการเอง" },
+        { status: ocrResp.status >= 400 && ocrResp.status < 600 ? ocrResp.status : 502 },
       );
     }
 
@@ -1129,13 +1146,6 @@ export async function POST(req: Request) {
     const regexTotal = findTotalFromText(rawText);
     const regexTitle = sanitizeTitle(null, rawText);
 
-    console.log("[OCR] regex parsed", {
-      regexItemCount: regexItems.length,
-      regexTotal,
-      regexTitle,
-      regexItems: regexItems.slice(0, 10),
-      normalizedTextSample: rawText.slice(0, 500),
-    });
 
     // 3) parse ด้วย text model เพิ่มความแม่นยำ
     const llmParsed = await parseBillFromRawTextWithLLM({
@@ -1175,23 +1185,17 @@ export async function POST(req: Request) {
 
     const response: OCRParsedPayload = {
       title,
-      items,
+      items: items.map(keepLineTotal),
       total,
       raw_text: rawText || null,
     };
 
-    console.log("[OCR] success", {
-      title: response.title,
+    // Counts only: a receipt's text is the user's own data and stays out of the log.
+    console.info("[OCR] done", {
       items: response.items.length,
-      total: response.total,
-      regexItemCount: regexItemsDeduped.length,
-      llmItemCount: llmItems.length,
-      llmLooksReasonable,
+      hasTotal: response.total != null,
+      source: llmLooksReasonable ? "model" : "pattern",
     });
-
-    if (response.items.length === 0) {
-      console.warn("[OCR] No items extracted. rawText (first 800 chars):", rawText.slice(0, 800));
-    }
 
     return NextResponse.json({
       ok: true,
@@ -1204,16 +1208,11 @@ export async function POST(req: Request) {
       },
     });
   } catch (e: unknown) {
-    const msg =
-      typeof e === "object" &&
-      e !== null &&
-      "message" in e &&
-      typeof (e as { message: unknown }).message === "string"
-        ? (e as { message: string }).message
-        : "Server error";
-
     console.error("[OCR] unhandled error", e);
 
-    return NextResponse.json({ ok: false, error: msg }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: "สแกนใบเสร็จไม่สำเร็จ กรุณาลองอีกครั้ง หรือกรอกรายการเอง" },
+      { status: 500 },
+    );
   }
 }

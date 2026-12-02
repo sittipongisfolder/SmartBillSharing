@@ -5,6 +5,7 @@ import type { Session } from "next-auth";
 import { authOptions } from "@/lib/authOptions";
 import { connectMongoDB } from "@/lib/mongodb";
 import User from "@/models/user";
+import { recordAudit } from "@/lib/audit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,6 +42,13 @@ export async function POST() {
       },
     }
   );
+
+  await recordAudit({
+    actor: { kind: "user", id: userId, email: session?.user?.email ?? null },
+    action: "LINE_UNLINKED",
+    targetType: "user",
+    targetId: userId,
+  });
 
   return NextResponse.json({ ok: true, message: "Unlinked" });
 }

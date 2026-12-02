@@ -11,6 +11,8 @@ import { useOcrPreview } from '@/lib/useOcrPreview';
 import { AddParticipantDropdown } from '@/components/AddParticipantDropdown';
 import Image from 'next/image';
 import MoneyInput from '@/components/MoneyInput';
+import { notify } from '@/lib/client/notify';
+import { splitByItems } from '@/lib/money';
 
 interface User {
   _id: string;
@@ -77,7 +79,7 @@ const makeId = () =>
     : `${Date.now()}_${Math.random().toString(16).slice(2)}`;
 
 const btnPrimary =
-  'inline-flex items-center justify-center gap-2 rounded-xl bg-[#fb8c00] px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#e65100] hover:shadow-md disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-600';
+  'inline-flex items-center justify-center gap-2 rounded-xl bg-saffron px-5 py-3 text-sm font-semibold text-ink shadow-sm transition hover:bg-[#ffa01f] hover:shadow-md disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-600';
 
 const btnSecondary =
   'inline-flex items-center justify-center gap-2 rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50';
@@ -320,6 +322,8 @@ function CreateBillPersonalPageInner() {
   }, [participants]);
 
   const addParticipantByUser = (u: User) => {
+    // Someone found by search joins the list the participant rows choose from.
+    setUsers((prev) => (prev.some((x) => x._id === u._id) ? prev : [...prev, u]));
     setParticipants((prev) => {
       if (prev.some((p) => p.kind === 'user' && p.userId === u._id)) return prev;
       return [...prev, { localId: makeId(), kind: 'user', userId: u._id, name: u.name }];
@@ -344,7 +348,9 @@ function CreateBillPersonalPageInner() {
   useEffect(() => {
     async function fetchUsers() {
       try {
-        const res = await fetch('/api/users', { credentials: 'include' });
+        // The caller, their friends and people already on their bills; anyone
+        // else is found through the search in the add-participant panel.
+        const res = await fetch('/api/users?scope=contacts', { credentials: 'include' });
         const data: unknown = await res.json().catch(() => null);
 
         const list =
@@ -433,7 +439,7 @@ function CreateBillPersonalPageInner() {
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : 'เกิดข้อผิดพลาด';
       console.error('Direct upload error:', err);
-      alert(`อัปโหลดรูปบิลล้มเหลว: ${errorMsg}`);
+      notify(`อัปโหลดรูปบิลล้มเหลว: ${errorMsg}`);
     } finally {
       setUploading(false);
       if (directUploadInputRef.current) directUploadInputRef.current.value = '';
@@ -528,30 +534,41 @@ function CreateBillPersonalPageInner() {
       }
     }
 
+    // The shares come from the same rule the app uses everywhere (lib/money.ts
+    // splitByItems): each item split between the people picked for it, a service
+    // charge or discount spread in proportion, and an item nobody was picked for
+    // put on the owner, who paid the shop. They always add up to the total.
+    const myId = users.find((u) => u.email === currentUserEmail)?._id;
+    const ownerKey =
+      selectedParticipants.find((p) => p.kind === 'user' && !!myId && p.userId === myId)?.localId ??
+      selectedParticipants[0]?.localId ??
+      '';
+    const { shares, unassigned } = splitByItems({
+      total,
+      participantKeys: selectedParticipants.map((p) => p.localId),
+      ownerKey,
+      items: lineTotals
+        .filter((it) => it.items.trim())
+        .map((it) => ({
+          price: it.lineTotal,
+          assignedKeys: !it.ownerId
+            ? []
+            : it.ownerId === '__shared__'
+              ? (it.sharedWith ?? []).filter((id) => validIds.has(id))
+              : [it.ownerId],
+        })),
+    });
+
     const perParticipant = selectedParticipants.map((p) => {
       const personal = personalByUser[p.localId] || 0;
       const shared = sharedByUser[p.localId] || 0;
-      const amount = money(personal + shared);
+      const amount = shares[p.localId] ?? 0;
       const percent = total > 0 ? (amount / total) * 100 : 0;
       return { ...p, personal, shared, amount, percent };
     });
 
-    const sumAmt = money(perParticipant.reduce((s, p) => s + p.amount, 0));
-    const rawDiff = round2(total - sumAmt);
-    const isRoundingOnly = Math.abs(rawDiff) <= perParticipant.length * 0.01 + 1e-9;
-    const diff = rawDiff < 0 && !isRoundingOnly ? 0 : rawDiff;
-
-    if (perParticipant.length > 0 && diff !== 0) {
-      perParticipant[perParticipant.length - 1] = {
-        ...perParticipant[perParticipant.length - 1],
-        amount: money(
-          perParticipant[perParticipant.length - 1].amount + diff
-        ),
-      };
-    }
-
-    return { total, sharedTotal, perParticipant, lineTotals, unassignedCount };
-  }, [itemList, selectedParticipants, totalPrice]);
+    return { total, sharedTotal, perParticipant, lineTotals, unassignedCount, unassigned };
+  }, [itemList, selectedParticipants, totalPrice, users, currentUserEmail]);
 
   const handleAddParticipant = () => {
     setIsAddParticipantOpen((v) => !v);
@@ -726,12 +743,12 @@ function CreateBillPersonalPageInner() {
         const data = (await res.json().catch(() => null)) as TyphoonOcrResponse | null;
 
         if (!data) {
-          alert(`OCR ไม่สำเร็จ: HTTP ${res.status}`);
+          notify(`OCR ไม่สำเร็จ: HTTP ${res.status}`);
           return;
         }
 
         if (!res.ok || data.ok === false) {
-          alert(
+          notify(
             `OCR ไม่สำเร็จ: ${data.ok === false ? data.error || 'Unknown error' : `HTTP ${res.status}`}`
           );
           return;
@@ -775,7 +792,7 @@ function CreateBillPersonalPageInner() {
         ? 'OCR ใช้เวลานานเกินไป โปรดลองใหม่อีกครั้ง'
         : 'OCR ล้มเหลว (network/server)';
       console.error('OCR error:', err);
-      alert(errorMsg);
+      notify(errorMsg);
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -920,7 +937,7 @@ function CreateBillPersonalPageInner() {
       }
     } catch (err) {
       console.error('Accept OCR error:', err);
-      alert('เกิดข้อผิดพลาดในการปรับปรุงข้อมูล');
+      notify('เกิดข้อผิดพลาดในการปรับปรุงข้อมูล');
     } finally {
       ocrPreview.setLoading(false);
     }
@@ -1221,7 +1238,7 @@ function CreateBillPersonalPageInner() {
       }, 1500);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'เกิดข้อผิดพลาด';
-      alert(message);
+      notify(message);
     } finally {
       setCreatingInvite(false);
     }
@@ -1243,31 +1260,27 @@ function CreateBillPersonalPageInner() {
 
     try {
       if (!title.trim()) {
-        alert('กรุณากรอกชื่อบิล');
+        notify('กรุณากรอกชื่อบิล');
         return;
       }
 
       if (selectedParticipants.length === 0) {
-        alert('กรุณาเลือก Participants อย่างน้อย 1 คน');
+        notify('กรุณาเลือก Participants อย่างน้อย 1 คน');
         return;
       }
 
       if (selectedParticipants.length <= 1) {
-        alert('ต้องมีผู้เข้าร่วมอย่างน้อย 2 คน ระบบนี้ใช้สำหรับหารบิล');
+        notify('ต้องมีผู้เข้าร่วมอย่างน้อย 2 คน ระบบนี้ใช้สำหรับหารบิล');
         return;
       }
 
       if (calc.total <= 0) {
-        alert('ยอดรวมต้องมากกว่า 0');
+        notify('ยอดรวมต้องมากกว่า 0');
         return;
       }
 
-      if (calc.unassignedCount > 0) {
-        alert(
-          `มี ${calc.unassignedCount} รายการที่ยังไม่ครบ (ยังไม่เลือก Owner หรือยังไม่เลือกคนหารใน Shared)`
-        );
-        return;
-      }
+      // An item nobody was picked for is the owner's: they paid the shop. The
+      // page says so under the shares; saving goes on.
 
       const getParticipantKey = (localId: string): string | null => {
         const p = selectedParticipants.find((sp) => sp.localId === localId);
@@ -1379,7 +1392,7 @@ function CreateBillPersonalPageInner() {
       }
 
       if (res.ok) {
-        alert(draftBillId ? 'เปิดบิลสำเร็จ!' : 'สร้างบิลสำเร็จ!');
+        notify(draftBillId ? 'เปิดบิลสำเร็จ!' : 'สร้างบิลสำเร็จ!');
         localStorage.removeItem('ocrReceiptImageUrl');
         localStorage.removeItem('ocrReceiptImagePublicId');
 
@@ -1404,7 +1417,7 @@ function CreateBillPersonalPageInner() {
       } else {
         console.log('CREATE BILL ERROR:', res.status, data);
         const msg = getErrorMessage(data) || 'Bad Request';
-        alert(`สร้างบิลไม่สำเร็จ: ${msg}`);
+        notify(`สร้างบิลไม่สำเร็จ: ${msg}`);
       }
     } finally {
       setSubmitting(false);
@@ -1412,27 +1425,17 @@ function CreateBillPersonalPageInner() {
   };
 
   return (
-    <div className="min-h-screen bg-[#fbf7f1] text-[#111827]">
-      <header className="sticky top-0 z-10 bg-white/80 backdrop-blur border-b border-black/5">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#fb8c00]/10 text-[#fb8c00]">
-              <span className="text-lg">🍊</span>
-            </span>
-            <span className="font-semibold">Smart Bill Sharing System</span>
-          </div>
-        </div>
-      </header>
+    <div className="text-ink">
 
-      <div className="min-h-screen flex flex-col items-center justify-center p-4 sm:p-6 bg-[radial-gradient(circle_at_top_right,#fff5e6_0%,#ffffff_40%,#fff0e0_100%)]">
-        <div className="w-full max-w-2xl bg-white rounded-2xl shadow-xl p-4 sm:p-8 relative">
-          <h1 className="text-2xl sm:text-3xl font-bold mb-4 text-center text-[#4a4a4a]">
+      <div className="mx-auto max-w-2xl px-4 pt-6">
+        <div className="panel relative p-4 sm:p-6">
+          <h1 className="text-2xl sm:text-[1.75rem] font-bold mb-4 text-ink">
             สร้างบิลใหม่ <span className="block sm:inline text-sm font-normal text-gray-500">({splitTypeLabel})</span>
           </h1>
 
           <div className="border-dashed border-2 border-gray-300 rounded-xl p-4 sm:p-8 text-center mb-6">
-            <p className="text-base sm:text-lg text-[#4a4a4a] mb-2">อัปโหลดรูปบิล หรือ ลากไฟล์มาวาง</p>
-            <p className="text-xs text-gray-400 mb-2">รองรับ PNG, JPG ขนาดไม่เกิน 10MB</p>
+            <p className="text-base sm:text-lg text-ink mb-2">ถ่ายรูปหรือเลือกรูปใบเสร็จ</p>
+            <p className="text-xs text-gray-400 mb-2">ระบบจะอ่านรายการและยอดรวมให้ ตรวจแก้ได้ก่อนบันทึก</p>
 
             {selectedImagePreview ? (
               <div className="mb-4 relative">
@@ -1500,7 +1503,7 @@ function CreateBillPersonalPageInner() {
 
           <div className="flex items-center justify-center mb-6">
             <hr className="w-1/3 border-[#e0e0e0]" />
-            <span className="mx-2 text-[#4a4a4a] text-sm">หรือ</span>
+            <span className="mx-2 text-ink text-sm">หรือ</span>
             <hr className="w-1/3 border-[#e0e0e0]" />
           </div>
 
@@ -1508,7 +1511,7 @@ function CreateBillPersonalPageInner() {
             <label className="block mb-1 text-sm text-gray-600">ชื่อบิล</label>
             <input
               type="text"
-              className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
+              className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25"
               placeholder="เช่น เลี้ยงข้าวทีมวันศุกร์"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -1523,7 +1526,7 @@ function CreateBillPersonalPageInner() {
                     <label className="block mb-1 text-sm text-gray-600">รายการ</label>
                     <input
                       type="text"
-                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
+                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25"
                       placeholder="เช่น ข้าวผัด"
                       value={it.items}
                       onChange={(e) =>
@@ -1539,7 +1542,7 @@ function CreateBillPersonalPageInner() {
                       min={1}
                       step={1}
                       inputMode="numeric"
-                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
+                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25"
                       placeholder="1"
                       value={it.qty}
                       onChange={(e) =>
@@ -1553,7 +1556,7 @@ function CreateBillPersonalPageInner() {
                     <input
                       type="text"
                       inputMode="decimal"
-                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
+                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25"
                       value={it.price}
                       placeholder="0.00"
                       title="สูงสุด 999999.99"
@@ -1652,14 +1655,14 @@ function CreateBillPersonalPageInner() {
                         <button
                           type="button"
                           onClick={() => sharedSelectAll(it.id)}
-                          className="text-[11px] px-2.5 py-1 rounded-lg border border-gray-300 hover:bg-gray-50"
+                          className="min-h-9 text-xs px-3 py-1.5 rounded-lg border border-gray-300 hover:bg-gray-50"
                         >
                           ทั้งหมด
                         </button>
                         <button
                           type="button"
                           onClick={() => sharedClearAll(it.id)}
-                          className="text-[11px] px-2.5 py-1 rounded-lg border border-gray-300 hover:bg-gray-50"
+                          className="min-h-9 text-xs px-3 py-1.5 rounded-lg border border-gray-300 hover:bg-gray-50"
                         >
                           ล้าง
                         </button>
@@ -1829,7 +1832,7 @@ function CreateBillPersonalPageInner() {
                         <button
                           type="button"
                           onClick={() => handleRemoveParticipant(index)}
-                          className="h-6 w-6 inline-flex items-center justify-center rounded text-rose-400 hover:bg-rose-50 hover:text-rose-600 transition"
+                          className="h-11 w-11 inline-flex items-center justify-center rounded-lg text-rose-400 hover:bg-rose-50 hover:text-rose-600 transition"
                         >
                           <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor">
                             <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
@@ -1886,7 +1889,7 @@ function CreateBillPersonalPageInner() {
             <label htmlFor="bill-total" className="block mb-1 text-sm text-gray-600">ยอดรวมทั้งหมด</label>
             <MoneyInput
               id="bill-total"
-              className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
+              className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25"
               placeholder="0.00"
               value={totalPrice === '' ? '' : money(totalPrice)}
               normalize={normalizeMoneyInput}
@@ -1898,7 +1901,7 @@ function CreateBillPersonalPageInner() {
             <label className="block mb-1 text-sm text-gray-600">รายละเอียดเพิ่มเติม</label>
             <textarea
               rows={3}
-              className="w-full p-3 border text-gray-800 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00] resize-none"
+              className="w-full p-3 border text-gray-800 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25 resize-none"
               placeholder="....."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -1906,7 +1909,7 @@ function CreateBillPersonalPageInner() {
           </div>
 
           <div className="mb-4 text-center">
-            <p className="text-lg text-[#4a4a4a]">รวมทั้งหมด</p>
+            <p className="text-lg text-ink">รวมทั้งหมด</p>
             <p className="text-2xl font-semibold text-[#fb8c00]">
               {money(calc.total).toFixed(2)} ฿
             </p>
@@ -1917,7 +1920,7 @@ function CreateBillPersonalPageInner() {
 
           <div className="mb-6">
             <div className="text-center mb-2">
-              <p className="text-lg font-semibold text-[#4a4a4a]">
+              <p className="text-lg font-semibold text-ink">
                 สรุปยอดที่ต้องจ่าย
               </p>
             </div>
@@ -1931,14 +1934,10 @@ function CreateBillPersonalPageInner() {
                 <div className="space-y-2">
                   {calc.perParticipant.map((p) => (
                     <div key={p.localId} className="flex items-start sm:items-center justify-between gap-3">
-                      <div className="text-[#4a4a4a] min-w-0">
+                      <div className="text-ink min-w-0">
                         {p.name} ({calc.total > 0 ? p.percent.toFixed(0) : '0'}%)
-                        <div className="text-xs text-gray-500">
-                          ของตัวเอง: {money(p.personal).toFixed(2)} ฿ + Shared ที่โดนหาร:{' '}
-                          {money(p.shared).toFixed(2)} ฿
-                        </div>
                       </div>
-                      <div className="text-[#4a4a4a] font-semibold whitespace-nowrap">
+                      <div className="text-ink font-semibold whitespace-nowrap">
                         {money(p.amount).toFixed(2)} ฿
                       </div>
                     </div>
@@ -1948,9 +1947,9 @@ function CreateBillPersonalPageInner() {
             </div>
 
             {calc.unassignedCount > 0 && (
-              <p className="mt-2 text-xs text-red-500">
-                ยังมี {calc.unassignedCount}{' '}
-                รายการที่ยังไม่ครบ (ยังไม่เลือก Owner หรือยังไม่เลือกคนหารใน Shared)
+              <p className="mt-2 text-sm text-saffron-deep">
+                ยังมี {calc.unassignedCount} รายการที่ยังไม่ได้เลือกคน ({money(calc.unassigned).toFixed(2)} ฿)
+                รายการเหล่านี้จะนับเป็นของคุณ (เจ้าของบิล) ถ้าไม่ใช่ ให้เลือกคนก่อนบันทึก
               </p>
             )}
           </div>
@@ -1962,7 +1961,7 @@ function CreateBillPersonalPageInner() {
               className={`w-full sm:w-70 inline-flex items-center justify-center gap-2 px-3 py-3 font-semibold rounded-full shadow-md transition-all duration-300 ${
                 submitting || uploading
                   ? 'bg-gray-300 text-gray-600 cursor-not-allowed'
-                  : 'bg-[#fb8c00] text-white hover:bg-[#e65100] hover:shadow-lg'
+                  : 'bg-saffron text-ink hover:bg-[#ffa01f] hover:shadow-lg'
               }`}
               type="button"
             >
@@ -1998,7 +1997,7 @@ function CreateBillPersonalPageInner() {
 
 export default function CreatePersonalPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#fbf7f1]" />}>
+    <Suspense fallback={<div className="min-h-dvh" />}>
       <CreateBillPersonalPageInner />
     </Suspense>
   );
