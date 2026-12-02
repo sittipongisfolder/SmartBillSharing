@@ -5,9 +5,12 @@ import { connectMongoDB } from "@/lib/mongodb";
 import User from "@/models/user";
 import { RATE_LIMITS, clearRateLimit, clientIp, consumeRateLimit, isRateLimited } from "@/lib/rateLimit";
 import { hashToken } from "@/lib/tokens";
+import { recordAudit } from "@/lib/audit";
 
 /** Shown by the login page when a caller has to wait before trying again. */
 export const TOO_MANY_LOGIN_ATTEMPTS = "TooManyAttempts";
+/** Shown by the login page when an admin has suspended the account. */
+export const ACCOUNT_SUSPENDED = "AccountSuspended";
 
 type UserRole = "user" | "admin";
 
@@ -76,8 +79,14 @@ export const authOptions: NextAuthOptions = {
           throw new Error(TOO_MANY_LOGIN_ATTEMPTS);
         }
 
-        const failed = async () => {
+        const failed = async (reason: string) => {
           await consumeRateLimit(ipKey, RATE_LIMITS.loginPerIp);
+          await recordAudit({
+            actor: { kind: "system" },
+            action: "LOGIN_FAILED",
+            targetType: "user",
+            meta: { email, reason },
+          });
           return null;
         };
 
@@ -85,12 +94,31 @@ export const authOptions: NextAuthOptions = {
           await connectMongoDB();
 
           const user = await User.findOne({ email });
-          if (!user) return failed();
+          if (!user) return failed("no account");
 
           const isMatch = await bcrypt.compare(password, user.password);
-          if (!isMatch) return failed();
+          if (!isMatch) return failed("wrong password");
+
+          // A suspended account is refused even with the right password, and
+          // that does not count as a guess.
+          if (user.disabledAt) {
+            await recordAudit({
+              actor: { kind: "user", id: user._id.toString(), email: user.email },
+              action: "LOGIN_BLOCKED",
+              targetType: "user",
+              targetId: user._id.toString(),
+              meta: { reason: "suspended" },
+            });
+            throw new Error(ACCOUNT_SUSPENDED);
+          }
 
           await clearRateLimit(emailKey);
+          await recordAudit({
+            actor: { kind: "user", id: user._id.toString(), email: user.email },
+            action: "LOGIN",
+            targetType: "user",
+            targetId: user._id.toString(),
+          });
 
           const role: UserRole = user.role === "admin" ? "admin" : "user";
 
@@ -105,6 +133,8 @@ export const authOptions: NextAuthOptions = {
             promptPayPhone: user.promptPayPhone,
           };
         } catch (err) {
+          // A suspended account has its own message on the login page.
+          if (err instanceof Error && err.message === ACCOUNT_SUSPENDED) throw err;
           console.error("❌ Auth error:", err);
           return null;
         }
@@ -152,12 +182,14 @@ export const authOptions: NextAuthOptions = {
         promptPayPhone?: string;
         passwordChangedAt?: Date | null;
         passwordChangeKeyHash?: string | null;
+        disabledAt?: Date | null;
+        sessionsRevokedAt?: Date | null;
       };
       let account: AccountRow | null;
       try {
         await connectMongoDB();
         account = await User.findById(customToken.id)
-          .select("name role bank bankAccountNumber promptPayPhone passwordChangedAt passwordChangeKeyHash")
+          .select("name role bank bankAccountNumber promptPayPhone passwordChangedAt passwordChangeKeyHash disabledAt sessionsRevokedAt")
           .lean<AccountRow | null>();
       } catch (error) {
         // The database is out of reach for a moment: keep the session as it
@@ -166,8 +198,10 @@ export const authOptions: NextAuthOptions = {
         return customToken;
       }
       if (!account) throw new Error("Account no longer exists");
+      if (account.disabledAt) throw new Error("Account suspended");
 
       const changedAt = account.passwordChangedAt ? new Date(account.passwordChangedAt).getTime() : 0;
+      const revokedAt = account.sessionsRevokedAt ? new Date(account.sessionsRevokedAt).getTime() : 0;
       const startedAt =
         typeof customToken.authTime === "number"
           ? customToken.authTime
@@ -175,21 +209,24 @@ export const authOptions: NextAuthOptions = {
             ? token.iat * 1000
             : 0;
 
-      // The tab that just changed the password stays signed in by showing the
-      // one-time key the change answered with. Another session holding only
-      // its cookie does not have that key, so it is signed out like the rest.
+      // The tab that just changed the password, or that signed out every
+      // other device, stays signed in by showing the one-time key that action
+      // answered with. Another session holding only its cookie does not have
+      // that key, so it is signed out like the rest. (An admin's sign-out
+      // clears the key, so it cannot be used against an admin's decision.)
       const offeredKey = (session as { passwordChangeKey?: unknown } | undefined)?.passwordChangeKey;
+      const keyIssuedAt = Math.max(changedAt, revokedAt);
       const keepAfterChange =
         trigger === "update" &&
         typeof offeredKey === "string" &&
         !!account.passwordChangeKeyHash &&
         hashToken(offeredKey) === account.passwordChangeKeyHash &&
-        changedAt > 0 &&
-        Date.now() - changedAt < PASSWORD_CHANGE_GRACE_MS;
+        keyIssuedAt > 0 &&
+        Date.now() - keyIssuedAt < PASSWORD_CHANGE_GRACE_MS;
       if (keepAfterChange) {
         customToken.authTime = Date.now();
         await User.updateOne({ _id: customToken.id }, { $set: { passwordChangeKeyHash: null } });
-      } else if (changedAt > startedAt) {
+      } else if (changedAt > startedAt || revokedAt > startedAt) {
         throw new Error("Password changed since this session started");
       }
 

@@ -11,6 +11,7 @@ import { getInviteIdFromPublicToken, hashToken } from "@/lib/tokens";
 import { ACCESS_LINK_LIFETIME_MS, issueAccessLink } from "@/lib/guestAccess";
 import { isString } from "@/lib/typeGuards";
 import { isObjectIdString } from "@/lib/validation";
+import { recordAudit } from "@/lib/audit";
 
 export const runtime = "nodejs";
 
@@ -194,6 +195,14 @@ export async function POST(req: Request) {
       { _id: invite._id },
       { $set: { guestId: guest._id, expiresAt: new Date(Date.now() + ACCESS_LINK_LIFETIME_MS) } },
     );
+
+    await recordAudit({
+      actor: { kind: "guest", id: String(guest._id) },
+      action: "GUEST_JOINED",
+      targetType: "bill",
+      targetId: String(bill._id),
+      meta: { name: displayName },
+    });
 
     return redirectTo(await issueAccessLink(guest._id, bill._id));
   } catch (error) {

@@ -7,6 +7,7 @@ import User from '@/models/user';
 import { generateToken, hashToken } from '@/lib/tokens';
 import { RATE_LIMITS, consumeRateLimit, minutesText } from '@/lib/rateLimit';
 import { BCRYPT_COST, PASSWORD_RULE_TEXT, isAcceptablePassword } from '@/lib/validation';
+import { recordAudit } from '@/lib/audit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -77,6 +78,13 @@ export async function POST(req: Request) {
       { _id: user._id },
       { $set: { password: newHash, passwordChangedAt: new Date(), passwordChangeKeyHash: hashToken(keepSessionKey) } },
     );
+
+    await recordAudit({
+      actor: { kind: 'user', id: String(user._id), email: user.email },
+      action: 'PASSWORD_CHANGED',
+      targetType: 'user',
+      targetId: String(user._id),
+    });
 
     return NextResponse.json({ ok: true, message: 'เปลี่ยนรหัสผ่านสำเร็จ', keepSessionKey }, { status: 200 });
   } catch (err) {

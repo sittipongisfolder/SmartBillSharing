@@ -18,6 +18,7 @@ import {
 } from "@/lib/billParticipants";
 import { parseMoney, splitEqually, toSatang } from "@/lib/money";
 import { isObjectIdString } from "@/lib/validation";
+import { recordAudit } from "@/lib/audit";
 
 type PaymentStatus = "unpaid" | "paid";
 
@@ -284,6 +285,13 @@ export async function PATCH(req: NextRequest, ctx: RouteContext) {
       billDoc.title = nextTitle;
       billDoc.description = nextDescription;
       await billDoc.save();
+      await recordAudit({
+        actor: { kind: "user", id: String(sessionUserId), email: session?.user?.email ?? null },
+        action: "BILL_UPDATED",
+        targetType: "bill",
+        targetId: billId,
+        meta: { title: nextTitle, fields: [prevTitle !== nextTitle ? "title" : "", prevDesc !== nextDescription ? "description" : ""].filter(Boolean) },
+      });
 
       const changed = prevTitle !== nextTitle || prevDesc !== nextDescription;
       if (changed) {
@@ -428,6 +436,13 @@ export async function PATCH(req: NextRequest, ctx: RouteContext) {
     billDoc.billStatus = computeBillStatus(nextParticipants, ownerId);
 
     await billDoc.save();
+    await recordAudit({
+      actor: { kind: "user", id: String(sessionUserId), email: session?.user?.email ?? null },
+      action: "BILL_UPDATED",
+      targetType: "bill",
+      targetId: billId,
+      meta: { title: nextTitle, total: nextTotal, previousTotal: prevTotal, splitType: requestedSplit, people: nextParticipants.length },
+    });
 
     const hintParts: string[] = [];
     if (prevTitle !== nextTitle) hintParts.push("ชื่อบิล");
@@ -499,6 +514,13 @@ export async function DELETE(_req: NextRequest, ctx: RouteContext) {
     }
 
     await Bill.deleteOne({ _id: billId });
+    await recordAudit({
+      actor: { kind: "user", id: String(sessionUserId), email: session?.user?.email ?? null },
+      action: "BILL_DELETED",
+      targetType: "bill",
+      targetId: billId,
+      meta: { title: billDoc.title, total: billDoc.totalPrice, stage: billDoc.stage },
+    });
     // The transfers that paid this bill are free again, so the same slips can
     // pay a bill made to replace it.
     await SlipReference.deleteMany({ billId });

@@ -6,6 +6,7 @@ import bcrypt from "bcryptjs";
 import { isKnownBank, normalizeBankName } from "@/lib/banks";
 import { RATE_LIMITS, clientIp, consumeRateLimit, minutesText } from "@/lib/rateLimit";
 import { BCRYPT_COST, PASSWORD_RULE_TEXT, isAcceptablePassword } from "@/lib/validation";
+import { recordAudit } from "@/lib/audit";
 
 type RegisterBody = {
   username?: unknown;
@@ -136,7 +137,13 @@ export async function POST(request: NextRequest) {
       newUserData.promptPayPhone = promptPayPhone;
     }
 
-    await User.create(newUserData);
+    const created = await User.create(newUserData);
+    await recordAudit({
+      actor: { kind: "user", id: String(created._id), email },
+      action: "USER_REGISTERED",
+      targetType: "user",
+      targetId: String(created._id),
+    });
 
     return NextResponse.json({ message: "สมัครสมาชิกสำเร็จ" }, { status: 201 });
   } catch (error) {

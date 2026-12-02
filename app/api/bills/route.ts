@@ -17,6 +17,7 @@ import {
 } from "@/lib/billParticipants";
 import { parseMoney, splitEqually, toSatang } from "@/lib/money";
 import { isObjectIdString, ownCloudinaryUrl } from "@/lib/validation";
+import { recordAudit } from "@/lib/audit";
 
 type ParticipantPaymentStatus = "unpaid" | "paid";
 type ItemSplitMode = "equal" | "single" | "shared";
@@ -229,6 +230,13 @@ export async function POST(req: NextRequest) {
     });
 
     try {
+      await recordAudit({
+        actor: { kind: "user", id: userId, email: session?.user?.email ?? null },
+        action: "BILL_CREATED",
+        targetType: "bill",
+        targetId: String(newBill._id),
+        meta: { title, total, splitType, people: participants.length },
+      });
       await notifyBillAddedYou({ billId: newBill._id, actorUserId: userId });
     } catch (err) {
       console.error("⚠️ notifyBillAddedYou failed:", err);

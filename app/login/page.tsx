@@ -7,8 +7,9 @@ import Link from 'next/link';
 import AuthFrame from '@/app/components/AuthFrame';
 import { PasswordField, TextField } from '@/components/ui/Bits';
 
-/** The error name the sign-in route gives when a caller has to wait (lib/authOptions.ts). */
+/** The error names the sign-in route gives (lib/authOptions.ts). */
 const TOO_MANY_LOGIN_ATTEMPTS = 'TooManyAttempts';
+const ACCOUNT_SUSPENDED = 'AccountSuspended';
 
 function LoginContent() {
   const [email, setEmail] = useState('');
@@ -31,6 +32,11 @@ function LoginContent() {
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (loading) return;
+    // The button stays usable: pressing it says what is missing.
+    if (!email.trim() || !password) {
+      setError(!email.trim() ? 'กรุณากรอกอีเมล' : 'กรุณากรอกรหัสผ่าน');
+      return;
+    }
     setLoading(true);
     setError('');
 
@@ -41,7 +47,9 @@ function LoginContent() {
         setError(
           res.error === TOO_MANY_LOGIN_ATTEMPTS
             ? 'ลองเข้าสู่ระบบผิดหลายครั้งเกินไป กรุณารอ 15 นาทีแล้วลองใหม่ หรือกด "ลืมรหัสผ่าน"'
-            : 'อีเมลหรือรหัสผ่านไม่ถูกต้อง',
+            : res.error === ACCOUNT_SUSPENDED
+              ? 'บัญชีนี้ถูกระงับการใช้งานโดยผู้ดูแลระบบ'
+              : 'อีเมลหรือรหัสผ่านไม่ถูกต้อง',
         );
         setLoading(false);
         return;
@@ -113,7 +121,7 @@ function LoginContent() {
           </p>
         ) : null}
 
-        <button type="submit" className="btn btn-primary btn-block" disabled={loading || !email || !password}>
+        <button type="submit" className="btn btn-primary btn-block" disabled={loading}>
           {loading ? 'กำลังเข้าสู่ระบบ…' : 'เข้าสู่ระบบ'}
         </button>
       </form>

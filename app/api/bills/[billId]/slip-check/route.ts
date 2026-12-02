@@ -21,6 +21,7 @@ import {
   notifyGuestPaidToOwner,
   notifyBillClosed,
 } from "@/lib/notify";
+import { recordAudit } from "@/lib/audit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -877,6 +878,24 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
       }
       throw saveError;
     }
+
+    await recordAudit({
+      actor:
+        actorMode === "guest"
+          ? { kind: "guest", id: String(targetGuestId) }
+          : { kind: "user", id: String(sessionUserId) },
+      action: verified ? "SLIP_VERIFIED" : "SLIP_REJECTED",
+      targetType: "bill",
+      targetId: billId,
+      meta: {
+        participant: participant.name ?? "",
+        expected: expectedAmount,
+        slipAmount: typeof slip.amount === "number" ? slip.amount : null,
+        receiverMatched,
+        amountMatched,
+        tooOld,
+      },
+    });
 
     if (!verified) {
       const reason = !receiverMatched

@@ -5,6 +5,7 @@ import { hashPasswordResetToken } from '@/lib/passwordReset';
 import { RATE_LIMITS, clientIp, consumeRateLimit, minutesText } from '@/lib/rateLimit';
 import { BCRYPT_COST, PASSWORD_RULE_TEXT, isAcceptablePassword } from '@/lib/validation';
 import User from '@/models/user';
+import { recordAudit } from '@/lib/audit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -69,6 +70,13 @@ export async function POST(req: Request) {
         },
       },
     );
+
+    await recordAudit({
+      actor: { kind: 'user', id: String(user._id) },
+      action: 'PASSWORD_RESET',
+      targetType: 'user',
+      targetId: String(user._id),
+    });
 
     return NextResponse.json({ ok: true, message: 'ตั้งรหัสผ่านใหม่สำเร็จ' });
   } catch (error) {

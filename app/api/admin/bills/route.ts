@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth/next";
 import mongoose from "mongoose";
-import { authOptions } from "@/lib/authOptions";
+import { isAdminUser, requireAdmin } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import User from "@/models/user";
 import Bill from "@/models/bill";
@@ -41,13 +40,8 @@ const pickOwnerId = (b: Record<string, unknown>): string | null => {
 };
 
 export async function GET(req: Request) {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== "admin") {
-    return NextResponse.json(
-      { ok: false, error: "Unauthorized" },
-      { status: 401 },
-    );
-  }
+  const admin = await requireAdmin();
+  if (!isAdminUser(admin)) return admin;
 
   await connectMongoDB();
 
@@ -85,9 +79,11 @@ export async function GET(req: Request) {
     and.push({ createdBy: oid });
   }
 
-  // Canonical status field: billStatus
-  if (status) {
-    and.push({ billStatus: status });
+  // "draft" is a stage; the others are the status of a published bill.
+  if (status === "draft") {
+    and.push({ stage: "draft" });
+  } else if (status === "unpaid" || status === "pending" || status === "paid") {
+    and.push({ billStatus: status, stage: { $ne: "draft" } });
   }
 
   // ✅ splitType filter
@@ -214,6 +210,8 @@ export async function GET(req: Request) {
       total: totalVal,
       splitType: splitVal,
       status: st,
+      stage: b.stage === "draft" ? "draft" : "active",
+      people: Array.isArray(b.participants) ? b.participants.length : 0,
       owner,
       createdAt,
       updatedAt,

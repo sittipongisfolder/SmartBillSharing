@@ -4,6 +4,7 @@ import { buildPasswordResetUrl, createPasswordResetToken } from '@/lib/passwordR
 import { sendPasswordResetEmail } from '@/lib/mailer';
 import User from '@/models/user';
 import { RATE_LIMITS, clientIp, consumeRateLimit } from '@/lib/rateLimit';
+import { recordAudit } from '@/lib/audit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -61,6 +62,12 @@ export async function POST(req: Request) {
     );
 
     const resetUrl = buildPasswordResetUrl(rawToken);
+    await recordAudit({
+      actor: { kind: 'system' },
+      action: 'PASSWORD_RESET_REQUESTED',
+      targetType: 'user',
+      targetId: String(user._id),
+    });
 
     try {
       await sendPasswordResetEmail({

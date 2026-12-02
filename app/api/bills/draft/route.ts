@@ -18,6 +18,7 @@ import {
 import { MAX_BILL_TOTAL, addableUserIds,
   NOT_ADDABLE_TEXT, isSplitType } from "@/lib/billParticipants";
 import { isObjectIdString } from "@/lib/validation";
+import { recordAudit } from "@/lib/audit";
 
 type CreateDraftBillBody = {
   title?: unknown;
@@ -92,6 +93,14 @@ export async function POST(req: NextRequest) {
       stage: "draft",
       billStatus: "unpaid",
       draftExpiresAt: new Date(now.getTime() + DRAFT_LIFETIME_MS),
+    });
+
+    await recordAudit({
+      actor: { kind: "user", id: ownerId, email: session?.user?.email ?? null },
+      action: "BILL_CREATED",
+      targetType: "bill",
+      targetId: String(draftBill._id),
+      meta: { title: draftBill.title, total: totalPrice, splitType: body.splitType, draft: true },
     });
 
     return NextResponse.json({ ok: true, bill: draftBill }, { status: 201 });

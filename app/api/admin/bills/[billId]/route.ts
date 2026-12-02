@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth/next";
 import mongoose from "mongoose";
 
-import { authOptions } from "@/lib/authOptions";
 import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
 import User from "@/models/user";
-import { writeAuditLog } from "@/lib/audit";
+import { recordAudit } from "@/lib/audit";
+import { isAdminUser, requireAdmin } from "@/lib/adminAuth";
+import SlipReference from "@/models/slipReference";
+import { isObjectIdString } from "@/lib/validation";
 import { computeBillStatus, isParticipantPaid } from "@/lib/billStatus";
 import { sharesMatchTotal } from "@/lib/money";
 
@@ -97,21 +98,19 @@ export async function GET(
   _req: Request,
   ctx: { params: Promise<{ billId: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== "admin") {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-  }
+  const admin = await requireAdmin();
+  if (!isAdminUser(admin)) return admin;
 
   const { billId } = await ctx.params;
-  if (!mongoose.Types.ObjectId.isValid(billId)) {
-    return NextResponse.json({ ok: false, error: "Invalid billId" }, { status: 400 });
+  if (!isObjectIdString(billId)) {
+    return NextResponse.json({ ok: false, error: "ไม่พบบิลนี้" }, { status: 404 });
   }
 
   await connectMongoDB();
 
   const billDoc = await Bill.findById(billId).lean();
   if (!billDoc) {
-    return NextResponse.json({ ok: false, error: "Bill not found" }, { status: 404 });
+    return NextResponse.json({ ok: false, error: "ไม่พบบิลนี้" }, { status: 404 });
   }
 
   const ownerId = String((billDoc as { createdBy?: unknown }).createdBy ?? "");
@@ -136,23 +135,64 @@ export async function GET(
   });
 }
 
+// An admin removes a bill (spam, a duplicate, a user's request). The slips that
+// paid it are freed, and the trail keeps what the bill was.
+export async function DELETE(
+  _req: Request,
+  ctx: { params: Promise<{ billId: string }> },
+) {
+  const admin = await requireAdmin();
+  if (!isAdminUser(admin)) return admin;
+
+  const { billId } = await ctx.params;
+  if (!isObjectIdString(billId)) {
+    return NextResponse.json({ ok: false, error: "ไม่พบบิลนี้" }, { status: 404 });
+  }
+
+  await connectMongoDB();
+  const billDoc = await Bill.findById(billId).lean<{
+    title?: string;
+    totalPrice?: number;
+    createdBy?: unknown;
+    participants?: unknown[];
+  } | null>();
+  if (!billDoc) {
+    return NextResponse.json({ ok: false, error: "ไม่พบบิลนี้" }, { status: 404 });
+  }
+
+  await Bill.deleteOne({ _id: billId });
+  await SlipReference.deleteMany({ billId });
+  await recordAudit({
+    actor: { kind: "user", id: admin.id, email: admin.email },
+    action: "ADMIN_BILL_DELETED",
+    targetType: "bill",
+    targetId: billId,
+    meta: {
+      title: billDoc.title ?? "",
+      total: billDoc.totalPrice ?? 0,
+      owner: String(billDoc.createdBy ?? ""),
+      people: billDoc.participants?.length ?? 0,
+    },
+  });
+
+  return NextResponse.json({ ok: true });
+}
+
 export async function PUT(
   req: Request,
   ctx: { params: Promise<{ billId: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== "admin") {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-  }
+  const admin = await requireAdmin();
+  if (!isAdminUser(admin)) return admin;
 
   const { billId } = await ctx.params;
-  if (!mongoose.Types.ObjectId.isValid(billId)) {
-    return NextResponse.json({ ok: false, error: "Invalid billId" }, { status: 400 });
+  if (!isObjectIdString(billId)) {
+    return NextResponse.json({ ok: false, error: "ไม่พบบิลนี้" }, { status: 404 });
   }
 
   const body = (await req.json().catch(() => null)) as unknown;
   if (!isRecord(body)) {
-    return NextResponse.json({ ok: false, error: "Invalid body" }, { status: 400 });
+    return NextResponse.json({ ok: false, error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
   }
 
   const payload = body as BillUpdateBody;
@@ -191,7 +231,7 @@ export async function PUT(
 
   const billDoc = await Bill.findById(billId);
   if (!billDoc) {
-    return NextResponse.json({ ok: false, error: "Bill not found" }, { status: 404 });
+    return NextResponse.json({ ok: false, error: "ไม่พบบิลนี้" }, { status: 404 });
   }
 
   // Participants: an admin corrects a name, an amount or a payment status of
@@ -207,6 +247,7 @@ export async function PUT(
     paidAt?: Date;
   }>;
 
+  let moneyChanged = false;
   if (Array.isArray(payload.participants)) {
     for (const raw of payload.participants) {
       if (!isRecord(raw) || typeof raw._id !== "string") continue;
@@ -215,6 +256,7 @@ export async function PUT(
 
       if (typeof raw.name === "string" && raw.name.trim()) row.name = raw.name.trim().slice(0, 80);
       if (typeof raw.amount === "number" && Number.isFinite(raw.amount) && raw.amount >= 0) {
+        if (round2(raw.amount) !== round2(row.amount)) moneyChanged = true;
         row.amount = round2(raw.amount);
       }
       if (raw.paymentStatus === "paid" || raw.paymentStatus === "pending") {
@@ -229,7 +271,12 @@ export async function PUT(
   }
 
   const nextTotal = typeof update.totalPrice === "number" ? update.totalPrice : Number(billDoc.totalPrice) || 0;
-  if (!sharesMatchTotal(stored.map((p) => p.amount), nextTotal)) {
+  if (typeof update.totalPrice === "number" && round2(update.totalPrice) !== round2(Number(billDoc.totalPrice) || 0)) {
+    moneyChanged = true;
+  }
+  // Checked only when an amount or the total changes: a name or a payment
+  // status can be corrected on an older bill whose shares never added up.
+  if (moneyChanged && !sharesMatchTotal(stored.map((p) => p.amount), nextTotal)) {
     return NextResponse.json(
       {
         ok: false,
@@ -246,18 +293,16 @@ export async function PUT(
   billDoc.billStatus = computeBillStatus(stored, billDoc.createdBy);
   await billDoc.save();
 
-  try {
-    await writeAuditLog({
-      actorId: String((session.user as { id?: string }).id ?? ""),
-      actorEmail: session.user.email ?? null,
-      action: "BILL_UPDATED",
-      targetType: "bill",
-      targetId: billId,
-      meta: { by: "admin", fields: [...Object.keys(update), ...(Array.isArray(payload.participants) ? ["participants"] : [])] },
-    });
-  } catch (auditError) {
-    console.error("Audit log failed:", auditError);
-  }
+  await recordAudit({
+    actor: { kind: "user", id: admin.id, email: admin.email },
+    action: "ADMIN_BILL_UPDATED",
+    targetType: "bill",
+    targetId: billId,
+    meta: {
+      title: billDoc.title,
+      fields: [...Object.keys(update), ...(Array.isArray(payload.participants) ? ["participants"] : [])],
+    },
+  });
 
   const updated = billDoc.toObject();
 

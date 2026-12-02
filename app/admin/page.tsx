@@ -1,16 +1,165 @@
-import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/lib/authOptions";
-import { redirect } from "next/navigation";
-import AdminDashboardClient from "@/app/components/admin/AdminDashboardClient";
+'use client';
 
-export const dynamic = "force-dynamic";
+import Link from 'next/link';
+import { useCallback, useEffect, useState } from 'react';
+import { Spinner } from '@/components/ui/Bits';
+import ActivityList, { type ActivityRow } from '@/components/admin/ActivityList';
+import { api, errorText } from '@/lib/client/api';
+import { formatAmount } from '@/lib/money';
 
-export default async function AdminPage() {
-  const session = await getServerSession(authOptions);
+type Overview = {
+  stats: {
+    totalUsers: number;
+    newUsersWeek: number;
+    suspendedUsers: number;
+    lineLinked: number;
+    publishedBills: number;
+    draftBills: number;
+    billsToday: number;
+    openBills: number;
+    paidBills: number;
+    outstandingAmount: number;
+    outstandingPeople: number;
+    attentionLastDay: number;
+  };
+  days: Array<{ date: string; bills: number; amount: number }>;
+  recent: ActivityRow[];
+};
 
-  if (!session) redirect("/login");
-  if (session.user.role !== "admin") redirect("/dashboard");
+const n = (value: number) => value.toLocaleString('th-TH');
 
-  return <AdminDashboardClient />;
+function Figure({ label, value, note, href }: { label: string; value: string; note?: string; href?: string }) {
+  const body = (
+    <>
+      <p className="text-sm text-ink-soft">{label}</p>
+      <p className="amount mt-1 text-2xl font-bold text-ink">{value}</p>
+      {note ? <p className="mt-0.5 text-sm text-ink-soft">{note}</p> : null}
+    </>
+  );
+  return href ? (
+    <Link href={href} className="panel block p-4 hover:border-ink-faint">
+      {body}
+    </Link>
+  ) : (
+    <div className="panel p-4">{body}</div>
+  );
+}
 
+/** Bills per day for the last two weeks, as plain bars with the count on each. */
+function DailyBars({ days }: { days: Overview['days'] }) {
+  const max = Math.max(1, ...days.map((d) => d.bills));
+  return (
+    <figure>
+      <div className="flex h-36 items-end gap-1.5" role="img" aria-label="จำนวนบิลที่เปิดในแต่ละวัน 14 วันล่าสุด">
+        {days.map((d) => (
+          <div key={d.date} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
+            <span className="amount text-[0.6875rem] text-ink-soft">{d.bills || ''}</span>
+            <div
+              className="w-full rounded-t bg-ink/80"
+              style={{ height: `${(d.bills / max) * 100}%`, minHeight: d.bills ? 4 : 1 }}
+              title={`${d.date}: ${d.bills} บิล, ${formatAmount(d.amount)} บาท`}
+            />
+          </div>
+        ))}
+      </div>
+      <figcaption className="mt-2 flex justify-between text-xs text-ink-faint">
+        <span>{days[0]?.date.slice(5)}</span>
+        <span>วันนี้</span>
+      </figcaption>
+    </figure>
+  );
+}
+
+export default function AdminOverviewPage() {
+  const [data, setData] = useState<Overview | null>(null);
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      setData(await api<Overview>('/api/admin/overview'));
+      setError('');
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (error) {
+    return (
+      <div className="note note-error">
+        {error}{' '}
+        <button type="button" className="font-semibold underline" onClick={() => void load()}>
+          ลองอีกครั้ง
+        </button>
+      </div>
+    );
+  }
+  if (!data) {
+    return (
+      <div className="py-12 text-center">
+        <Spinner />
+      </div>
+    );
+  }
+
+  const s = data.stats;
+  return (
+    <div className="space-y-6">
+      <h1 className="text-2xl font-bold text-ink">ภาพรวม</h1>
+
+      {s.attentionLastDay > 0 ? (
+        <Link href="/admin/activity?group=security" className="note note-warn block">
+          24 ชั่วโมงที่ผ่านมามี {n(s.attentionLastDay)} เหตุการณ์ที่ควรดู (เข้าสู่ระบบไม่สำเร็จ หรือสลิปไม่ผ่าน) ·{' '}
+          <span className="font-semibold underline">ดูบันทึก</span>
+        </Link>
+      ) : null}
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Figure
+          label="ผู้ใช้"
+          value={n(s.totalUsers)}
+          note={`ใหม่ 7 วัน ${n(s.newUsersWeek)} · เชื่อม LINE ${n(s.lineLinked)}`}
+          href="/admin/users"
+        />
+        <Figure
+          label="บิลที่ยังค้าง"
+          value={n(s.openBills)}
+          note={`จ่ายครบ ${n(s.paidBills)} · ฉบับร่าง ${n(s.draftBills)}`}
+          href="/admin/bills?status=unpaid"
+        />
+        <Figure label="ยอดค้างทั้งระบบ" value={formatAmount(s.outstandingAmount)} note={`${n(s.outstandingPeople)} คนยังไม่จ่าย`} />
+        <Figure
+          label="บัญชีที่ถูกระงับ"
+          value={n(s.suspendedUsers)}
+          note={`บิลวันนี้ ${n(s.billsToday)}`}
+          href="/admin/users?state=suspended"
+        />
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+        <section className="panel p-4" aria-labelledby="days-title">
+          <h2 id="days-title" className="font-bold text-ink">
+            บิลที่เปิด 14 วันล่าสุด
+          </h2>
+          <div className="mt-3">
+            <DailyBars days={data.days} />
+          </div>
+        </section>
+        <section className="panel px-4 py-3" aria-labelledby="recent-title">
+          <div className="flex items-baseline justify-between">
+            <h2 id="recent-title" className="font-bold text-ink">
+              กิจกรรมล่าสุด
+            </h2>
+            <Link href="/admin/activity" className="text-sm font-semibold text-ink-soft underline underline-offset-4">
+              ดูทั้งหมด
+            </Link>
+          </div>
+          <ActivityList rows={data.recent} compact />
+        </section>
+      </div>
+    </div>
+  );
 }

@@ -21,6 +21,7 @@ import { checkShares, addableUserIds,
   NOT_ADDABLE_TEXT, isSplitType, type SplitType } from "@/lib/billParticipants";
 import { isObjectIdString, ownCloudinaryUrl } from "@/lib/validation";
 import { notifyBillAddedYou, notifyBillCreatedOwner } from "@/lib/notify";
+import { recordAudit } from "@/lib/audit";
 
 type PublishBillBody = {
   title?: unknown;
@@ -169,6 +170,13 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     draftBill.markModified("participants");
 
     await draftBill.save();
+    await recordAudit({
+      actor: { kind: "user", id: ownerId, email: session?.user?.email ?? null },
+      action: "BILL_PUBLISHED",
+      targetType: "bill",
+      targetId: billId,
+      meta: { title, total, splitType, people: participants.length },
+    });
 
     try {
       await notifyBillAddedYou({ billId: draftBill._id, actorUserId: ownerId });

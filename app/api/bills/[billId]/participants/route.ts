@@ -7,6 +7,7 @@ import { idOf } from '@/lib/billAccess';
 import { computeBillStatus, isParticipantPaid, type BillStatus } from '@/lib/billStatus';
 import { isObjectIdString } from '@/lib/validation';
 import { notifyBillStatusChanged, notifyBillClosed } from '@/lib/notify';
+import { recordAudit } from '@/lib/audit';
 
 type ParticipantStatus = 'unpaid' | 'paid';
 
@@ -112,6 +113,15 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     billDoc.billStatus = computeBillStatus(participants, ownerId);
     billDoc.markModified('participants');
     await billDoc.save();
+    if (wasPaid !== (nextStatus === 'paid')) {
+      await recordAudit({
+        actor: { kind: 'user', id: sessionUserId, email: session?.user?.email ?? null },
+        action: nextStatus === 'paid' ? 'PAYMENT_MARKED_PAID' : 'PAYMENT_MARKED_UNPAID',
+        targetType: 'bill',
+        targetId: billId,
+        meta: { participant: target.name, amount: target.amount, byHand: true },
+      });
+    }
 
     const becamePaid = !wasPaid && nextStatus === 'paid';
     const notifyUserId = idOf(target.userId);

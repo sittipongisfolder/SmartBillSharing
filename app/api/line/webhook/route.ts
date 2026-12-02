@@ -6,6 +6,7 @@ import LineLinkCode from "@/models/lineLinkCode";
 import User from "@/models/user";
 import { replyText, verifyLineSignature } from "@/lib/line";
 import { RATE_LIMITS, clearRateLimit, consumeRateLimit, minutesText } from "@/lib/rateLimit";
+import { recordAudit } from "@/lib/audit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -152,6 +153,12 @@ export async function POST(request: Request) {
         { $set: { "line.userId": lineUserId, "line.linkedAt": new Date(), lineNotifyEnabled: true } }
       );
       await clearRateLimit(attemptKey);
+      await recordAudit({
+        actor: { kind: "user", id: String(linkDoc.userId) },
+        action: "LINE_LINKED",
+        targetType: "user",
+        targetId: String(linkDoc.userId),
+      });
 
       await replyText(e.replyToken, "✅ เชื่อมบัญชีสำเร็จ!\nจากนี้คุณจะได้รับการแจ้งเตือนผ่าน LINE OA");
     }

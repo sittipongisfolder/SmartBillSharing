@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/authOptions';
 import { connectMongoDB } from '@/lib/mongodb';
 import User from '@/models/user';
 import { isKnownBank, normalizeBankName } from '@/lib/banks';
+import { recordAudit, userActor } from '@/lib/audit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -120,6 +121,15 @@ export async function PATCH(req: Request) {
     if (res.matchedCount === 0) {
       return NextResponse.json({ ok: false, message: 'ไม่พบบัญชีผู้ใช้' }, { status: 404 });
     }
+
+    // Which fields changed, not their values: an account number is not for the trail.
+    await recordAudit({
+      actor: userActor(session.user as { id?: string; email?: string | null }),
+      action: 'PROFILE_UPDATED',
+      targetType: 'user',
+      targetId: (session.user as { id?: string }).id ?? null,
+      meta: { fields: [...Object.keys(updateSet), ...Object.keys(updateUnset)] },
+    });
 
     return NextResponse.json({ ok: true, message: 'บันทึกข้อมูลสำเร็จ' }, { status: 200 });
   } catch (err) {

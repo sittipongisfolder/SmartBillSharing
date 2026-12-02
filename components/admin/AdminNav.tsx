@@ -1,0 +1,38 @@
+'use client';
+
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+
+const ITEMS = [
+  { href: '/admin', label: 'ภาพรวม', match: (p: string) => p === '/admin' },
+  { href: '/admin/users', label: 'ผู้ใช้', match: (p: string) => p.startsWith('/admin/users') },
+  { href: '/admin/bills', label: 'บิล', match: (p: string) => p.startsWith('/admin/bills') },
+  { href: '/admin/activity', label: 'บันทึกการใช้งาน', match: (p: string) => p.startsWith('/admin/activity') },
+];
+
+export default function AdminNav() {
+  const pathname = usePathname() ?? '/admin';
+  return (
+    <nav aria-label="เมนูผู้ดูแลระบบ" className="flex items-center gap-3 overflow-x-auto">
+      <span className="shrink-0 rounded-md bg-ink px-2 py-1 font-display text-xs font-bold text-white">ผู้ดูแลระบบ</span>
+      <ul className="flex gap-1">
+        {ITEMS.map((item) => {
+          const active = item.match(pathname);
+          return (
+            <li key={item.href}>
+              <Link
+                href={item.href}
+                aria-current={active ? 'page' : undefined}
+                className={`flex min-h-10 items-center whitespace-nowrap rounded-lg px-3 font-display text-[0.9375rem] font-semibold ${
+                  active ? 'bg-paper text-ink shadow-sm ring-1 ring-line' : 'text-ink-soft hover:text-ink'
+                }`}
+              >
+                {item.label}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
