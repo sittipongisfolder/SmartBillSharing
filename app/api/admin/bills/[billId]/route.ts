@@ -6,6 +6,9 @@ import { authOptions } from "@/lib/authOptions";
 import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
 import User from "@/models/user";
+import { writeAuditLog } from "@/lib/audit";
+import { computeBillStatus, isParticipantPaid } from "@/lib/billStatus";
+import { sharesMatchTotal } from "@/lib/money";
 
 type SplitType = "equal" | "percentage" | "personal";
 type BillStatus = "unpaid" | "pending" | "paid";
@@ -184,21 +187,79 @@ export async function PUT(
     update.totalPrice = round2(payload.total);
   }
 
-  if (Array.isArray(payload.participants)) {
-    update.participants = payload.participants;
-  }
-
   await connectMongoDB();
 
-  const updated = await Bill.findByIdAndUpdate(
-    billId,
-    { $set: update },
-    { new: true },
-  ).lean();
-
-  if (!updated) {
+  const billDoc = await Bill.findById(billId);
+  if (!billDoc) {
     return NextResponse.json({ ok: false, error: "Bill not found" }, { status: 404 });
   }
+
+  // Participants: an admin corrects a name, an amount or a payment status of
+  // the rows the bill has. The rows themselves, and everything else on them
+  // (the slip, who the row belongs to, when they paid), stay as stored:
+  // writing the form's rows over them used to erase every slip on the bill.
+  const stored = billDoc.participants as unknown as Array<{
+    _id?: unknown;
+    userId?: unknown;
+    name: string;
+    amount: number;
+    paymentStatus?: string;
+    paidAt?: Date;
+  }>;
+
+  if (Array.isArray(payload.participants)) {
+    for (const raw of payload.participants) {
+      if (!isRecord(raw) || typeof raw._id !== "string") continue;
+      const row = stored.find((p) => String(p._id ?? "") === raw._id);
+      if (!row) continue;
+
+      if (typeof raw.name === "string" && raw.name.trim()) row.name = raw.name.trim().slice(0, 80);
+      if (typeof raw.amount === "number" && Number.isFinite(raw.amount) && raw.amount >= 0) {
+        row.amount = round2(raw.amount);
+      }
+      if (raw.paymentStatus === "paid" || raw.paymentStatus === "pending") {
+        if (!isParticipantPaid(row.paymentStatus) || !row.paidAt) row.paidAt = new Date();
+        row.paymentStatus = "paid";
+      } else if (raw.paymentStatus === "unpaid") {
+        row.paymentStatus = "unpaid";
+        row.paidAt = undefined;
+      }
+    }
+    billDoc.markModified("participants");
+  }
+
+  const nextTotal = typeof update.totalPrice === "number" ? update.totalPrice : Number(billDoc.totalPrice) || 0;
+  if (!sharesMatchTotal(stored.map((p) => p.amount), nextTotal)) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `ยอดของแต่ละคนรวมกันไม่เท่ากับยอดรวมของบิล (${nextTotal.toFixed(2)} บาท) กรุณาแก้ยอดของผู้ร่วมบิลให้ครบก่อนบันทึก`,
+      },
+      { status: 400 },
+    );
+  }
+
+  // The status always follows the participants; a status typed into the form
+  // could disagree with who has actually paid.
+  delete update.billStatus;
+  billDoc.set(update);
+  billDoc.billStatus = computeBillStatus(stored, billDoc.createdBy);
+  await billDoc.save();
+
+  try {
+    await writeAuditLog({
+      actorId: String((session.user as { id?: string }).id ?? ""),
+      actorEmail: session.user.email ?? null,
+      action: "BILL_UPDATED",
+      targetType: "bill",
+      targetId: billId,
+      meta: { by: "admin", fields: [...Object.keys(update), ...(Array.isArray(payload.participants) ? ["participants"] : [])] },
+    });
+  } catch (auditError) {
+    console.error("Audit log failed:", auditError);
+  }
+
+  const updated = billDoc.toObject();
 
   return NextResponse.json({
     ok: true,

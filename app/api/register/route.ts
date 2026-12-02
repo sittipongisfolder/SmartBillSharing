@@ -3,6 +3,9 @@ import type { NextRequest } from "next/server";
 import { connectMongoDB } from "@/lib/mongodb";
 import User from "@/models/user";
 import bcrypt from "bcryptjs";
+import { isKnownBank, normalizeBankName } from "@/lib/banks";
+import { RATE_LIMITS, clientIp, consumeRateLimit, minutesText } from "@/lib/rateLimit";
+import { BCRYPT_COST, PASSWORD_RULE_TEXT, isAcceptablePassword } from "@/lib/validation";
 
 type RegisterBody = {
   username?: unknown;
@@ -31,18 +34,15 @@ function isThaiPhone10Digits(v: string): boolean {
   return /^0\d{9}$/.test(v);
 }
 
-function isStrongPassword(v: string): boolean {
-  return /^(?=.*[A-Za-z])(?=.*\d).{8,}$/.test(v);
-}
-
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json()) as RegisterBody;
+    const body = ((await request.json().catch(() => null)) ?? {}) as RegisterBody;
 
-    const username = isNonEmptyString(body.username) ? body.username.trim() : "";
-    const email = isNonEmptyString(body.email) ? body.email.trim().toLowerCase() : "";
+    const username = isNonEmptyString(body.username) ? body.username.trim().slice(0, 60) : "";
+    const email = isNonEmptyString(body.email) ? body.email.trim().toLowerCase().slice(0, 254) : "";
     const password = isNonEmptyString(body.password) ? body.password : "";
-    const bank = isNonEmptyString(body.bank) ? body.bank.trim() : "";
+    // Stored under the bank's one spelling, whatever the page sent.
+    const bank = isNonEmptyString(body.bank) ? normalizeBankName(body.bank) : "";
     const bankAccountRaw = isNonEmptyString(body.bankAccountNumber) ? body.bankAccountNumber : "";
     const bankAccountNumber = normalizeDigits(bankAccountRaw.trim());
     const promptPayPhoneRaw = isNonEmptyString(body.promptPayPhone) ? body.promptPayPhone : "";
@@ -52,11 +52,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "กรุณากรอกข้อมูลให้ครบถ้วน" }, { status: 400 });
     }
 
-    if (!isStrongPassword(password)) {
-      return NextResponse.json(
-        { error: "รหัสผ่านต้องมีอย่างน้อย 8 ตัว และต้องมีทั้งตัวอักษรและตัวเลข" },
-        { status: 400 },
-      );
+    if (!isKnownBank(bank)) {
+      return NextResponse.json({ error: "กรุณาเลือกธนาคารจากรายการ" }, { status: 400 });
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return NextResponse.json({ error: "รูปแบบอีเมลไม่ถูกต้อง" }, { status: 400 });
+    }
+
+    if (!isAcceptablePassword(password)) {
+      return NextResponse.json({ error: PASSWORD_RULE_TEXT }, { status: 400 });
     }
 
     // ✅ validate เลขบัญชี 10-12 หลัก
@@ -70,18 +75,28 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "กรุณากรอกเบอร์ PromptPay ให้ถูกต้อง (10 หลัก เช่น 08xxxxxxxx)" }, { status: 400 });
     }
 
+    // Counted only once the form is complete and valid: a typing mistake caught
+    // above costs nothing, and people behind one campus network share an address.
+    const limit = await consumeRateLimit(`register:${clientIp(request.headers)}`, RATE_LIMITS.registerPerIp);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        { error: `สมัครสมาชิกถี่เกินไป กรุณาลองใหม่ในอีก ${minutesText(limit.retryAfterSeconds)}` },
+        { status: 429 },
+      );
+    }
+
     await connectMongoDB();
 
     // ✅ กัน email ซ้ำ
     const existingUser = await User.findOne({ email });
     if (existingUser) {
-      return NextResponse.json({ error: "Email is already in use" }, { status: 400 });
+      return NextResponse.json({ error: "อีเมลนี้ถูกใช้งานแล้ว" }, { status: 400 });
     }
 
     // ✅ กัน username ซ้ำ
     const existingUsername = await User.findOne({ name: username });
     if (existingUsername) {
-      return NextResponse.json({ error: "Username is already taken" }, { status: 400 });
+      return NextResponse.json({ error: "ชื่อผู้ใช้นี้ถูกใช้งานแล้ว" }, { status: 400 });
     }
 
     // ✅ กันเลขบัญชีซ้ำ
@@ -98,7 +113,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10);
+    const hashedPassword = await bcrypt.hash(password, BCRYPT_COST);
 
     const newUserData: {
       name: string;
@@ -123,7 +138,7 @@ export async function POST(request: NextRequest) {
 
     await User.create(newUserData);
 
-    return NextResponse.json({ message: "User registered successfully" }, { status: 201 });
+    return NextResponse.json({ message: "สมัครสมาชิกสำเร็จ" }, { status: 201 });
   } catch (error) {
     console.error("❌ Error occurred:", error);
 
@@ -153,11 +168,11 @@ export async function POST(request: NextRequest) {
         (/(email|name|username|bankAccountNumber|promptPayPhone)/i.exec(errorMessage)?.[1] ?? "");
 
       if (duplicatedField === "email") {
-        return NextResponse.json({ error: "Email is already in use" }, { status: 400 });
+        return NextResponse.json({ error: "อีเมลนี้ถูกใช้งานแล้ว" }, { status: 400 });
       }
 
       if (duplicatedField === "name" || duplicatedField === "username") {
-        return NextResponse.json({ error: "Username is already taken" }, { status: 400 });
+        return NextResponse.json({ error: "ชื่อผู้ใช้นี้ถูกใช้งานแล้ว" }, { status: 400 });
       }
 
       if (duplicatedField === "promptPayPhone") {
@@ -171,6 +186,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "ข้อมูลนี้ถูกใช้งานแล้ว" }, { status: 400 });
     }
 
-    return NextResponse.json({ error: "Invalid data" }, { status: 500 });
+    return NextResponse.json({ error: "สมัครสมาชิกไม่สำเร็จ กรุณาลองอีกครั้ง" }, { status: 500 });
   }
 }

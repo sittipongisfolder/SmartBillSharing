@@ -37,9 +37,12 @@ const participantSchema = new Schema(
     // จำนวนเงินสุดท้ายของ participant คนนี้
     amount: { type: Number, required: true, default: 0 },
 
+    // "pending" is only in rows written before payments became paid or unpaid;
+    // it is read as paid. Kept in the list so saving a bill that still holds
+    // such a row does not fail validation.
     paymentStatus: {
       type: String,
-      enum: ["unpaid", "paid"],
+      enum: ["unpaid", "paid", "pending"],
       default: "unpaid",
       index: true,
     },

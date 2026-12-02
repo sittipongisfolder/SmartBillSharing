@@ -3,14 +3,16 @@ import { NextResponse } from "next/server";
 import { connectMongoDB } from "@/lib/mongodb";
 import Invite from "@/models/invite";
 import Guest from "@/models/guest";
-import GuestAccessLink from "@/models/guestAccessLink";
 import Bill from "@/models/bill";
-import { generateToken, getInviteIdFromPublicToken, hashToken } from "@/lib/tokens";
+import { idOf } from "@/lib/billAccess";
+import { splitEqually } from "@/lib/money";
+import { RATE_LIMITS, clientIp, consumeRateLimit, minutesText } from "@/lib/rateLimit";
+import { getInviteIdFromPublicToken, hashToken } from "@/lib/tokens";
+import { ACCESS_LINK_LIFETIME_MS, issueAccessLink } from "@/lib/guestAccess";
 import { isString } from "@/lib/typeGuards";
+import { isObjectIdString } from "@/lib/validation";
 
 export const runtime = "nodejs";
-
-type PaymentStatus = "unpaid" | "pending" | "paid";
 
 type ParticipantLike = {
   _id?: unknown;
@@ -19,212 +21,183 @@ type ParticipantLike = {
   guestId?: unknown;
   kind?: unknown;
   name?: string;
-  paymentStatus?: PaymentStatus;
+  paymentStatus?: string;
   joinedAt?: Date;
 };
 
-type BillLike = {
-  splitType?: unknown;
-  totalPrice: number;
-  createdBy?: unknown;
-  participants: ParticipantLike[];
-};
-
-function idToString(v: unknown): string | null {
-  if (typeof v === "string") return v;
-  if (typeof v === "object" && v !== null && "toString" in v) {
-    const fn = (v as { toString?: unknown }).toString;
-    if (typeof fn === "function") return String(fn.call(v));
-  }
-  return null;
-}
-
-function recalcEqualAmountsInPlace(bill: BillLike) {
-  if (String(bill.splitType) !== "equal") return;
-
-  const n = bill.participants.length;
-  if (n <= 0) return;
-
-  const total = Number(bill.totalPrice) || 0;
-  const centsTotal = Math.max(0, Math.round(total * 100));
-
-  const base = Math.floor(centsTotal / n);
-  const rem = centsTotal - base * n;
-
-  bill.participants.forEach((p, idx) => {
-    const cents = base + (idx < rem ? 1 : 0);
-    p.amount = cents / 100;
-  });
-
-  const ownerId = idToString(bill.createdBy);
-  if (ownerId) {
-    bill.participants.forEach((p) => {
-      const uid = idToString(p.userId);
-      if (uid && uid === ownerId) {
-        p.paymentStatus = "paid";
-      }
-    });
-  }
-}
-
 function clampName(name: string): string {
-  return name.trim().slice(0, 80);
+  return name.trim().replace(/\s+/g, " ").slice(0, 80);
+}
+
+/** While a bill is an equal-split draft, everyone's share follows the head count. */
+function recalcEqualAmounts(bill: { splitType?: unknown; totalPrice?: unknown; participants: ParticipantLike[] }) {
+  if (String(bill.splitType) !== "equal") return;
+  const shares = splitEqually(Number(bill.totalPrice) || 0, bill.participants.length);
+  bill.participants.forEach((p, index) => {
+    p.amount = shares[index] ?? 0;
+  });
 }
 
 export async function POST(req: Request) {
-  const form = await req.formData();
-  const tokenRaw = form.get("token");
-  const displayNameRaw = form.get("displayName");
-
-  if (!isString(tokenRaw) || !isString(displayNameRaw)) {
-    return NextResponse.json({ error: "Invalid form data" }, { status: 400 });
-  }
-
-  const token = tokenRaw.trim();
-  const displayName = clampName(displayNameRaw);
-
-  if (!token) {
-    return NextResponse.json({ error: "Invalid token" }, { status: 400 });
-  }
-
-  if (displayName.length < 1) {
-    return NextResponse.json(
-      { error: "Display name required" },
-      { status: 400 },
-    );
-  }
-
-  await connectMongoDB();
-
-  const inviteId = getInviteIdFromPublicToken(token);
-
-  const invite = inviteId
-    ? await Invite.findOne({
-        _id: inviteId,
-        revoked: false,
-        $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
-      })
-    : await Invite.findOne({
-        tokenHash: hashToken(token),
-        revoked: false,
-        $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
-      });
-
-  if (!invite) {
-    return NextResponse.json(
-      { error: "Invite not found/expired" },
-      { status: 404 },
-    );
-  }
-
-  const bill = await Bill.findById(invite.billId);
-  if (!bill) {
-    return NextResponse.json({ error: "Bill not found" }, { status: 404 });
-  }
-
-  const participantId = idToString(invite.participantId);
-  if (!participantId || !mongoose.Types.ObjectId.isValid(participantId)) {
-    return NextResponse.json(
-      { error: "Invite participant invalid" },
-      { status: 400 },
-    );
-  }
-
-  const slot = Array.isArray(bill.participants)
-    ? bill.participants.find((p) => idToString(p._id) === participantId)
-    : undefined;
-
-  if (!slot) {
-    return NextResponse.json(
-      { error: "Guest slot not found" },
-      { status: 404 },
-    );
-  }
-
-  const rawAccessToken = generateToken(32);
-  const accessTokenHash = hashToken(rawAccessToken);
-  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-
-  const redirectToGuestAccess = async (guestId: unknown) => {
-    await GuestAccessLink.create({
-      guestId,
-      billId: bill._id,
-      tokenHash: accessTokenHash,
-      tokenLast4: rawAccessToken.slice(-4),
-      isActive: true,
-      expiresAt,
-    });
-
-    const res = NextResponse.redirect(
-      new URL(`/guest/access/${rawAccessToken}?inviteToken=${encodeURIComponent(token)}`, req.url),
-    );
-
-    return res;
-  };
-
-  if (slot.kind === "guest" && slot.guestId) {
-    if (slot.paymentStatus === "paid") {
+  try {
+    const limit = await consumeRateLimit(`guest-join:${clientIp(req.headers)}`, RATE_LIMITS.guestJoinPerIp);
+    if (!limit.allowed) {
       return NextResponse.json(
-        { error: "ลิงก์นี้สิ้นสุดแล้ว เนื่องจาก guest รายการนี้ชำระเงินเรียบร้อย" },
+        { error: `ลองหลายครั้งเกินไป กรุณาลองใหม่ในอีก ${minutesText(limit.retryAfterSeconds)}` },
+        { status: 429 },
+      );
+    }
+
+    const form = await req.formData();
+    const tokenRaw = form.get("token");
+    const displayNameRaw = form.get("displayName");
+
+    if (!isString(tokenRaw) || !isString(displayNameRaw)) {
+      return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
+    }
+
+    const token = tokenRaw.trim();
+    const displayName = clampName(displayNameRaw);
+
+    if (!token || token.length > 200) {
+      return NextResponse.json({ error: "ลิงก์เชิญไม่ถูกต้อง" }, { status: 400 });
+    }
+
+    if (displayName.length < 1) {
+      return NextResponse.json({ error: "กรุณากรอกชื่อที่จะแสดงในบิล" }, { status: 400 });
+    }
+
+    await connectMongoDB();
+
+    const inviteId = getInviteIdFromPublicToken(token);
+    const stillValid = { revoked: false, $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] };
+
+    const invite =
+      inviteId && isObjectIdString(inviteId)
+        ? await Invite.findOne({ _id: inviteId, ...stillValid })
+        : await Invite.findOne({ tokenHash: hashToken(token), ...stillValid });
+
+    if (!invite) {
+      return NextResponse.json({ error: "ลิงก์เชิญนี้ใช้ไม่ได้หรือหมดอายุแล้ว" }, { status: 404 });
+    }
+
+    const bill = await Bill.findById(invite.billId);
+    if (!bill) {
+      return NextResponse.json(
+        { error: "ไม่พบบิลนี้ อาจถูกลบหรือฉบับร่างหมดอายุแล้ว" },
+        { status: 404 },
+      );
+    }
+
+    const participantId = idOf(invite.participantId);
+    if (!isObjectIdString(participantId)) {
+      return NextResponse.json({ error: "ลิงก์เชิญไม่ถูกต้อง" }, { status: 400 });
+    }
+
+    const participants = bill.participants as unknown as ParticipantLike[];
+    const slot = participants.find((p) => idOf(p._id) === participantId);
+
+    if (!slot) {
+      return NextResponse.json(
+        { error: "เจ้าของบิลนำช่องนี้ออกจากบิลแล้ว" },
+        { status: 404 },
+      );
+    }
+
+    const redirectTo = (rawAccessToken: string) =>
+      NextResponse.redirect(
+        new URL(`/guest/access/${rawAccessToken}?inviteToken=${encodeURIComponent(token)}`, req.url),
+        // 303: the browser opens the guest page with GET, never re-sending the form.
+        303,
+      );
+
+    // Someone already joined through this invite: the link is theirs and takes
+    // them back to their bill until they have paid.
+    if (slot.kind === "guest" && slot.guestId) {
+      if (slot.paymentStatus === "paid") {
+        return NextResponse.json(
+          { error: "ลิงก์นี้ใช้ไม่ได้แล้ว เพราะรายการนี้จ่ายเรียบร้อยแล้ว" },
+          { status: 409 },
+        );
+      }
+
+      if (!invite.guestId) {
+        invite.guestId = slot.guestId as mongoose.Types.ObjectId;
+        await invite.save();
+      }
+      return redirectTo(await issueAccessLink(slot.guestId, bill._id));
+    }
+
+    // A new guest can join only while the bill is a draft.
+    if (bill.stage !== "draft") {
+      return NextResponse.json(
+        { error: "บิลนี้เปิดแล้ว จึงเข้าร่วมด้วยลิงก์เชิญนี้ไม่ได้" },
         { status: 409 },
       );
     }
 
-    if (!invite.guestId) {
-      invite.guestId = slot.guestId;
-      await invite.save();
+    if (slot.kind !== "guest_placeholder" || slot.guestId) {
+      return NextResponse.json({ error: "ช่องนี้มีคนเข้าร่วมแล้ว" }, { status: 409 });
     }
-    return redirectToGuestAccess(slot.guestId);
-  }
 
-  // ✅ join ใหม่ได้เฉพาะตอน draft
-  if (bill.stage !== "draft") {
-    return NextResponse.json(
-      { error: "บิลนี้เปิดใช้งานแล้ว ไม่สามารถใช้ลิงก์เชิญนี้ได้" },
-      { status: 409 },
+    // One invite, one person. The counter moves only if it is still below the
+    // limit, so two people opening the link together cannot both get in.
+    const claimed = await Invite.findOneAndUpdate(
+      {
+        _id: invite._id,
+        revoked: false,
+        $or: [{ maxUses: null }, { $expr: { $lt: ["$usedCount", "$maxUses"] } }],
+      },
+      { $inc: { usedCount: 1 } },
+      { new: true },
     );
-  }
 
-  if (invite.maxUses != null && invite.usedCount >= invite.maxUses) {
-    return NextResponse.json(
-      { error: "Invite quota reached" },
-      { status: 409 },
+    if (!claimed) {
+      return NextResponse.json({ error: "ช่องนี้มีคนเข้าร่วมแล้ว" }, { status: 409 });
+    }
+
+    const guest = await Guest.create({ displayName });
+
+    slot.kind = "guest";
+    slot.guestId = guest._id;
+    slot.name = displayName;
+    slot.joinedAt = new Date();
+    slot.paymentStatus = "unpaid";
+
+    recalcEqualAmounts({
+      splitType: bill.splitType,
+      totalPrice: bill.totalPrice,
+      participants,
+    });
+
+    bill.markModified("participants");
+
+    try {
+      await bill.save();
+    } catch (saveError) {
+      // The join did not happen: give the place back and drop the guest.
+      await Invite.updateOne({ _id: invite._id }, { $inc: { usedCount: -1 } }).catch(() => undefined);
+      await Guest.deleteOne({ _id: guest._id }).catch(() => undefined);
+
+      if ((saveError as { name?: string } | null)?.name === "VersionError") {
+        return NextResponse.json(
+          { error: "เจ้าของบิลกำลังแก้บิลอยู่พอดี กรุณากดเข้าร่วมอีกครั้ง" },
+          { status: 409 },
+        );
+      }
+      throw saveError;
+    }
+
+    // Once joined, the invite is this guest's way back to the bill: it lasts
+    // as long as their own link does, not the week an unused invite gets.
+    await Invite.updateOne(
+      { _id: invite._id },
+      { $set: { guestId: guest._id, expiresAt: new Date(Date.now() + ACCESS_LINK_LIFETIME_MS) } },
     );
+
+    return redirectTo(await issueAccessLink(guest._id, bill._id));
+  } catch (error) {
+    console.error("GUEST JOIN ERROR:", error);
+    return NextResponse.json({ error: "เข้าร่วมบิลไม่สำเร็จ กรุณาลองอีกครั้ง" }, { status: 500 });
   }
-
-  if (slot.kind !== "guest_placeholder") {
-    return NextResponse.json(
-      { error: "Invite slot is not a guest placeholder" },
-      { status: 409 },
-    );
-  }
-
-  if (slot.guestId) {
-    return NextResponse.json(
-      { error: "This guest slot has already been claimed" },
-      { status: 409 },
-    );
-  }
-
-  const guest = await Guest.create({ displayName });
-
-  slot.kind = "guest";
-  slot.guestId = guest._id;
-  slot.name = displayName;
-  slot.joinedAt = new Date();
-  slot.paymentStatus = "unpaid";
-
-  recalcEqualAmountsInPlace({
-    splitType: bill.splitType,
-    totalPrice: bill.totalPrice,
-    createdBy: bill.createdBy,
-    participants: bill.participants,
-  });
-
-  await bill.save();
-
-  invite.guestId = guest._id;
-  await invite.save();
-
-  return redirectToGuestAccess(guest._id);
 }

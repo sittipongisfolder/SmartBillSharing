@@ -13,6 +13,10 @@ interface IUser extends Document {
   password: string;
   resetPasswordToken?: string;
   resetPasswordExpiresAt?: Date | null;
+  /** Sessions that signed in before this end (lib/authOptions.ts). */
+  passwordChangedAt?: Date | null;
+  /** One-time key letting the session that changed the password stay signed in. */
+  passwordChangeKeyHash?: string | null;
 
   bank: string;
   bankAccountNumber: string;
@@ -45,6 +49,10 @@ const userSchema: Schema<IUser> = new Schema(
   resetPasswordToken: { type: String, default: null, index: true },
 
   resetPasswordExpiresAt: { type: Date, default: null },
+
+  passwordChangedAt: { type: Date, default: null },
+
+  passwordChangeKeyHash: { type: String, default: null },
 
     bank: { type: String, required: true, trim: true },
 

@@ -1,13 +1,33 @@
-export type PaymentStatus = 'unpaid' | 'pending' | 'paid';
+// The one rule for a bill's status. The owner paid the shop, so the owner's own
+// row never counts; everyone else does, guests included (a guest row has no
+// userId). Every route uses this function, so they cannot disagree.
+
+import { idOf } from "@/lib/billAccess";
+
+export type BillStatus = "unpaid" | "pending" | "paid";
+
+type ParticipantLike = { userId?: unknown; paymentStatus?: unknown };
+
+/** Older records hold "pending" for a participant who sent a slip: that is paid. */
+export function isParticipantPaid(paymentStatus: unknown): boolean {
+  return paymentStatus === "paid" || paymentStatus === "pending";
+}
 
 export function computeBillStatus(
-  participants: Array<{ paymentStatus?: PaymentStatus }>
-): PaymentStatus {
-  if (!participants || participants.length === 0) return 'unpaid';
+  participants: ReadonlyArray<ParticipantLike> | null | undefined,
+  ownerId: unknown,
+): BillStatus {
+  const owner = idOf(ownerId);
+  const others = (participants ?? []).filter((p) => {
+    const uid = idOf(p.userId);
+    return !(owner && uid && uid === owner);
+  });
 
-  const statuses = participants.map((p) => p.paymentStatus ?? 'unpaid');
+  // Only the owner is on the bill: nothing is owed.
+  if (others.length === 0) return "paid";
 
-  if (statuses.every((s) => s === 'paid')) return 'paid';
-  if (statuses.some((s) => s === 'pending' || s === 'paid')) return 'pending';
-  return 'unpaid';
+  const paid = others.filter((p) => isParticipantPaid(p.paymentStatus)).length;
+  if (paid === others.length) return "paid";
+  if (paid > 0) return "pending";
+  return "unpaid";
 }

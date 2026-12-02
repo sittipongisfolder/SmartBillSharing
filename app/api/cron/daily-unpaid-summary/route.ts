@@ -58,11 +58,9 @@ function secretsMatch(given: string, expected: string): boolean {
 }
 
 export async function GET(req: Request) {
-  // กันยิงมั่วด้วย secret
-  const url = new URL(req.url);
-  const secretFromQuery = url.searchParams.get('secret') ?? '';
-  const secretFromHeader = extractBearerToken(req);
-  const secret = secretFromQuery || secretFromHeader;
+  // The secret comes in the Authorization header only (Vercel Cron sends it
+  // there). A secret in the address would be written to every access log.
+  const secret = extractBearerToken(req);
   const expected = process.env.CRON_SECRET ?? '';
   // Closed when the secret is not configured: an unset variable must not open the route.
   if (!expected || !secretsMatch(secret, expected)) {
@@ -89,8 +87,13 @@ export async function GET(req: Request) {
   let lineSkippedNotLinked = 0;
   let linePushFailed = 0;
 
+  let failedUsers = 0;
+
   for (const s of settingsList) {
     scannedUsers += 1;
+
+    // One user's failure must not stop everyone after them.
+    try {
 
     if (s.dailySummaryEnabled === false) {
       skippedDisabled += 1;
@@ -131,10 +134,13 @@ export async function GET(req: Request) {
       if (overdue > maxOverdueDays) maxOverdueDays = overdue;
     }
 
-    // ถ้าไม่ค้าง ไม่ต้องส่ง แต่ mark ว่าเช็ควันนี้แล้ว กันยิงซ้ำ
-    await NotificationSettings.updateOne({ userId }, { $set: { lastDailySummaryAt: now } });
+    // Marked as done for today only once the work for this user is finished:
+    // marking first would skip a user whose message failed to send.
+    const markDone = () =>
+      NotificationSettings.updateOne({ userId }, { $set: { lastDailySummaryAt: now } });
 
     if (unpaidCount === 0) {
+      await markDone();
       skippedNoUnpaid += 1;
       continue;
     }
@@ -148,6 +154,7 @@ export async function GET(req: Request) {
       .select('_id')
       .lean();
     if (already) {
+      await markDone();
       skippedAlreadyHasNotification += 1;
       continue;
     }
@@ -181,7 +188,12 @@ export async function GET(req: Request) {
       linePushFailed += 1;
     }
 
+    await markDone();
     processed += 1;
+    } catch (error) {
+      failedUsers += 1;
+      console.error('Daily summary failed for one user:', error);
+    }
   }
 
   return NextResponse.json({
@@ -196,6 +208,7 @@ export async function GET(req: Request) {
     lineDelivered,
     lineSkippedNotLinked,
     linePushFailed,
+    failedUsers,
     fixedDailySummaryHourTH: DAILY_SUMMARY_HOUR_TH,
   });
 }

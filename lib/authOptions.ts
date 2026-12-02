@@ -3,6 +3,11 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { connectMongoDB } from "@/lib/mongodb";
 import User from "@/models/user";
+import { RATE_LIMITS, clearRateLimit, clientIp, consumeRateLimit, isRateLimited } from "@/lib/rateLimit";
+import { hashToken } from "@/lib/tokens";
+
+/** Shown by the login page when a caller has to wait before trying again. */
+export const TOO_MANY_LOGIN_ATTEMPTS = "TooManyAttempts";
 
 type UserRole = "user" | "admin";
 
@@ -26,8 +31,13 @@ interface ExtendedToken {
   bank?: string;
   bankAccountNumber?: string;
   promptPayPhone?: string;
+  /** When this session signed in (ms), to compare with a password change. */
+  authTime?: number;
   [key: string]: unknown;
 }
+
+/** How long after a password change the changing tab may keep its session. */
+const PASSWORD_CHANGE_GRACE_MS = 2 * 60 * 1000;
 
 export const authOptions: NextAuthOptions = {
   providers: [
@@ -37,7 +47,7 @@ export const authOptions: NextAuthOptions = {
         username: { label: "Email", type: "text" },
         password: { label: "Password", type: "password" },
       },
-      authorize: async (credentials): Promise<ExtendedUser | null> => {
+      authorize: async (credentials, req): Promise<ExtendedUser | null> => {
         if (!credentials) return null;
 
         const { username, password } = credentials;
@@ -47,14 +57,40 @@ export const authOptions: NextAuthOptions = {
         if (typeof username !== "string" || typeof password !== "string") return null;
         if (!username || !password) return null;
 
+        const email = username.trim().toLowerCase();
+
+        // Wrong passwords are counted per account and per caller. Past the
+        // limit nobody is checked at all until the window ends, so a password
+        // cannot be guessed by trying thousands.
+        const emailKey = `login:email:${email}`;
+        const ipKey = `login:ip:${clientIp(req?.headers as Record<string, unknown> | undefined)}`;
+        // Per account, every attempt is counted before the password is checked,
+        // so tries sent all at once cannot slip past the limit; a success clears
+        // it. Per address only wrong passwords count: many people behind one
+        // campus network sign in from the same address.
+        if (await isRateLimited(ipKey, RATE_LIMITS.loginPerIp)) {
+          throw new Error(TOO_MANY_LOGIN_ATTEMPTS);
+        }
+        const byEmail = await consumeRateLimit(emailKey, RATE_LIMITS.loginPerEmail);
+        if (!byEmail.allowed) {
+          throw new Error(TOO_MANY_LOGIN_ATTEMPTS);
+        }
+
+        const failed = async () => {
+          await consumeRateLimit(ipKey, RATE_LIMITS.loginPerIp);
+          return null;
+        };
+
         try {
           await connectMongoDB();
 
-          const user = await User.findOne({ email: username });
-          if (!user) return null;
+          const user = await User.findOne({ email });
+          if (!user) return failed();
 
           const isMatch = await bcrypt.compare(password, user.password);
-          if (!isMatch) return null;
+          if (!isMatch) return failed();
+
+          await clearRateLimit(emailKey);
 
           const role: UserRole = user.role === "admin" ? "admin" : "user";
 
@@ -87,7 +123,7 @@ export const authOptions: NextAuthOptions = {
   pages: { signIn: "/login" },
 
   callbacks: {
-    async jwt({ token, user }) {
+    async jwt({ token, user, trigger, session }) {
       const customToken = token as ExtendedToken;
 
       if (user) {
@@ -100,8 +136,68 @@ export const authOptions: NextAuthOptions = {
         customToken.bank = u.bank;
         customToken.bankAccountNumber = u.bankAccountNumber;
         customToken.promptPayPhone = u.promptPayPhone;
+        customToken.authTime = Date.now();
+        return customToken;
       }
 
+      // Every later read looks at the account again: a session started before
+      // the password last changed ends (a throw here signs it out), and a
+      // changed name or bank shows without signing in again.
+      if (!customToken.id) return customToken;
+      type AccountRow = {
+        name?: string;
+        role?: string;
+        bank?: string;
+        bankAccountNumber?: string;
+        promptPayPhone?: string;
+        passwordChangedAt?: Date | null;
+        passwordChangeKeyHash?: string | null;
+      };
+      let account: AccountRow | null;
+      try {
+        await connectMongoDB();
+        account = await User.findById(customToken.id)
+          .select("name role bank bankAccountNumber promptPayPhone passwordChangedAt passwordChangeKeyHash")
+          .lean<AccountRow | null>();
+      } catch (error) {
+        // The database is out of reach for a moment: keep the session as it
+        // is rather than signing everyone out.
+        console.error("Session check could not read the account:", error);
+        return customToken;
+      }
+      if (!account) throw new Error("Account no longer exists");
+
+      const changedAt = account.passwordChangedAt ? new Date(account.passwordChangedAt).getTime() : 0;
+      const startedAt =
+        typeof customToken.authTime === "number"
+          ? customToken.authTime
+          : typeof token.iat === "number"
+            ? token.iat * 1000
+            : 0;
+
+      // The tab that just changed the password stays signed in by showing the
+      // one-time key the change answered with. Another session holding only
+      // its cookie does not have that key, so it is signed out like the rest.
+      const offeredKey = (session as { passwordChangeKey?: unknown } | undefined)?.passwordChangeKey;
+      const keepAfterChange =
+        trigger === "update" &&
+        typeof offeredKey === "string" &&
+        !!account.passwordChangeKeyHash &&
+        hashToken(offeredKey) === account.passwordChangeKeyHash &&
+        changedAt > 0 &&
+        Date.now() - changedAt < PASSWORD_CHANGE_GRACE_MS;
+      if (keepAfterChange) {
+        customToken.authTime = Date.now();
+        await User.updateOne({ _id: customToken.id }, { $set: { passwordChangeKeyHash: null } });
+      } else if (changedAt > startedAt) {
+        throw new Error("Password changed since this session started");
+      }
+
+      customToken.name = account.name ?? customToken.name;
+      customToken.role = account.role === "admin" ? "admin" : "user";
+      customToken.bank = account.bank;
+      customToken.bankAccountNumber = account.bankAccountNumber;
+      customToken.promptPayPhone = account.promptPayPhone;
       return customToken;
     },
 

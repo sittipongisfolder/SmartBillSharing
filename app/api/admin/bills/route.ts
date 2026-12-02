@@ -5,6 +5,7 @@ import { authOptions } from "@/lib/authOptions";
 import { connectMongoDB } from "@/lib/mongodb";
 import User from "@/models/user";
 import Bill from "@/models/bill";
+import { escapeRegex } from "@/lib/validation";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -96,13 +97,16 @@ export async function GET(req: Request) {
 
   // search q: title or owner(name/email)
   if (q) {
+    // Typed text is matched as text, never run as a pattern.
+    const pattern = escapeRegex(q.slice(0, 100));
     const users = await User.find({
       $or: [
-        { email: { $regex: q, $options: "i" } },
-        { name: { $regex: q, $options: "i" } },
+        { email: { $regex: pattern, $options: "i" } },
+        { name: { $regex: pattern, $options: "i" } },
       ],
     })
       .select("_id")
+      .limit(200)
       .lean();
 
     const ids = users
@@ -115,7 +119,7 @@ export async function GET(req: Request) {
 
     and.push({
       $or: [
-        { title: { $regex: q, $options: "i" } },
+        { title: { $regex: pattern, $options: "i" } },
         ...(ids.length ? [{ createdBy: { $in: ids } }] : []),
       ],
     });

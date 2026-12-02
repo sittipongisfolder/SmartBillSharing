@@ -27,6 +27,28 @@ export function splitEqually(total: number, count: number): number[] {
   return Array.from({ length: n }, (_, index) => fromSatang(base + (index < remainder ? 1 : 0)));
 }
 
+/**
+ * Money from a request: a number with at most two decimals, keeping its sign
+ * so a check can refuse a negative. NaN when it is not a number at all.
+ */
+export function parseMoney(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(String(value ?? "").replace(/,/g, ""));
+  return Number.isFinite(n) ? Math.round((n + Number.EPSILON) * 100) / 100 : NaN;
+}
+
+/**
+ * What a money field keeps of what was typed: digits and one point, at most
+ * six whole digits and two decimals ("12." stays, so typing can go on).
+ * A minus sign is dropped: no amount typed by a person is negative.
+ */
+export function normalizeMoneyText(raw: string): string {
+  const cleaned = String(raw ?? "").replace(/[^\d.]/g, "");
+  const [whole, ...rest] = cleaned.split(".");
+  return cleaned.includes(".")
+    ? `${whole.slice(0, 6) || "0"}.${rest.join("").slice(0, 2)}`
+    : whole.slice(0, 6);
+}
+
 /** "1,234.50": two decimals and thousands separators, without a currency sign. */
 export function formatAmount(amount: number): string {
   const n = Number(amount);
@@ -39,4 +61,119 @@ export function formatAmount(amount: number): string {
 /** "฿1,234.50" */
 export function formatBaht(amount: number): string {
   return `฿${formatAmount(amount)}`;
+}
+
+/**
+ * Splits a total in proportion to `weights` so the shares sum to the total
+ * exactly (largest-remainder method): each share is rounded down to a satang,
+ * and the satang left over go to the largest fractions first, earlier rows
+ * winning a tie. Weights of 50, 30, 20 on 100.01 give 50.01, 30.00, 20.00.
+ * When no weight is positive nothing can be shared out and every share is 0.
+ */
+export function allocateByWeights(total: number, weights: number[]): number[] {
+  const clean = weights.map((w) => (Number.isFinite(w) && w > 0 ? w : 0));
+  const weightSum = clean.reduce((s, w) => s + w, 0);
+  if (clean.length === 0) return [];
+  if (!(weightSum > 0)) return clean.map(() => 0);
+
+  const totalSatang = toSatang(total);
+  const exact = clean.map((w) => (totalSatang * w) / weightSum);
+  const floors = exact.map((x) => Math.floor(x + 1e-9));
+  let left = totalSatang - floors.reduce((s, x) => s + x, 0);
+
+  const order = exact
+    .map((x, index) => ({ index, fraction: x - floors[index] }))
+    .sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+
+  for (const { index } of order) {
+    if (left <= 0) break;
+    if (clean[index] <= 0) continue;
+    floors[index] += 1;
+    left -= 1;
+  }
+
+  return floors.map(fromSatang);
+}
+
+export type ItemShareInput = {
+  /** The line total of the item. */
+  price: number;
+  /** Keys of the people who share this item; empty when nobody was picked. */
+  assignedKeys: string[];
+};
+
+/**
+ * Shares of a bill split by item. Each item is divided equally between the
+ * people picked for it. Whatever the bill total holds beyond the items (a
+ * service charge, VAT, or a discount when it is less) follows each person's
+ * own items in proportion. An item nobody was picked for goes to the owner,
+ * who paid the shop, and so does the difference when nobody has any item.
+ * The shares sum to the total whenever `ownerKey` is one of `participantKeys`
+ * (the owner is always on a bill).
+ */
+export function splitByItems(args: {
+  total: number;
+  items: ItemShareInput[];
+  participantKeys: string[];
+  ownerKey: string;
+}): { shares: Record<string, number>; unassigned: number } {
+  const { participantKeys, ownerKey } = args;
+  const known = new Set(participantKeys);
+  const satang: Record<string, number> = {};
+  for (const key of participantKeys) satang[key] = 0;
+
+  let unassignedSatang = 0;
+  for (const item of args.items) {
+    const price = toSatang(item.price);
+    if (price <= 0) continue;
+    const keys = Array.from(new Set(item.assignedKeys)).filter((k) => known.has(k));
+    if (keys.length === 0) {
+      unassignedSatang += price;
+      continue;
+    }
+    splitEqually(fromSatang(price), keys.length).forEach((share, index) => {
+      satang[keys[index]] += toSatang(share);
+    });
+  }
+
+  const assignedSatang = participantKeys.reduce((s, k) => s + satang[k], 0);
+  const totalSatang = toSatang(args.total);
+  // What the people with items share once the owner has taken the items nobody
+  // was picked for: more than their items (a service charge) or less (a
+  // discount), never below zero.
+  const forAssigned = Math.max(0, totalSatang - unassignedSatang);
+
+  const shares: Record<string, number> = {};
+  if (assignedSatang > 0) {
+    const scaled = allocateByWeights(
+      fromSatang(forAssigned),
+      participantKeys.map((k) => satang[k]),
+    );
+    participantKeys.forEach((k, index) => {
+      shares[k] = scaled[index] ?? 0;
+    });
+  } else {
+    for (const key of participantKeys) shares[key] = 0;
+  }
+
+  const shared = participantKeys.reduce((s, k) => s + toSatang(shares[k]), 0);
+  const rest = totalSatang - shared;
+  if (rest > 0 && known.has(ownerKey)) {
+    shares[ownerKey] = fromSatang(toSatang(shares[ownerKey]) + rest);
+  }
+
+  return { shares, unassigned: fromSatang(unassignedSatang) };
+}
+
+/** True when the amounts are all valid money and add up to the total exactly. */
+export function sharesMatchTotal(amounts: unknown[], total: number): boolean {
+  let sum = 0;
+  for (const raw of amounts) {
+    const n = typeof raw === "number" ? raw : Number(raw);
+    if (!Number.isFinite(n) || n < 0) return false;
+    // More than two decimals is not an amount of money.
+    if (Math.abs(n * 100 - Math.round(n * 100)) > 1e-6) return false;
+    sum += Math.round(n * 100);
+  }
+  return sum === toSatang(total);
 }

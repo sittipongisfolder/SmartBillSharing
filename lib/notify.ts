@@ -23,6 +23,7 @@ type BillLean = {
   title: string;
   billStatus: 'unpaid' | 'pending' | 'paid';
   receiptImageUrl?: string;
+  totalPrice?: number;
   createdAt: Date;
   createdBy?: mongoose.Types.ObjectId;
   participants: Array<{
@@ -116,7 +117,9 @@ function findGuestParticipant(bill: BillLean, guestId: mongoose.Types.ObjectId) 
 }
 
 function billSummary(bill: BillLean) {
-  const total = bill.participants.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+  // The bill's own total. Older bills without one fall back to the sum of the shares.
+  const shareSum = bill.participants.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+  const total = Number(bill.totalPrice) > 0 ? Number(bill.totalPrice) : shareSum;
   const people = bill.participants.length;
   const paidCount = bill.participants.filter((p) => p.paymentStatus === 'paid').length;
   return { total, people, paidCount };
@@ -190,7 +193,7 @@ async function createOnce(args: {
 }
 
 async function loadBillLean(billId: mongoose.Types.ObjectId): Promise<BillLean | null> {
-  const b = await Bill.findById(billId).select('title billStatus receiptImageUrl participants createdAt createdBy').lean();
+  const b = await Bill.findById(billId).select('title billStatus receiptImageUrl totalPrice participants createdAt createdBy').lean();
   return b as unknown as BillLean | null;
 }
 

@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/authOptions";
 import { connectMongoDB } from "@/lib/mongodb";
 import AuditLog from "@/models/auditLog";
+import { escapeRegex } from "@/lib/validation";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,9 +38,11 @@ export async function GET(req: Request) {
   if (action) match.action = action;
 
   if (actor) {
+    // Typed text is matched as text, never run as a pattern.
+    const pattern = escapeRegex(actor.slice(0, 100));
     match.$or = [
-      { actorId: { $regex: actor, $options: "i" } },
-      { actorEmail: { $regex: actor, $options: "i" } },
+      { actorId: { $regex: pattern, $options: "i" } },
+      { actorEmail: { $regex: pattern, $options: "i" } },
     ];
   }
 

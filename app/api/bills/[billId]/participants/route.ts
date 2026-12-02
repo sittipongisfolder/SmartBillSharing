@@ -1,107 +1,64 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession, DefaultUser } from 'next-auth';
+import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/authOptions';
 import Bill from '@/models/bill';
 import { connectMongoDB } from '@/lib/mongodb';
-
+import { idOf } from '@/lib/billAccess';
+import { computeBillStatus, isParticipantPaid, type BillStatus } from '@/lib/billStatus';
+import { isObjectIdString } from '@/lib/validation';
 import { notifyBillStatusChanged, notifyBillClosed } from '@/lib/notify';
 
-type PaymentStatus = 'unpaid' | 'pending' | 'paid';
-
-interface SessionUserWithId extends DefaultUser {
-  id: string;
-}
+type ParticipantStatus = 'unpaid' | 'paid';
 
 interface UpdateParticipantBody {
-  userId?: string;
-  guestId?: string;
-  paymentStatus: PaymentStatus;
-
-  slipInfo?: {
-    imageUrl?: string;
-    publicId?: string;
-    provider?: string;
-    reference?: string;
-    checkedAt?: string;
-    verified?: boolean;
-  };
+  participantId?: unknown;
+  userId?: unknown;
+  guestId?: unknown;
+  paymentStatus?: unknown;
 }
 
 interface ParticipantDoc {
+  _id?: unknown;
   userId?: unknown;
   guestId?: unknown;
   kind?: 'user' | 'guest_placeholder' | 'guest';
   name: string;
   amount: number;
-  paymentStatus?: PaymentStatus;
-  slipInfo?: {
-    imageUrl?: string;
-    publicId?: string;
-    provider?: string;
-    reference?: string;
-    checkedAt?: Date;
-    verified?: boolean;
-  };
+  paymentStatus?: string;
   paidAt?: Date;
 }
 
-function toIdString(v: unknown): string {
-  if (!v) return '';
-  if (typeof v === 'string') return v;
-
-  if (typeof v === 'object' && v !== null) {
-    if ('_id' in v) {
-      const idVal = (v as { _id?: unknown })._id;
-      if (idVal) return String(idVal);
-    }
-    if ('toString' in v && typeof (v as { toString?: unknown }).toString === 'function') {
-      return (v as { toString(): string }).toString();
-    }
-  }
-
-  return '';
-}
-
-function computeBillStatus(
-  participants: Array<{ userId?: unknown; paymentStatus?: PaymentStatus }>,
-  createdById: string
-): PaymentStatus {
-  if (!participants || participants.length === 0) return 'unpaid';
-
-  const others = participants.filter((p) => toIdString(p.userId) !== createdById);
-
-  if (others.length === 0) return 'paid';
-
-  const statuses = others.map((p) => p.paymentStatus ?? 'unpaid');
-
-  if (statuses.every((s) => s === 'paid')) return 'paid';
-  if (statuses.some((s) => s === 'pending' || s === 'paid')) return 'pending';
-  return 'unpaid';
-}
-
-
-
 type RouteContext = { params: Promise<{ billId: string }> };
 
+// The bill owner sets a payment status by hand, for example when someone paid
+// in cash. A participant pays through the slip check, which verifies the slip
+// itself; letting them call this would let anyone mark themselves paid.
 export async function PATCH(req: NextRequest, context: RouteContext) {
   try {
     const session = await getServerSession(authOptions);
-    if (!session?.user) {
+    const sessionUserId = (session?.user as { id?: string } | undefined)?.id ?? '';
+    if (!sessionUserId) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const user = session.user as SessionUserWithId;
-    const sessionUserId = user.id;
-
     const { billId } = await context.params;
-    const body = (await req.json()) as UpdateParticipantBody;
-
-    if (!body.userId && !body.guestId) {
-      return NextResponse.json({ error: 'userId or guestId is required' }, { status: 400 });
+    if (!isObjectIdString(billId)) {
+      return NextResponse.json({ error: 'Bill not found' }, { status: 404 });
     }
 
-    if (!body.paymentStatus) {
-      return NextResponse.json({ error: 'paymentStatus is required' }, { status: 400 });
+    const body = (await req.json().catch(() => null)) as UpdateParticipantBody | null;
+    const targetParticipantId = isObjectIdString(body?.participantId) ? body.participantId : '';
+    const targetUserId = isObjectIdString(body?.userId) ? body.userId : '';
+    const targetGuestId = isObjectIdString(body?.guestId) ? body.guestId : '';
+
+    if (!targetParticipantId && !targetUserId && !targetGuestId) {
+      return NextResponse.json({ error: 'ต้องระบุผู้ร่วมบิล' }, { status: 400 });
+    }
+
+    // Older clients sent "pending" for a slip waiting to be looked at: it meant paid.
+    const requested = body?.paymentStatus;
+    if (requested !== 'paid' && requested !== 'unpaid' && requested !== 'pending') {
+      return NextResponse.json({ error: 'สถานะการจ่ายไม่ถูกต้อง' }, { status: 400 });
     }
 
     await connectMongoDB();
@@ -111,95 +68,68 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: 'Bill not found' }, { status: 404 });
     }
 
-    const ownerId = toIdString(billDoc.createdBy);
-    if (!ownerId) {
-      return NextResponse.json({ error: 'Bill ownerId missing' }, { status: 500 });
+    const ownerId = idOf(billDoc.createdBy);
+    if (!ownerId || sessionUserId !== ownerId) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
-    const isOwner = sessionUserId === ownerId;
-    const isTargetUser = typeof body.userId === 'string' && body.userId.length > 0;
-    const targetUserId = isTargetUser ? String(body.userId) : '';
-    const targetGuestId = typeof body.guestId === 'string' && body.guestId.length > 0 ? String(body.guestId) : '';
-
-    // Only the bill owner may set a payment status by hand (for example cash).
-    // A participant pays through the slip check, which verifies the slip itself;
-    // letting them call this would let anyone mark themselves, or a guest, paid.
-    if (!isOwner) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    if (billDoc.stage === 'draft') {
+      return NextResponse.json(
+        { error: 'บิลนี้ยังเป็นฉบับร่าง เปิดบิลก่อนจึงจะบันทึกการจ่ายได้' },
+        { status: 409 },
+      );
     }
 
     const participants = billDoc.participants as unknown as ParticipantDoc[];
 
     const idx = participants.findIndex((p) => {
-      if (targetGuestId) return toIdString(p.guestId) === targetGuestId;
-      return toIdString(p.userId) === targetUserId;
+      if (targetParticipantId) return idOf(p._id) === targetParticipantId;
+      if (targetGuestId) return idOf(p.guestId) === targetGuestId;
+      return idOf(p.userId) === targetUserId;
     });
 
     if (idx === -1) {
-      return NextResponse.json({ error: 'Participant not found in this bill' }, { status: 404 });
+      return NextResponse.json({ error: 'ไม่พบผู้ร่วมบิลคนนี้ในบิล' }, { status: 404 });
     }
 
-    const prevBillStatus = (billDoc.billStatus as PaymentStatus) ?? 'unpaid';
-    const prevStatus = (participants[idx].paymentStatus ?? 'unpaid') as PaymentStatus;
-    const prevSlipUrl = participants[idx].slipInfo?.imageUrl ?? '';
-    const incomingSlipUrl =
-      typeof body.slipInfo?.imageUrl === 'string' ? body.slipInfo.imageUrl.trim() : '';
+    const target = participants[idx];
+    const isTargetOwner = idOf(target.userId) === ownerId;
+    const wasPaid = isParticipantPaid(target.paymentStatus);
 
-    const isTargetOwner = targetUserId !== '' && targetUserId === ownerId;
+    // The owner paid the shop: their own row is always paid.
+    const nextStatus: ParticipantStatus = isTargetOwner || requested !== 'unpaid' ? 'paid' : 'unpaid';
 
-    const normalized: PaymentStatus = body.paymentStatus === 'pending' ? 'paid' : body.paymentStatus;
-    const nextStatus: PaymentStatus = isTargetOwner ? 'paid' : normalized;
+    const prevBillStatus = (billDoc.billStatus as BillStatus) ?? 'unpaid';
 
-    participants[idx].paymentStatus = nextStatus;
-
-    if (body.slipInfo) {
-      participants[idx].slipInfo = {
-        imageUrl: body.slipInfo.imageUrl ?? participants[idx].slipInfo?.imageUrl ?? '',
-        publicId: body.slipInfo.publicId ?? participants[idx].slipInfo?.publicId,
-        provider: body.slipInfo.provider ?? participants[idx].slipInfo?.provider ?? '',
-        reference: body.slipInfo.reference ?? participants[idx].slipInfo?.reference ?? '',
-        checkedAt: body.slipInfo.checkedAt
-          ? new Date(body.slipInfo.checkedAt)
-          : participants[idx].slipInfo?.checkedAt,
-        verified:
-          typeof body.slipInfo.verified === 'boolean'
-            ? body.slipInfo.verified
-            : participants[idx].slipInfo?.verified ?? false,
-      };
-    }
-
+    target.paymentStatus = nextStatus;
     if (nextStatus === 'paid') {
-      participants[idx].paidAt = new Date();
+      // The time of the first payment stays: saving "paid" twice must not move it.
+      if (!wasPaid || !target.paidAt) target.paidAt = new Date();
     } else {
-      participants[idx].paidAt = undefined;
+      target.paidAt = undefined;
     }
 
     billDoc.billStatus = computeBillStatus(participants, ownerId);
     billDoc.markModified('participants');
-
-    const statusChanged = prevStatus !== nextStatus;
-    const slipUploaded = incomingSlipUrl.length > 0 && incomingSlipUrl !== prevSlipUrl;
-
-    const action: 'paid' | 'slip_uploaded' | null =
-      slipUploaded ? 'slip_uploaded' : (statusChanged && nextStatus === 'paid' ? 'paid' : null);
-
     await billDoc.save();
 
-    if (action && targetUserId) {
+    const becamePaid = !wasPaid && nextStatus === 'paid';
+    const notifyUserId = idOf(target.userId);
+
+    if (becamePaid && notifyUserId && notifyUserId !== ownerId) {
       try {
         await notifyBillStatusChanged({
           billId,
-          targetUserId,
+          targetUserId: notifyUserId,
           actorUserId: sessionUserId,
-          action,
+          action: 'paid',
         });
       } catch (err) {
         console.error('⚠️ notifyBillStatusChanged failed:', err);
       }
     }
 
-    const nextBillStatus = (billDoc.billStatus as PaymentStatus) ?? 'unpaid';
-    if (prevBillStatus !== 'paid' && nextBillStatus === 'paid') {
+    if (prevBillStatus !== 'paid' && billDoc.billStatus === 'paid') {
       try {
         await notifyBillClosed({ billId });
       } catch (err) {
@@ -211,11 +141,25 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       {
         billId: String(billDoc._id),
         billStatus: billDoc.billStatus,
-        participant: participants[idx],
+        participant: {
+          _id: idOf(target._id),
+          userId: idOf(target.userId),
+          guestId: idOf(target.guestId),
+          name: target.name,
+          amount: target.amount,
+          paymentStatus: nextStatus,
+          paidAt: target.paidAt ?? null,
+        },
       },
-      { status: 200 }
+      { status: 200 },
     );
   } catch (error) {
+    if ((error as { name?: string } | null)?.name === 'VersionError') {
+      return NextResponse.json(
+        { error: 'บิลนี้เพิ่งถูกแก้ไขจากที่อื่น กรุณาลองอีกครั้ง' },
+        { status: 409 },
+      );
+    }
     console.error('❌ Error updating participant status:', error);
     return NextResponse.json({ error: 'Server error' }, { status: 500 });
   }
