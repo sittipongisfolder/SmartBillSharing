@@ -1,31 +1,32 @@
-import { notFound } from 'next/navigation';
 import { connectMongoDB } from '@/lib/mongodb';
 import GuestAccessLink from '@/models/guestAccessLink';
 import Bill from '@/models/bill';
 import { hashToken } from '@/lib/tokens';
+import GuestFrame from '@/app/components/GuestFrame';
+import { Leader, Receipt, ShareStamp } from '@/components/ui/Receipt';
+import { splitTypeLabel } from '@/lib/labels';
 import GuestAccessClient from './GuestAccessClient';
-import { formatBaht } from '@/lib/money';
-import { paymentStatusLabel, splitTypeLabel } from '@/lib/labels';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 type ParticipantLike = {
   kind?: 'user' | 'guest_placeholder' | 'guest';
-  userId?: unknown;
   guestId?: unknown;
   name?: string;
   amount?: number;
-  paymentStatus?: 'unpaid' | 'pending' | 'paid';
+  paymentStatus?: string;
 };
 
-function idToString(v: unknown): string {
-  if (!v) return '';
-  if (typeof v === 'string') return v;
-  if (typeof v === 'object' && v !== null && 'toString' in v) {
-    const fn = (v as { toString?: unknown }).toString;
-    if (typeof fn === 'function') return String(fn.call(v));
-  }
-  return '';
+function Unavailable({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <GuestFrame>
+      <div className="panel p-5">
+        <h1 className="text-xl font-bold text-ink">{title}</h1>
+        <p className="mt-2 text-ink-soft">{children}</p>
+      </div>
+    </GuestFrame>
+  );
 }
 
 export default async function GuestAccessPage({
@@ -40,23 +41,23 @@ export default async function GuestAccessPage({
   const rawToken = String(rawTokenParam ?? '').trim();
   const rawInviteToken = String(inviteToken ?? '').trim();
 
-  if (!rawToken) notFound();
-
   await connectMongoDB();
 
-  const tokenHash = hashToken(rawToken);
+  const accessLink = rawToken
+    ? await GuestAccessLink.findOne({
+        tokenHash: hashToken(rawToken),
+        isActive: true,
+        $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
+      }).lean<{ guestId: unknown; billId: unknown } | null>()
+    : null;
 
-  const accessLink = await GuestAccessLink.findOne({
-    tokenHash,
-    isActive: true,
-    $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
-  }).lean<{
-    guestId: unknown;
-    billId: unknown;
-    expiresAt?: Date | null;
-  } | null>();
-
-  if (!accessLink) notFound();
+  if (!accessLink) {
+    return (
+      <Unavailable title="ลิงก์นี้ใช้ไม่ได้แล้ว">
+        ลิงก์อาจหมดอายุ หรือมีลิงก์ใหม่กว่ามาแทน เปิดลิงก์เชิญจากเจ้าของบิลอีกครั้งเพื่อกลับเข้ามา
+      </Unavailable>
+    );
+  }
 
   const bill = await Bill.findById(accessLink.billId).lean<{
     _id: unknown;
@@ -64,102 +65,52 @@ export default async function GuestAccessPage({
     totalPrice: number;
     splitType: string;
     stage?: 'draft' | 'active';
-    billStatus?: 'unpaid' | 'pending' | 'paid';
     participants: ParticipantLike[];
   } | null>();
 
-  if (!bill) notFound();
-
-  const guestId = idToString(accessLink.guestId);
-
-  const me =
-    Array.isArray(bill.participants)
-      ? bill.participants.find(
-          (p) => p.kind === 'guest' && idToString(p.guestId) === guestId
-        )
-      : undefined;
-
-  if (!me) {
-    return (
-      <div className="min-h-screen bg-[#fbf7f1] p-6">
-        <header className="mx-auto mb-4 max-w-xl rounded-2xl border border-black/5 bg-white px-4 shadow-sm">
-          <div className="flex h-16 items-center justify-center sm:justify-start">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[#fb8c00]/10 text-[#fb8c00]">
-                <span className="text-lg">🍊</span>
-              </span>
-              <span className="font-semibold tracking-tight text-[#2f2f2f]">Smart Bill Sharing System</span>
-            </div>
-          </div>
-        </header>
-        <div className="mx-auto max-w-xl rounded-2xl bg-white p-6 shadow">
-          <h1 className="text-xl font-bold text-[#4a4a4a]">ไม่พบบัญชี Guest ในบิลนี้</h1>
-          <p className="mt-3 text-sm text-gray-600">
-            ลิงก์นี้อาจถูกยกเลิก หรือ guest คนนี้ยังไม่ได้ถูกผูกกับบิลแล้ว
-          </p>
-        </div>
-      </div>
-    );
+  if (!bill) {
+    return <Unavailable title="ไม่พบบิลนี้">บิลอาจถูกลบ หรือฉบับร่างหมดอายุก่อนเจ้าของบิลเปิดบิล</Unavailable>;
   }
 
-  const myAmount = Number(me.amount ?? 0);
-  const myStatus = (me.paymentStatus ?? 'unpaid') as 'unpaid' | 'pending' | 'paid';
-  const billStage = (bill.stage ?? 'active') as 'draft' | 'active';
-  const billId = idToString(bill._id);
+  const guestId = String(accessLink.guestId ?? '');
+  const me = (bill.participants ?? []).find((p) => p.kind === 'guest' && String(p.guestId ?? '') === guestId);
+
+  if (!me) {
+    return <Unavailable title="คุณไม่ได้อยู่ในบิลนี้แล้ว">เจ้าของบิลอาจนำชื่อของคุณออกจากบิล</Unavailable>;
+  }
+
+  const billStage = bill.stage === 'draft' ? 'draft' : 'active';
+  const paid = me.paymentStatus === 'paid';
 
   return (
-    <div className="min-h-screen bg-[#fbf7f1] p-6">
-      <header className="mx-auto mb-4 max-w-xl rounded-2xl border border-black/5 bg-white px-4 shadow-sm">
-        <div className="flex h-16 items-center justify-center sm:justify-start">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[#fb8c00]/10 text-[#fb8c00]">
-              <span className="text-lg">🍊</span>
-            </span>
-            <span className="font-semibold tracking-tight text-[#2f2f2f]">Smart Bill Sharing System</span>
+    <GuestFrame>
+      <p className="text-ink-soft">สวัสดี {me.name}</p>
+      <Receipt className="mt-3">
+        <div className="px-5 pb-3 pt-5">
+          <h1 className="text-xl font-bold text-ink break-words">{bill.title}</h1>
+          <p className="text-sm text-ink-soft">{splitTypeLabel(bill.splitType)}</p>
+          <div className="mt-4 space-y-2">
+            <Leader label="ยอดรวมทั้งบิล" amount={Number(bill.totalPrice) || 0} muted />
+            <Leader
+              label="ยอดของคุณ"
+              amount={billStage === 'draft' ? <span className="text-ink-soft">รอเจ้าของบิล</span> : Number(me.amount) || 0}
+              strong
+            />
           </div>
+          {billStage === 'active' ? (
+            <div className="mt-3 flex justify-end">
+              <ShareStamp paid={paid} />
+            </div>
+          ) : null}
         </div>
-      </header>
-      <div className="mx-auto max-w-2xl rounded-2xl bg-white p-6 shadow">
-        <h1 className="text-2xl font-bold text-[#4a4a4a]">{bill.title}</h1>
-        <p className="mt-1 text-sm text-gray-500">Guest: {me.name}</p>
+      </Receipt>
 
-        <div className="mt-6 grid gap-4 md:grid-cols-2">
-          <div className="rounded-2xl bg-[#f5f5f5] p-4">
-            <p className="text-sm text-gray-500">ยอดของฉัน</p>
-            <p className="mt-1 text-2xl font-bold text-[#4a4a4a]">
-              {formatBaht(myAmount)}
-            </p>
-          </div>
-
-          <div className="rounded-2xl bg-[#f5f5f5] p-4">
-            <p className="text-sm text-gray-500">สถานะของฉัน</p>
-            <p className="mt-1 text-2xl font-bold text-[#4a4a4a]">{paymentStatusLabel(myStatus)}</p>
-          </div>
-        </div>
-
-        <div className="mt-6 rounded-2xl border border-gray-200 p-4">
-          <p className="text-sm text-gray-500">สถานะบิล</p>
-          <p className="mt-1 font-semibold text-[#4a4a4a]">
-            {billStage === 'draft' ? 'กำลังรอหัวบิลยืนยัน / ยังไม่เปิดบิล' : 'เปิดบิลแล้ว'}
-          </p>
-
-          <p className="mt-3 text-sm text-gray-500">ยอดรวมบิล</p>
-          <p className="mt-1 font-semibold text-[#4a4a4a]">
-            {formatBaht(Number(bill.totalPrice ?? 0))}
-          </p>
-
-          <p className="mt-3 text-sm text-gray-500">รูปแบบการหาร</p>
-          <p className="mt-1 font-semibold text-[#4a4a4a]">{splitTypeLabel(bill.splitType)}</p>
-        </div>
-
-        <GuestAccessClient
-          rawToken={rawToken}
-          billId={billId}
-          billStage={billStage}
-          myStatus={myStatus}
-          inviteToken={rawInviteToken || undefined}
-        />
-      </div>
-    </div>
+      <GuestAccessClient
+        rawToken={rawToken}
+        billStage={billStage}
+        paid={paid}
+        inviteToken={rawInviteToken || undefined}
+      />
+    </GuestFrame>
   );
 }

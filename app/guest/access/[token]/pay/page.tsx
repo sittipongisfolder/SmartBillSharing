@@ -1,41 +1,41 @@
-import { notFound } from 'next/navigation';
-import { createHash } from 'crypto';
-
 import { connectMongoDB } from '@/lib/mongodb';
 import GuestAccessLink from '@/models/guestAccessLink';
+import { hashToken } from '@/lib/tokens';
 import PaySlipClient from '@/app/bills/[billId]/pay/PaySlipClient';
+import GuestFrame, { GuestHeader } from '@/app/components/GuestFrame';
 
-function hashGuestAccessToken(rawToken: string) {
-  return createHash('sha256').update(rawToken.trim()).digest('hex');
-}
+export const dynamic = 'force-dynamic';
 
-export default async function GuestPayPage({
-  params,
-}: {
-  params: Promise<{ token: string }>;
-}) {
+export default async function GuestPayPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
 
   await connectMongoDB();
 
-  const tokenHash = hashGuestAccessToken(token);
   const access = await GuestAccessLink.findOne({
-    tokenHash,
+    tokenHash: hashToken(token),
     isActive: true,
+    $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
   })
-    .select('billId expiresAt')
+    .select('billId')
     .lean();
 
-  if (!access) notFound();
-
-  if (access.expiresAt && new Date(access.expiresAt).getTime() < Date.now()) {
-    notFound();
+  if (!access) {
+    return (
+      <GuestFrame>
+        <div className="panel p-5">
+          <h1 className="text-xl font-bold text-ink">ลิงก์นี้ใช้ไม่ได้แล้ว</h1>
+          <p className="mt-2 text-ink-soft">
+            ลิงก์อาจหมดอายุ หรือมีลิงก์ใหม่กว่ามาแทน เปิดลิงก์เชิญจากเจ้าของบิลอีกครั้งเพื่อกลับเข้ามา
+          </p>
+        </div>
+      </GuestFrame>
+    );
   }
 
   return (
-    <PaySlipClient
-      billId={String(access.billId)}
-      forcedGuestAccessToken={token}
-    />
+    <>
+      <GuestHeader />
+      <PaySlipClient billId={String(access.billId)} forcedGuestAccessToken={token} />
+    </>
   );
 }

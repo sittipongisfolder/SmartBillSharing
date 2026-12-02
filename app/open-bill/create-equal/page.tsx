@@ -11,6 +11,7 @@ import { AddParticipantDropdown } from '@/components/AddParticipantDropdown';
 import Image from 'next/image';
 import MoneyInput from '@/components/MoneyInput';
 import { splitEqually } from '@/lib/money';
+import { notify } from '@/lib/client/notify';
 
 
 interface User {
@@ -151,7 +152,7 @@ const makeLocalId = () =>
     : `${Date.now()}_${Math.random().toString(16).slice(2)}`;
 
 const btnPrimary =
-  'inline-flex items-center justify-center gap-2 rounded-xl bg-[#fb8c00] px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#e65100] hover:shadow-md disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-600';
+  'inline-flex items-center justify-center gap-2 rounded-xl bg-saffron px-5 py-3 text-sm font-semibold text-ink shadow-sm transition hover:bg-[#ffa01f] hover:shadow-md disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-600';
 
 const btnSecondary =
   'inline-flex items-center justify-center gap-2 rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50';
@@ -217,6 +218,8 @@ function CreateBillPageInner() {
   }, [participants]);
 
   const addParticipantByUser = (u: User) => {
+    // Someone found by search joins the list the participant rows choose from.
+    setUsers((prev) => (prev.some((x) => x._id === u._id) ? prev : [...prev, u]));
     setParticipants((prev) => {
       if (prev.some((p) => p.kind === 'user' && p.userId === u._id)) return prev;
 
@@ -275,13 +278,16 @@ function CreateBillPageInner() {
   const selectedCount = selectedParticipants.length;
 
   useEffect(() => {
+    // The caller, their friends and people already on their bills; anyone
+    // else is found through the search in the add-participant panel.
     async function fetchUsers() {
-      
-      const res = await fetch('/api/users', {
-        
-      });
-      const data = await res.json();
-      setUsers(data);
+      try {
+        const res = await fetch('/api/users?scope=contacts');
+        const data = (await res.json().catch(() => null)) as { users?: User[] } | null;
+        setUsers(Array.isArray(data?.users) ? data.users : []);
+      } catch {
+        setUsers([]);
+      }
     }
     fetchUsers();
   }, []);
@@ -389,7 +395,7 @@ function CreateBillPageInner() {
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : 'เกิดข้อผิดพลาด';
       console.error('Direct upload error:', err);
-      alert(`อัปโหลดรูปบิลล้มเหลว: ${errorMsg}`);
+      notify(`อัปโหลดรูปบิลล้มเหลว: ${errorMsg}`);
     } finally {
       setUploading(false);
       if (directUploadInputRef.current) directUploadInputRef.current.value = '';
@@ -426,12 +432,12 @@ function CreateBillPageInner() {
         const data = (await res.json().catch(() => null)) as TyphoonOcrResponse | null;
 
         if (!data) {
-          alert(`OCR ไม่สำเร็จ: HTTP ${res.status}`);
+          notify(`OCR ไม่สำเร็จ: HTTP ${res.status}`);
           return;
         }
 
         if (!res.ok || data.ok === false) {
-          alert(
+          notify(
             `OCR ไม่สำเร็จ: ${data.ok === false ? data.error || 'Unknown error' : `HTTP ${res.status}`
             }`
           );
@@ -479,7 +485,7 @@ function CreateBillPageInner() {
         ? 'OCR ใช้เวลานานเกินไป โปรดลองใหม่อีกครั้ง'
         : 'OCR ล้มเหลว (network/server)';
       console.error('OCR error:', err);
-      alert(errorMsg);
+      notify(errorMsg);
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -620,7 +626,7 @@ function CreateBillPageInner() {
       }
     } catch (err) {
       console.error('Accept OCR error:', err);
-      alert('เกิดข้อผิดพลาดในการปรับปรุงข้อมูล');
+      notify('เกิดข้อผิดพลาดในการปรับปรุงข้อมูล');
     } finally {
       ocrPreview.setLoading(false);
     }
@@ -1195,7 +1201,7 @@ function CreateBillPageInner() {
       }, 1500);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'เกิดข้อผิดพลาด';
-      alert(message);
+      notify(message);
     } finally {
       setCreatingInvite(false);
     }
@@ -1235,11 +1241,11 @@ function CreateBillPageInner() {
       if (!res.ok) {
         console.log('SAVE/PUBLISH BILL ERROR:', res.status, data);
         const d = data as { error?: string; message?: string };
-        alert(`บันทึกบิลไม่สำเร็จ: ${d.error || d.message || 'Bad Request'}`);
+        notify(`บันทึกบิลไม่สำเร็จ: ${d.error || d.message || 'Bad Request'}`);
         return;
       }
 
-      alert(draftBillId ? 'เปิดบิลสำเร็จ!' : 'สร้างบิลสำเร็จ!');
+      notify(draftBillId ? 'เปิดบิลสำเร็จ!' : 'สร้างบิลสำเร็จ!');
 
       // ✅ Clear OCR receipt image info
       localStorage.removeItem('ocrReceiptImageUrl');
@@ -1265,7 +1271,7 @@ function CreateBillPageInner() {
       resetForm();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'เกิดข้อผิดพลาด';
-      alert(message);
+      notify(message);
     } finally {
       setSubmitting(false);
     }
@@ -1274,27 +1280,17 @@ function CreateBillPageInner() {
   };
 
   return (
-    <div className="min-h-screen bg-[#fbf7f1] text-[#111827]">
-      <header className="sticky top-0 z-10 bg-white/80 backdrop-blur border-b border-black/5">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#fb8c00]/10 text-[#fb8c00]">
-              <span className="text-lg">🍊</span>
-            </span>
-            <span className="font-semibold">Smart Bill Sharing System</span>
-          </div>
-        </div>
-      </header>
+    <div className="text-ink">
 
-      <div className="min-h-screen flex flex-col items-center justify-center p-4 sm:p-6 bg-[radial-gradient(circle_at_top_right,#fff5e6_0%,#ffffff_40%,#fff0e0_100%)]">
-        <div className="w-full max-w-2xl bg-white rounded-2xl shadow-xl p-4 sm:p-8 relative">
-          <h1 className="text-2xl sm:text-3xl font-bold mb-4 text-center text-[#4a4a4a]">
+      <div className="mx-auto max-w-2xl px-4 pt-6">
+        <div className="panel relative p-4 sm:p-6">
+          <h1 className="text-2xl sm:text-[1.75rem] font-bold mb-4 text-ink">
             สร้างบิลใหม่ <span className="block sm:inline text-sm font-normal text-gray-500">({splitTypeLabel})</span>
           </h1>
 
           <div className="border-dashed border-2 border-gray-300 rounded-xl p-4 sm:p-8 text-center mb-6">
-            <p className="text-lg text-[#4a4a4a] mb-2">อัปโหลดรูปบิล หรือ ลากไฟล์มาวาง</p>
-            <p className="text-xs text-gray-400 mb-2">รองรับ PNG, JPG ขนาดไม่เกิน 10MB</p>
+            <p className="text-lg text-ink mb-2">ถ่ายรูปหรือเลือกรูปใบเสร็จ</p>
+            <p className="text-xs text-gray-400 mb-2">ระบบจะอ่านรายการและยอดรวมให้ ตรวจแก้ได้ก่อนบันทึก</p>
 
             {selectedImagePreview ? (
               <div className="mb-4 relative">
@@ -1350,7 +1346,7 @@ function CreateBillPageInner() {
 
           <div className="flex items-center justify-center mb-6">
             <hr className="w-1/3 border-[#e0e0e0]" />
-            <span className="mx-2 text-[#4a4a4a] text-sm">หรือ</span>
+            <span className="mx-2 text-ink text-sm">หรือ</span>
             <hr className="w-1/3 border-[#e0e0e0]" />
           </div>
 
@@ -1358,7 +1354,7 @@ function CreateBillPageInner() {
             <label className="block mb-1 text-sm text-gray-600">ชื่อบิล</label>
             <input
               type="text"
-              className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
+              className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25"
               placeholder="เช่น เลี้ยงข้าวทีมวันศุกร์"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -1373,7 +1369,7 @@ function CreateBillPageInner() {
                     <label className="block mb-1 text-sm text-gray-600">รายการ</label>
                     <input
                       type="text"
-                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
+                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25"
                       placeholder="เช่น ข้าวผัด"
                       value={item.items}
                       onChange={(e) => handleInputChange(index, 'items', e.target.value)}
@@ -1387,7 +1383,7 @@ function CreateBillPageInner() {
                       min={1}
                       step={1}
                       inputMode="numeric"
-                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
+                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25"
                       placeholder="1"
                       value={item.qty}
                       onChange={(e) => handleInputChange(index, 'qty', e.target.value)}
@@ -1399,7 +1395,7 @@ function CreateBillPageInner() {
                     <input
                       type="text"
                       inputMode="decimal"
-                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
+                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25"
                       placeholder="0.00"
                       value={item.price}
                       onChange={(e) => handleInputChange(index, 'price', e.target.value)}
@@ -1618,7 +1614,7 @@ function CreateBillPageInner() {
             <label htmlFor="bill-total" className="block mb-1 text-sm text-gray-600">ยอดรวมทั้งหมด</label>
             <MoneyInput
               id="bill-total"
-              className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
+              className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25"
               placeholder="0.00"
               value={totalPrice === '' ? '' : money(totalPrice)}
               normalize={normalizeMoneyInput}
@@ -1629,7 +1625,7 @@ function CreateBillPageInner() {
           <div className="mb-6">
             <label className="block mb-1 text-sm text-gray-600">รายละเอียดเพิ่มเติม</label>
             <textarea
-              className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
+              className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25"
               placeholder="....."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -1637,7 +1633,7 @@ function CreateBillPageInner() {
           </div>
 
           <div className="mb-4 text-center">
-            <p className="text-lg text-[#4a4a4a]">รวมทั้งหมด</p>
+            <p className="text-lg text-ink">รวมทั้งหมด</p>
             <p className="text-2xl font-semibold text-[#fb8c00]">{money(summary.total).toFixed(2)} ฿</p>
 
             <p className="text-xs text-gray-500 mt-1">
@@ -1647,7 +1643,7 @@ function CreateBillPageInner() {
 
           <div className="mb-6">
             <div className="text-center mb-2">
-              <p className="text-lg font-semibold text-[#4a4a4a]">สรุปยอดที่ต้องจ่าย</p>
+              <p className="text-lg font-semibold text-ink">สรุปยอดที่ต้องจ่าย</p>
             </div>
 
             <div className="bg-[#f1f1f1] rounded-2xl p-5">
@@ -1657,13 +1653,13 @@ function CreateBillPageInner() {
                 <div className="space-y-2">
                   {summary.rows.map((p) => (
                     <div key={p.key} className="flex items-start sm:items-center justify-between gap-3">
-                      <div className="text-[#4a4a4a] min-w-0">
+                      <div className="text-ink min-w-0">
                         {p.name} ({summary.total > 0 ? p.percent.toFixed(0) : '0'}%)
                         <div className="text-xs text-gray-500">
                           {`หารเท่ากัน: ${selectedCount > 0 ? money(sharePerPerson).toFixed(2) : '0.00'} ฿`}
                         </div>
                       </div>
-                      <div className="text-[#4a4a4a] font-semibold whitespace-nowrap">{money(p.amount).toFixed(2)} ฿</div>
+                      <div className="text-ink font-semibold whitespace-nowrap">{money(p.amount).toFixed(2)} ฿</div>
                     </div>
                   ))}
                 </div>
@@ -1679,11 +1675,11 @@ function CreateBillPageInner() {
               disabled={submitting || uploading || creatingDraft || creatingInvite}
               className={`w-full sm:w-72 inline-flex items-center justify-center gap-2 px-3 py-3 font-semibold rounded-full shadow-md transition-all duration-300 ${submitting || uploading || creatingDraft || creatingInvite
                 ? 'bg-gray-300 text-gray-600 cursor-not-allowed'
-                : 'bg-[#fb8c00] text-white hover:bg-[#e65100] hover:shadow-lg'
+                : 'bg-saffron text-ink hover:bg-[#ffa01f] hover:shadow-lg'
                 }`}
               type="button"
             >
-              <CheckCircleIcon className="w-5 h-5 text-white" />
+              <CheckCircleIcon className="w-5 h-5" />
               <span>{submitting || creatingInvite ? 'กำลังบันทึก...' : 'ยืนยันและบันทึกบิล'}</span>
             </button>
           </div>
@@ -1716,7 +1712,7 @@ function CreateBillPageInner() {
 
 export default function CreateBillPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#fbf7f1]" />}>
+    <Suspense fallback={<div className="min-h-dvh" />}>
       <CreateBillPageInner />
     </Suspense>
   );

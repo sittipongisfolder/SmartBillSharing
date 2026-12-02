@@ -1,16 +1,13 @@
 'use client';
 
-import { useEffect, useState, Suspense } from 'react';
-import { useSession } from 'next-auth/react';
-import {
-  UserPlusIcon,
-  CheckIcon,
-  XMarkIcon,
-  TrashIcon,
-  PaperAirplaneIcon,
-} from '@heroicons/react/24/solid';
+import { useCallback, useEffect, useState } from 'react';
+import { MagnifyingGlassIcon } from '@heroicons/react/24/outline';
+import { Avatar, EmptyState, PageHeader, Spinner } from '@/components/ui/Bits';
+import { useFeedback } from '@/components/ui/Feedback';
+import { api, errorText } from '@/lib/client/api';
+import { MIN_SEARCH_LENGTH, useUserSearch } from '@/lib/client/useUserSearch';
 
-interface User {
+interface Person {
   _id: string;
   name: string;
   email: string;
@@ -18,443 +15,296 @@ interface User {
 
 type TabType = 'friends' | 'requests' | 'search';
 
-function FriendsPageInner() {
-  const { data: session } = useSession();
-  const [activeTab, setActiveTab] = useState<TabType>('friends');
-  const [friends, setFriends] = useState<User[]>([]);
-  const [incomingRequests, setIncomingRequests] = useState<User[]>([]);
-  const [outgoingRequests, setOutgoingRequests] = useState<User[]>([]);
-  const [allUsers, setAllUsers] = useState<User[]>([]);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [actionLoading, setActionLoading] = useState<string | null>(null);
-
-  // ✅ Fetch friends
-  const fetchFriends = async () => {
-    try {
-      setLoading(true);
-      const res = await fetch('/api/friends/list');
-      const data = await res.json();
-      setFriends(data.friends || []);
-    } catch (error) {
-      console.error('Error fetching friends:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // ✅ Fetch requests
-  const fetchRequests = async () => {
-    try {
-      const res = await fetch('/api/friends/requests');
-      const data = await res.json();
-      setIncomingRequests(data.incoming || []);
-      setOutgoingRequests(data.outgoing || []);
-    } catch (error) {
-      console.error('Error fetching requests:', error);
-    }
-  };
-
-  // ✅ Fetch all users
-  const fetchAllUsers = async () => {
-    try {
-      const res = await fetch('/api/users');
-      const data = await res.json();
-      setAllUsers(data || []);
-    } catch (error) {
-      console.error('Error fetching users:', error);
-    }
-  };
-
-  useEffect(() => {
-    if (!session?.user) return;
-    fetchFriends();
-    fetchRequests();
-    if (activeTab === 'search') {
-      fetchAllUsers();
-    }
-  }, [session?.user, activeTab]);
-
-  // ✅ Send friend request
-  const handleSendRequest = async (userId: string) => {
-    try {
-      setActionLoading(userId);
-      const res = await fetch('/api/friends/request', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targetUserId: userId }),
-      });
-
-      if (res.ok) {
-        await fetchRequests();
-        alert('ส่งคำขอเพื่อนสำเร็จ');
-      } else {
-        const error = await res.json();
-        alert(`ข้อผิดพลาด: ${error.error}`);
-      }
-    } catch (error) {
-      console.error('Error sending request:', error);
-      alert('ไม่สามารถส่งคำขอได้');
-    } finally {
-      setActionLoading(null);
-    }
-  };
-
-  // ✅ Cancel outgoing request
-  const handleCancelOutgoingRequest = async (userId: string) => {
-    try {
-      setActionLoading(userId);
-      const res = await fetch('/api/friends/request', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targetUserId: userId }),
-      });
-
-      if (res.ok) {
-        await fetchRequests();
-        alert('ยกเลิกคำขอสำเร็จ');
-      } else {
-        const error = (await res.json().catch(() => null)) as { error?: string } | null;
-        alert(`ข้อผิดพลาด: ${error?.error ?? 'ไม่สามารถยกเลิกคำขอได้'}`);
-      }
-    } catch (error) {
-      console.error('Error canceling outgoing request:', error);
-      alert('ไม่สามารถยกเลิกคำขอได้');
-    } finally {
-      setActionLoading(null);
-    }
-  };
-
-  // ✅ Accept request
-  const handleAccept = async (userId: string) => {
-    try {
-      setActionLoading(userId);
-      const res = await fetch('/api/friends/accept', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fromUserId: userId }),
-      });
-
-      if (res.ok) {
-        await fetchFriends();
-        await fetchRequests();
-        alert('ยอมรับคำขอเพื่อนสำเร็จ');
-      } else {
-        const error = await res.json();
-        alert(`ข้อผิดพลาด: ${error.error}`);
-      }
-    } catch (error) {
-      console.error('Error accepting request:', error);
-      alert('ไม่สามารถยอมรับคำขอได้');
-    } finally {
-      setActionLoading(null);
-    }
-  };
-
-  // ✅ Reject request
-  const handleReject = async (userId: string) => {
-    try {
-      setActionLoading(userId);
-      const res = await fetch('/api/friends/reject', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fromUserId: userId }),
-      });
-
-      if (res.ok) {
-        await fetchRequests();
-        alert('ปฏิเสธคำขอสำเร็จ');
-      } else {
-        const error = await res.json();
-        alert(`ข้อผิดพลาด: ${error.error}`);
-      }
-    } catch (error) {
-      console.error('Error rejecting request:', error);
-      alert('ไม่สามารถปฏิเสธคำขอได้');
-    } finally {
-      setActionLoading(null);
-    }
-  };
-
-  // ✅ Remove friend
-  const handleRemoveFriend = async (userId: string) => {
-    if (!confirm('ยืนยันการลบเพื่อน?')) return;
-
-    try {
-      setActionLoading(userId);
-      const res = await fetch('/api/friends/remove', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ friendUserId: userId }),
-      });
-
-      if (res.ok) {
-        await fetchFriends();
-        alert('ลบเพื่อนสำเร็จ');
-      } else {
-        const error = await res.json();
-        alert(`ข้อผิดพลาด: ${error.error}`);
-      }
-    } catch (error) {
-      console.error('Error removing friend:', error);
-      alert('ไม่สามารถลบเพื่อนได้');
-    } finally {
-      setActionLoading(null);
-    }
-  };
-
-  if (!session?.user) {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <p className="text-gray-600">ต้องเข้าสู่ระบบก่อน</p>
-      </div>
-    );
-  }
-
-  const friendIds = new Set(friends.map((f) => f._id));
-  const incomingIds = new Set(incomingRequests.map((r) => r._id));
-  const outgoingIds = new Set(outgoingRequests.map((r) => r._id));
-
-  const searchResults = allUsers.filter((user) => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return false;
-    if (user.email === session.user?.email) return false;
-    if (friendIds.has(user._id)) return false;
-    if (incomingIds.has(user._id)) return false;
-    if (outgoingIds.has(user._id)) return false;
-
-    const name = (user.name ?? '').toLowerCase();
-    const email = (user.email ?? '').toLowerCase();
-    return name.includes(q) || email.includes(q);
-  });
-
+function PersonRow({ person, children }: { person: Person; children?: React.ReactNode }) {
   return (
-    <div className="min-h-screen bg-[#fbf7f1] py-8">
-      <div className="max-w-2xl mx-auto px-4">
-        {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-gray-900">เพื่อน</h1>
-          <p className="text-gray-600 mt-2">จัดการเพื่อนและคำขอ</p>
-        </div>
-
-        {/* Tabs */}
-        <div className="flex gap-2 mb-6 border-b border-gray-200">
-          {[
-            { id: 'friends', label: `เพื่อน (${friends.length})` },
-            {
-              id: 'requests',
-              label: `คำขอ (${incomingRequests.length + outgoingRequests.length})`,
-            },
-            { id: 'search', label: 'เพิ่มเพื่อน' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as TabType)}
-              className={`px-4 py-3 font-medium text-sm transition border-b-2 ${
-                activeTab === tab.id
-                  ? 'border-[#fb8c00] text-[#fb8c00]'
-                  : 'border-transparent text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Content */}
-        <div className="bg-white rounded-xl shadow-sm">
-          {/* Friends Tab */}
-          {activeTab === 'friends' && (
-            <div className="p-6">
-              {loading ? (
-                <div className="text-center py-8 text-gray-500">กำลังโหลด...</div>
-              ) : friends.length === 0 ? (
-                <div className="text-center py-12">
-                  <p className="text-gray-500 mb-4">ยังไม่มีเพื่อน</p>
-                  <button
-                    onClick={() => setActiveTab('search')}
-                    className="inline-flex items-center gap-2 px-4 py-2 bg-[#fb8c00] text-white rounded-lg hover:bg-[#e65100]"
-                  >
-                    <UserPlusIcon className="h-4 w-4" />
-                    ค้นหาเพื่อน
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {friends.map((friend) => (
-                    <div
-                      key={friend._id}
-                      className="flex items-center justify-between gap-3 p-4 border border-gray-200 rounded-lg hover:bg-gray-50 transition"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-medium text-gray-900">{friend.name}</p>
-                        <p className="truncate text-sm text-gray-500">{friend.email}</p>
-                      </div>
-                      <button
-                        onClick={() => handleRemoveFriend(friend._id)}
-                        disabled={actionLoading === friend._id}
-                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition disabled:opacity-50"
-                        title="ลบเพื่อน" aria-label="ลบเพื่อน"
-                      >
-                        <TrashIcon className="h-5 w-5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Requests Tab */}
-          {activeTab === 'requests' && (
-            <div className="p-6">
-              {/* Incoming Requests */}
-              <div className="mb-8">
-                <h3 className="text-lg font-semibold text-gray-900 mb-4">
-                  คำขอที่ได้รับ ({incomingRequests.length})
-                </h3>
-                {incomingRequests.length === 0 ? (
-                  <p className="text-gray-500 py-4">ไม่มีคำขอใหม่</p>
-                ) : (
-                  <div className="space-y-3">
-                    {incomingRequests.map((request) => (
-                      <div
-                        key={request._id}
-                        className="flex flex-wrap items-center justify-between gap-3 p-4 border border-gray-200 rounded-lg"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate font-medium text-gray-900">
-                            {request.name}
-                          </p>
-                          <p className="truncate text-sm text-gray-500">
-                            {request.email}
-                          </p>
-                        </div>
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => handleAccept(request._id)}
-                            disabled={actionLoading === request._id}
-                            className="p-2 bg-green-100 text-green-700 hover:bg-green-200 rounded-lg transition disabled:opacity-50"
-                            title="ยอมรับ"
-                          >
-                            <CheckIcon className="h-5 w-5" />
-                          </button>
-                          <button
-                            onClick={() => handleReject(request._id)}
-                            disabled={actionLoading === request._id}
-                            className="p-2 bg-red-100 text-red-700 hover:bg-red-200 rounded-lg transition disabled:opacity-50"
-                            title="ปฏิเสธ"
-                          >
-                            <XMarkIcon className="h-5 w-5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Outgoing Requests */}
-              <div>
-                <h3 className="text-lg font-semibold text-gray-900 mb-4">
-                  คำขอที่ส่งไป ({outgoingRequests.length})
-                </h3>
-                {outgoingRequests.length === 0 ? (
-                  <p className="text-gray-500 py-4">ไม่มีคำขอที่รอการตอบ</p>
-                ) : (
-                  <div className="space-y-3">
-                    {outgoingRequests.map((request) => (
-                      <div
-                        key={request._id}
-                        className="flex flex-wrap items-center justify-between gap-3 p-4 border border-gray-200 rounded-lg"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate font-medium text-gray-900">
-                            {request.name}
-                          </p>
-                          <p className="truncate text-sm text-gray-500">
-                            {request.email}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <div className="flex items-center gap-2 px-3 py-2 bg-gray-100 rounded-lg text-sm text-gray-600">
-                            <PaperAirplaneIcon className="h-4 w-4" />
-                            รอการตอบ
-                          </div>
-                          <button
-                            onClick={() => handleCancelOutgoingRequest(request._id)}
-                            disabled={actionLoading === request._id}
-                            className="inline-flex items-center gap-1 px-3 py-2 bg-red-100 text-red-700 hover:bg-red-200 rounded-lg text-sm transition disabled:opacity-50"
-                            title="ยกเลิกคำขอ"
-                          >
-                            <XMarkIcon className="h-4 w-4" />
-                            ยกเลิกคำขอ
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Search Tab */}
-          {activeTab === 'search' && (
-            <div className="p-6">
-              <div className="mb-6">
-                <input
-                  type="text"
-                  placeholder="ค้นหาชื่อหรือ Email..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full px-4 py-3 border text-black border-gray-300 rounded-lg focus:border-[#fb8c00] focus:outline-none focus:ring-1 focus:ring-[#fb8c00]"
-                />
-              </div>
-
-              {searchQuery.trim() === '' ? (
-                <div className="text-center py-12 text-gray-500">
-                  พิมพ์ชื่อหรือ Email เพื่อค้นหา
-                </div>
-              ) : searchResults.length === 0 ? (
-                <div className="text-center py-12 text-gray-500">
-                  ไม่พบผู้ใช้
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {searchResults.map((user) => (
-                    <div
-                      key={user._id}
-                      className="flex items-center justify-between gap-3 p-4 border border-gray-200 rounded-lg hover:bg-gray-50 transition"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-medium text-gray-900">{user.name}</p>
-                        <p className="truncate text-sm text-gray-500">{user.email}</p>
-                      </div>
-                      <button
-                        onClick={() => handleSendRequest(user._id)}
-                        disabled={actionLoading === user._id}
-                        className="inline-flex items-center gap-2 px-4 py-2 bg-[#fb8c00] text-white rounded-lg hover:bg-[#e65100] transition disabled:opacity-50"
-                      >
-                        <UserPlusIcon className="h-4 w-4" />
-                        ส่งคำขอ
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+    <li className="flex min-h-16 items-center gap-3 py-2">
+      <Avatar name={person.name} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-medium text-ink">{person.name}</p>
+        <p className="truncate text-sm text-ink-soft">{person.email}</p>
       </div>
-    </div>
+      <div className="flex shrink-0 gap-2">{children}</div>
+    </li>
   );
 }
 
 export default function FriendsPage() {
+  const { toast, confirm } = useFeedback();
+  const [tab, setTab] = useState<TabType>('friends');
+  const [friends, setFriends] = useState<Person[]>([]);
+  const [incoming, setIncoming] = useState<Person[]>([]);
+  const [outgoing, setOutgoing] = useState<Person[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const search = useUserSearch(tab === 'search' ? query : '');
+
+  const load = useCallback(async () => {
+    try {
+      const [list, requests] = await Promise.all([
+        api<{ friends?: Person[] }>('/api/friends/list'),
+        api<{ incoming?: Person[]; outgoing?: Person[] }>('/api/friends/requests'),
+      ]);
+      setFriends(list.friends ?? []);
+      setIncoming(requests.incoming ?? []);
+      setOutgoing(requests.outgoing ?? []);
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const act = async (id: string, call: () => Promise<unknown>, done: string) => {
+    setBusyId(id);
+    try {
+      await call();
+      toast.ok(done);
+      await load();
+    } catch (error) {
+      toast.error(errorText(error));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const sendRequest = (person: Person) =>
+    act(
+      person._id,
+      async () => {
+        await api('/api/friends/request', { method: 'POST', json: { targetUserId: person._id } });
+        search.patch(person._id, { friendStatus: 'request-sent' });
+      },
+      `ส่งคำขอถึง ${person.name} แล้ว`,
+    );
+
+  const cancelRequest = (person: Person) =>
+    act(
+      person._id,
+      () => api('/api/friends/request', { method: 'DELETE', json: { targetUserId: person._id } }),
+      'ยกเลิกคำขอแล้ว',
+    );
+
+  const accept = (person: Person) =>
+    act(
+      person._id,
+      () => api('/api/friends/accept', { method: 'POST', json: { fromUserId: person._id } }),
+      `${person.name} เป็นเพื่อนของคุณแล้ว`,
+    );
+
+  const reject = (person: Person) =>
+    act(person._id, () => api('/api/friends/reject', { method: 'POST', json: { fromUserId: person._id } }), 'ปฏิเสธคำขอแล้ว');
+
+  const remove = async (person: Person) => {
+    const yes = await confirm({
+      title: `ลบ ${person.name} ออกจากเพื่อน?`,
+      body: 'บิลที่มีกันอยู่แล้วไม่เปลี่ยน แต่ต้องส่งคำขอใหม่ถ้าอยากเป็นเพื่อนอีกครั้ง',
+      confirmText: 'ลบเพื่อน',
+      danger: true,
+    });
+    if (!yes) return;
+    await act(
+      person._id,
+      () => api('/api/friends/remove', { method: 'POST', json: { friendUserId: person._id } }),
+      `ลบ ${person.name} ออกจากเพื่อนแล้ว`,
+    );
+  };
+
+  const tabs: Array<[TabType, string]> = [
+    ['friends', `เพื่อน (${friends.length})`],
+    ['requests', incoming.length > 0 ? `คำขอ (${incoming.length})` : 'คำขอ'],
+    ['search', 'หาเพื่อน'],
+  ];
+
   return (
-    <Suspense fallback={<div className="min-h-screen bg-gray-50" />}>
-      <FriendsPageInner />
-    </Suspense>
+    <main className="mx-auto max-w-2xl px-4 pt-6">
+      <PageHeader title="เพื่อน" lead="เพื่อนจะขึ้นเป็นตัวเลือกแรกตอนสร้างบิล และเห็นอีเมลของกันและกัน" />
+
+      <div className="mb-4 flex gap-1 overflow-x-auto rounded-xl bg-paper p-1 ring-1 ring-line" role="tablist" aria-label="เพื่อน">
+        {tabs.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            onClick={() => setTab(key)}
+            className={`min-h-10 flex-1 whitespace-nowrap rounded-lg px-3 font-display text-[0.9375rem] font-semibold ${
+              tab === key ? 'bg-ink text-white' : 'text-ink-soft hover:text-ink'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <section className="panel px-4 py-2">
+        {loading ? (
+          <div className="py-8 text-center">
+            <Spinner />
+          </div>
+        ) : failed ? (
+          <div className="my-3 note note-error">
+            โหลดรายชื่อเพื่อนไม่สำเร็จ{' '}
+            <button type="button" className="font-semibold underline" onClick={() => void load()}>
+              ลองอีกครั้ง
+            </button>
+          </div>
+        ) : tab === 'friends' ? (
+          friends.length === 0 ? (
+            <div className="py-3">
+              <EmptyState
+                title="ยังไม่มีเพื่อน"
+                action={
+                  <button type="button" className="btn btn-primary" onClick={() => setTab('search')}>
+                    หาเพื่อน
+                  </button>
+                }
+              >
+                ค้นหาด้วยชื่อหรืออีเมล แล้วส่งคำขอเป็นเพื่อน
+              </EmptyState>
+            </div>
+          ) : (
+            <ul className="divide-y divide-line-soft">
+              {friends.map((f) => (
+                <PersonRow key={f._id} person={f}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={busyId === f._id}
+                    onClick={() => void remove(f)}
+                  >
+                    ลบ
+                  </button>
+                </PersonRow>
+              ))}
+            </ul>
+          )
+        ) : tab === 'requests' ? (
+          incoming.length === 0 && outgoing.length === 0 ? (
+            <p className="py-8 text-center text-ink-soft">ไม่มีคำขอที่รออยู่</p>
+          ) : (
+            <div className="py-2">
+              {incoming.length > 0 ? (
+                <>
+                  <h2 className="mt-1 text-base font-bold text-ink">ขอเป็นเพื่อนกับคุณ</h2>
+                  <ul className="divide-y divide-line-soft">
+                    {incoming.map((p) => (
+                      <PersonRow key={p._id} person={p}>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={busyId === p._id}
+                          onClick={() => void accept(p)}
+                        >
+                          รับ
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-quiet btn-sm"
+                          disabled={busyId === p._id}
+                          onClick={() => void reject(p)}
+                        >
+                          ปฏิเสธ
+                        </button>
+                      </PersonRow>
+                    ))}
+                  </ul>
+                </>
+              ) : null}
+              {outgoing.length > 0 ? (
+                <>
+                  <h2 className={`text-base font-bold text-ink ${incoming.length > 0 ? 'mt-4' : 'mt-1'}`}>
+                    คำขอที่คุณส่ง
+                  </h2>
+                  <ul className="divide-y divide-line-soft">
+                    {outgoing.map((p) => (
+                      <PersonRow key={p._id} person={p}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          disabled={busyId === p._id}
+                          onClick={() => void cancelRequest(p)}
+                        >
+                          ยกเลิก
+                        </button>
+                      </PersonRow>
+                    ))}
+                  </ul>
+                </>
+              ) : null}
+            </div>
+          )
+        ) : (
+          <div className="py-3">
+            <label htmlFor="friend-search" className="label">
+              ค้นหาด้วยชื่อ หรือต้นอีเมล
+            </label>
+            <div className="relative">
+              <MagnifyingGlassIcon
+                className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-ink-faint"
+                aria-hidden="true"
+              />
+              <input
+                id="friend-search"
+                type="search"
+                autoComplete="off"
+                className="field pl-10"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+            <div className="mt-2" aria-live="polite">
+              {query.trim().length < MIN_SEARCH_LENGTH ? (
+                <p className="py-6 text-center text-ink-soft">พิมพ์อย่างน้อย {MIN_SEARCH_LENGTH} ตัวอักษร</p>
+              ) : search.loading ? (
+                <div className="py-6 text-center">
+                  <Spinner label="กำลังค้นหา" />
+                </div>
+              ) : search.error ? (
+                <p className="note note-error">{search.error}</p>
+              ) : search.results.length === 0 ? (
+                <p className="py-6 text-center text-ink-soft">ไม่พบใครที่ตรงกับ &ldquo;{query.trim()}&rdquo;</p>
+              ) : (
+                <ul className="divide-y divide-line-soft">
+                  {search.results.map((u) => (
+                    <PersonRow key={u._id} person={u}>
+                      {u.friendStatus === 'friend' ? (
+                        <span className="text-sm font-semibold text-paid">เพื่อนแล้ว</span>
+                      ) : u.friendStatus === 'request-sent' ? (
+                        <span className="text-sm text-ink-soft">ส่งคำขอแล้ว</span>
+                      ) : u.friendStatus === 'request-received' ? (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={busyId === u._id}
+                          onClick={() => void accept(u)}
+                        >
+                          รับเป็นเพื่อน
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-quiet btn-sm"
+                          disabled={busyId === u._id}
+                          onClick={() => void sendRequest(u)}
+                        >
+                          ขอเป็นเพื่อน
+                        </button>
+                      )}
+                    </PersonRow>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+    </main>
   );
 }

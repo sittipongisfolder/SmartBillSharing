@@ -2,6 +2,7 @@
 
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { notify } from '@/lib/client/notify';
 
 type UserRole = "user" | "admin";
 
@@ -97,7 +98,7 @@ export default function AdminUserDetailClient() {
       }
 
       router.refresh();
-      alert("บันทึกข้อมูลผู้ใช้เรียบร้อย");
+      notify("บันทึกข้อมูลผู้ใช้เรียบร้อย");
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Network error");
     } finally {

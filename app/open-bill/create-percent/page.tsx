@@ -10,6 +10,7 @@ import { useOcrPreview } from '@/lib/useOcrPreview';
 import { AddParticipantDropdown } from '@/components/AddParticipantDropdown';
 import Image from 'next/image';
 import MoneyInput from '@/components/MoneyInput';
+import { notify } from '@/lib/client/notify';
 
 interface User {
   _id: string;
@@ -154,7 +155,7 @@ const makeLocalId = () =>
     : `${Date.now()}_${Math.random().toString(16).slice(2)}`;
 
 const btnPrimary =
-  'inline-flex items-center justify-center gap-2 rounded-xl bg-[#fb8c00] px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#e65100] hover:shadow-md disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-600';
+  'inline-flex items-center justify-center gap-2 rounded-xl bg-saffron px-5 py-3 text-sm font-semibold text-ink shadow-sm transition hover:bg-[#ffa01f] hover:shadow-md disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-600';
 
 const btnSecondary =
   'inline-flex items-center justify-center gap-2 rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50';
@@ -288,6 +289,8 @@ function CreatePercentPageInner() {
   }, [participants]);
 
   const addParticipantByUser = (u: User) => {
+    // Someone found by search joins the list the participant rows choose from.
+    setUsers((prev) => (prev.some((x) => x._id === u._id) ? prev : [...prev, u]));
     setParticipants((prev) => {
       if (prev.some((p) => p.kind === 'user' && p.userId === u._id)) return prev;
       return [...prev, { localId: makeLocalId(), kind: 'user', userId: u._id, name: u.name, percent: '', amount: 0, pctMode: 'percent' }];
@@ -319,13 +322,16 @@ function CreatePercentPageInner() {
 
   // โหลดรายชื่อผู้ใช้
   useEffect(() => {
+    // The caller, their friends and people already on their bills; anyone
+    // else is found through the search in the add-participant panel.
     async function fetchUsers() {
-      
-      const res = await fetch('/api/users', {
-        
-      });
-      const data = await res.json();
-      setUsers(data);
+      try {
+        const res = await fetch('/api/users?scope=contacts');
+        const data = (await res.json().catch(() => null)) as { users?: User[] } | null;
+        setUsers(Array.isArray(data?.users) ? data.users : []);
+      } catch {
+        setUsers([]);
+      }
     }
     fetchUsers();
   }, []);
@@ -402,7 +408,7 @@ function CreatePercentPageInner() {
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : 'เกิดข้อผิดพลาด';
       console.error('Direct upload error:', err);
-      alert(`อัปโหลดรูปบิลล้มเหลว: ${errorMsg}`);
+      notify(`อัปโหลดรูปบิลล้มเหลว: ${errorMsg}`);
     } finally {
       setUploading(false);
       if (directUploadInputRef.current) directUploadInputRef.current.value = '';
@@ -441,12 +447,12 @@ function CreatePercentPageInner() {
         const data = (await res.json().catch(() => null)) as TyphoonOcrResponse | null;
 
         if (!data) {
-          alert(`OCR ไม่สำเร็จ: HTTP ${res.status}`);
+          notify(`OCR ไม่สำเร็จ: HTTP ${res.status}`);
           return;
         }
 
         if (!res.ok || data.ok === false) {
-          alert(
+          notify(
             `OCR ไม่สำเร็จ: ${data.ok === false ? data.error || 'Unknown error' : `HTTP ${res.status}`
             }`
           );
@@ -491,7 +497,7 @@ function CreatePercentPageInner() {
         ? 'OCR ใช้เวลานานเกินไป โปรดลองใหม่อีกครั้ง'
         : 'OCR ล้มเหลว (network/server)';
       console.error('OCR error:', err);
-      alert(errorMsg);
+      notify(errorMsg);
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -632,7 +638,7 @@ function CreatePercentPageInner() {
       }
     } catch (err) {
       console.error('Accept OCR error:', err);
-      alert('เกิดข้อผิดพลาดในการปรับปรุงข้อมูล');
+      notify('เกิดข้อผิดพลาดในการปรับปรุงข้อมูล');
     } finally {
       ocrPreview.setLoading(false);
     }
@@ -744,122 +750,55 @@ function CreatePercentPageInner() {
     return manualTotal > 0 ? manualTotal : itemsTotalForSplit;
   };
 
-  /** หา index ของคนที่เลือกได้ทั้งหมด ยกเว้น editedIndex */
-  const findOtherSelectableIndices = (arr: Participant[], editedIndex: number) => {
-    const indices: number[] = [];
-    for (let i = 0; i < arr.length; i++) {
-      if (i !== editedIndex && isSelectableParticipant(arr[i])) indices.push(i);
-    }
-    return indices;
-  };
-
   const sumAmounts = (arr: Participant[]) =>
     money(arr.reduce((s, p) => (isSelectableParticipant(p) ? s + money(toNumber(p.amount, 0)) : s), 0));
 
-  // ✅ แก้ % แล้วเศษที่เหลือหารเท่ากันให้คนอื่นทุกคน
+  // Typing in one row changes only that row. Re-splitting the others on every
+  // key made 50 / 30 / 20 impossible to enter; the summary under the rows says
+  // what is still left to share instead.
   const setPercentAt = (index: number, raw: string) => {
     const pct: PercentValue = toPercentValue(raw);
-
     setParticipants((prev) => {
       const total = getTotalNumber();
-
-      const next: Participant[] = prev.map((p, i): Participant => {
-        if (i !== index) return p;
-        if (!isSelectableParticipant(p)) return p;
-
+      return prev.map((p, i): Participant => {
+        if (i !== index || !isSelectableParticipant(p)) return p;
         const pctNum = typeof pct === 'number' ? pct : 0;
         const amt = total > 0 ? money((total * pctNum) / 100) : money(toNumber(p.amount, 0));
-
-        const mode: PercentMode = 'percent';
-        return { ...p, percent: pct, amount: amt, pctMode: mode };
+        return { ...p, percent: pct, amount: amt, pctMode: 'percent' };
       });
-
-      if (total <= 0) return next;
-
-      const others = findOtherSelectableIndices(next, index);
-      if (others.length === 0) return next;
-
-      // คำนวณ % ที่เหลือ แล้วหารเท่ากัน
-      const editedPct = typeof pct === 'number' ? pct : 0;
-      const remainPct = clampPercentNum(100 - editedPct);
-      const eachPct = round2(remainPct / others.length);
-
-      for (let i = 0; i < others.length; i++) {
-        const idx = others[i];
-        const thisPct = i < others.length - 1 ? eachPct : clampPercentNum(remainPct - eachPct * (others.length - 1));
-        const thisAmt = money((total * thisPct) / 100);
-        next[idx] = { ...next[idx], percent: thisPct, amount: thisAmt, pctMode: 'percent' };
-      }
-
-      // กันเศษสตางค์ — ปรับคนสุดท้าย
-      const diff = round2(total - sumAmounts(next));
-      if (diff !== 0) {
-        const lastIdx = others[others.length - 1];
-        const cur = money(toNumber(next[lastIdx].amount, 0));
-        const newAmt = money(cur + diff);
-        const newPct = total > 0 ? clampPercentNum((newAmt / total) * 100) : 0;
-        next[lastIdx] = { ...next[lastIdx], amount: newAmt, percent: newPct, pctMode: 'percent' };
-      }
-
-      return next;
     });
   };
 
-  // ✅ แก้ amount แล้วเศษที่เหลือหารเท่ากันให้คนอื่นทุกคน
   const setAmountAt = (index: number, raw: string) => {
     const normalized = normalizeMoneyInput(raw);
     const amt: AmountValue = normalized === '' ? '' : toAmountValue(normalized);
-
     setParticipants((prev) => {
       const total = getTotalNumber();
-
-      // total ยังไม่พร้อม -> แค่ set ค่า
-      if (total <= 0) {
-        return prev.map((p, i): Participant => {
-          if (i !== index) return p;
-          if (!isSelectableParticipant(p)) return p;
-          return { ...p, amount: amt, percent: '', pctMode: 'amount' };
-        });
-      }
-
-      const next: Participant[] = prev.map((p, i): Participant => {
-        if (i !== index) return p;
-        if (!isSelectableParticipant(p)) return p;
-
+      return prev.map((p, i): Participant => {
+        if (i !== index || !isSelectableParticipant(p)) return p;
+        if (total <= 0) return { ...p, amount: amt, percent: '', pctMode: 'amount' };
         const amtNum = money(toNumber(amt, 0));
-        const pctNum = clampPercentNum((amtNum / total) * 100);
-
-        return { ...p, amount: amtNum, percent: pctNum, pctMode: 'amount' };
+        return {
+          ...p,
+          amount: amt === '' ? '' : amtNum,
+          percent: clampPercentNum((amtNum / total) * 100),
+          pctMode: 'amount',
+        };
       });
-
-      const others = findOtherSelectableIndices(next, index);
-      if (others.length === 0) return next;
-
-      // คำนวณเงินที่เหลือ แล้วหารเท่ากัน
-      const editedAmt = money(toNumber(amt, 0));
-      const remainAmt = money(total - editedAmt);
-      const eachAmt = money(remainAmt / others.length);
-
-      for (let i = 0; i < others.length; i++) {
-        const idx = others[i];
-        const thisAmt = i < others.length - 1 ? eachAmt : money(remainAmt - eachAmt * (others.length - 1));
-        const thisPct = total > 0 ? clampPercentNum((thisAmt / total) * 100) : 0;
-        next[idx] = { ...next[idx], amount: thisAmt, percent: thisPct, pctMode: 'percent' };
-      }
-
-      // กันเศษสตางค์
-      const diff = round2(total - sumAmounts(next));
-      if (diff !== 0) {
-        const lastIdx = others[others.length - 1];
-        const cur = money(toNumber(next[lastIdx].amount, 0));
-        const newAmt = money(cur + diff);
-        const newPct = total > 0 ? clampPercentNum((newAmt / total) * 100) : 0;
-        next[lastIdx] = { ...next[lastIdx], amount: newAmt, percent: newPct, pctMode: 'percent' };
-      }
-
-      return next;
     });
   };
+
+  /** What the rows add up to against the total: the line under the rows. */
+  const shareSummary = (() => {
+    const total = getTotalNumber();
+    const rows = participants.filter(isSelectableParticipant);
+    const sumSatang = rows.reduce((acc, p) => acc + Math.round(money(toNumber(p.amount, 0)) * 100), 0);
+    const percentRows = rows.filter((p) => (p.pctMode ?? 'percent') !== 'amount').length;
+    const leftSatang = Math.round(total * 100) - sumSatang;
+    // A satang or two from rounding percentages is put right when saving.
+    const left = Math.abs(leftSatang) <= percentRows ? 0 : leftSatang / 100;
+    return { total, left, rows: rows.length };
+  })();
 
   // ✅ ถ้า Total เปลี่ยน (เช่น OCR เติม total) ให้คำนวณตาม mode + หารเท่าให้คนที่เหลือ
   useEffect(() => {
@@ -1325,7 +1264,7 @@ function CreatePercentPageInner() {
       }, 1500);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'เกิดข้อผิดพลาด';
-      alert(message);
+      notify(message);
     } finally {
       setCreatingInvite(false);
     }
@@ -1368,16 +1307,16 @@ function CreatePercentPageInner() {
           pctMode: (p.pctMode ?? 'percent') as PercentMode,
         }));
 
-      if (!title.trim()) return alert('กรุณากรอกชื่อบิล');
-      if (cleanedItems.length === 0) return alert('กรุณาเพิ่มรายการอาหารอย่างน้อย 1 รายการ');
-      if (cleanedParticipantsBase.length === 0) return alert('กรุณาเลือก Participants อย่างน้อย 1 คน');
+      if (!title.trim()) return notify('กรุณากรอกชื่อบิล');
+      if (cleanedItems.length === 0) return notify('กรุณาเพิ่มรายการอาหารอย่างน้อย 1 รายการ');
+      if (cleanedParticipantsBase.length === 0) return notify('กรุณาเลือก Participants อย่างน้อย 1 คน');
       if (cleanedParticipantsBase.length <= 1) {
-        return alert('ต้องมีผู้เข้าร่วมอย่างน้อย 2 คน ระบบนี้ใช้สำหรับหารบิล');
+        return notify('ต้องมีผู้เข้าร่วมอย่างน้อย 2 คน ระบบนี้ใช้สำหรับหารบิล');
       }
 
       const itemsTotal = money(cleanedItems.reduce((sum, it) => sum + it.price, 0));
       const effectiveTotal = typeof totalPrice === 'number' && totalPrice > 0 ? money(totalPrice) : itemsTotal;
-      if (!(effectiveTotal > 0)) return alert('ยอดรวมต้องมากกว่า 0 บาท');
+      if (!(effectiveTotal > 0)) return notify('ยอดรวมต้องมากกว่า 0 บาท');
 
       let cleanedParticipants: Array<{
         participantId?: string;
@@ -1388,7 +1327,7 @@ function CreatePercentPageInner() {
         percent?: number | '';
         amount: number;
       }> = [];
-      if (!(effectiveTotal > 0)) return alert('กรุณากรอก Total Amount ให้มากกว่า 0 ก่อน');
+      if (!(effectiveTotal > 0)) return notify('กรุณากรอก Total Amount ให้มากกว่า 0 ก่อน');
 
       const temp = cleanedParticipantsBase.map((p) => {
         const mode = p.pctMode;
@@ -1409,12 +1348,24 @@ function CreatePercentPageInner() {
       });
 
       const hasMissing = temp.some((p) => !Number.isFinite(p.percent));
-      if (hasMissing) return alert('โหมด %: กรุณาใส่ "เปอร์เซ็นต์" หรือ "จำนวนเงิน" ให้ครบทุกคนที่เลือก');
+      if (hasMissing) return notify('โหมด %: กรุณาใส่ "เปอร์เซ็นต์" หรือ "จำนวนเงิน" ให้ครบทุกคนที่เลือก');
 
       const sumAmt0 = money(temp.reduce((s, p) => s + p.amount, 0));
       const diff0 = round2(effectiveTotal - sumAmt0);
 
-      // ปรับเศษให้คนท้ายสุดที่ไม่ใช่ amount-fix ก่อน
+      // Percentages that add up to 100 can still miss the total by a satang or
+      // two once rounded; that is put right below. A bigger gap is the person's
+      // to fix: nobody else's share is changed for them.
+      const percentRows = temp.filter((p) => p.mode !== 'amount').length;
+      if (Math.abs(diff0) > percentRows * 0.01 + 1e-9) {
+        return notify(
+          diff0 > 0
+            ? `ยอดของแต่ละคนรวมกันยังขาดอีก ${diff0.toFixed(2)} บาท กรุณาแบ่งให้ครบก่อนบันทึก`
+            : `ยอดของแต่ละคนรวมกันเกินยอดบิล ${(-diff0).toFixed(2)} บาท กรุณาแก้ก่อนบันทึก`,
+        );
+      }
+
+      // The rounding satang go to the last row typed as a percentage.
       if (diff0 !== 0 && temp.length > 0) {
         let idx = -1;
         for (let i = temp.length - 1; i >= 0; i--) {
@@ -1484,7 +1435,7 @@ function CreatePercentPageInner() {
       })();
 
       if (res.ok) {
-        alert(draftBillId ? 'เปิดบิลสำเร็จ!' : 'สร้างบิลสำเร็จ!');
+        notify(draftBillId ? 'เปิดบิลสำเร็จ!' : 'สร้างบิลสำเร็จ!');
         localStorage.removeItem('ocrReceiptImageUrl');
         localStorage.removeItem('ocrReceiptImagePublicId');
 
@@ -1508,7 +1459,7 @@ function CreatePercentPageInner() {
         resetForm();
       } else {
         console.log('CREATE BILL ERROR:', res.status, data);
-        alert(`สร้างบิลไม่สำเร็จ: ${errorMsg ?? 'Bad Request'}`);
+        notify(`สร้างบิลไม่สำเร็จ: ${errorMsg ?? 'Bad Request'}`);
       }
     } finally {
       setSubmitting(false);
@@ -1516,27 +1467,17 @@ function CreatePercentPageInner() {
   };
 
   return (
-    <div className="min-h-screen bg-[#fbf7f1] text-[#111827]">
-      <header className="sticky top-0 z-10 bg-white/80 backdrop-blur border-b border-black/5">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#fb8c00]/10 text-[#fb8c00]">
-              <span className="text-lg">🍊</span>
-            </span>
-            <span className="font-semibold">Smart Bill Sharing System</span>
-          </div>
-        </div>
-      </header>
+    <div className="text-ink">
 
-      <div className="min-h-screen flex flex-col items-center justify-center p-4 sm:p-6 bg-[radial-gradient(circle_at_top_right,#fff5e6_0%,#ffffff_40%,#fff0e0_100%)]">
-        <div className="w-full max-w-2xl bg-white rounded-2xl shadow-xl p-4 sm:p-8 relative">
-          <h1 className="text-2xl sm:text-3xl font-bold mb-4 text-center text-[#4a4a4a]">
+      <div className="mx-auto max-w-2xl px-4 pt-6">
+        <div className="panel relative p-4 sm:p-6">
+          <h1 className="text-2xl sm:text-[1.75rem] font-bold mb-4 text-ink">
             สร้างบิลใหม่ <span className="block sm:inline text-sm font-normal text-gray-500">({splitTypeLabel})</span>
           </h1>
 
           <div className="border-dashed border-2 border-gray-300 rounded-xl p-4 sm:p-8 text-center mb-6">
-            <p className="text-lg text-[#4a4a4a] mb-2">อัปโหลดรูปบิล หรือ ลากไฟล์มาวาง</p>
-            <p className="text-xs text-gray-400 mb-2">รองรับ PNG, JPG ขนาดไม่เกิน 10MB</p>
+            <p className="text-lg text-ink mb-2">ถ่ายรูปหรือเลือกรูปใบเสร็จ</p>
+            <p className="text-xs text-gray-400 mb-2">ระบบจะอ่านรายการและยอดรวมให้ ตรวจแก้ได้ก่อนบันทึก</p>
 
             {selectedImagePreview ? (
               <div className="mb-4 relative">
@@ -1592,7 +1533,7 @@ function CreatePercentPageInner() {
 
           <div className="flex items-center justify-center mb-6">
             <hr className="w-1/3 border-[#e0e0e0]" />
-            <span className="mx-2 text-[#4a4a4a] text-sm">หรือ</span>
+            <span className="mx-2 text-ink text-sm">หรือ</span>
             <hr className="w-1/3 border-[#e0e0e0]" />
           </div>
 
@@ -1601,7 +1542,7 @@ function CreatePercentPageInner() {
             <label className="block mb-1 text-sm text-gray-600">ชื่อบิล</label>
             <input
               type="text"
-              className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
+              className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25"
               placeholder="เช่น เลี้ยงข้าวทีมวันศุกร์"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -1617,7 +1558,7 @@ function CreatePercentPageInner() {
                     <label className="block mb-1 text-sm text-gray-600">รายการ</label>
                     <input
                       type="text"
-                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
+                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25"
                       placeholder="เช่น ข้าวผัด"
                       value={item.items}
                       onChange={(e) => handleInputChange(index, 'items', e.target.value)}
@@ -1631,7 +1572,7 @@ function CreatePercentPageInner() {
                       min={1}
                       step={1}
                       inputMode="numeric"
-                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
+                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25"
                       placeholder="1"
                       value={item.qty}
                       onChange={(e) => handleInputChange(index, 'qty', e.target.value)}
@@ -1643,7 +1584,7 @@ function CreatePercentPageInner() {
                     <input
                       type="text"
                       inputMode="decimal"
-                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
+                      className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25"
                       placeholder="0.00"
                       value={item.price}
                       onChange={(e) => handleInputChange(index, 'price', e.target.value)}
@@ -1824,7 +1765,7 @@ function CreatePercentPageInner() {
                           <p className="mb-1 text-xs sm:text-xs font-semibold text-slate-700">เปอร์เซ็นต์ (%)</p>
                           <select
                             disabled={!canEditSplitValue}
-                            className="w-full px-2 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white text-gray-800 font-medium focus:outline-none focus:ring-2 focus:ring-[#fb8c00] focus:border-[#fb8c00] disabled:bg-gray-100 disabled:text-gray-500 cursor-pointer disabled:cursor-not-allowed transition"
+                            className="w-full px-2 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white text-gray-800 font-medium focus:outline-none focus:ring-2 focus:ring-ink/25 focus:border-ink disabled:bg-gray-100 disabled:text-gray-500 cursor-pointer disabled:cursor-not-allowed transition"
                             value={participant.percent === '' || participant.percent === undefined ? '' : participant.percent}
                             onChange={(e) => setPercentAt(index, e.target.value)}
                           >
@@ -1836,14 +1777,15 @@ function CreatePercentPageInner() {
                         </div>
                         <div className="min-w-0">
                           <p className="mb-1 text-xs sm:text-xs font-semibold text-slate-700">จำนวนเงิน (บาท)</p>
-                          <input
-                            type="text"
-                            inputMode="decimal"
+                          {/* MoneyInput shows what is typed while the field has focus,
+                              so "12." keeps its point and 12.5 can be typed key by key. */}
+                          <MoneyInput
                             disabled={!canEditSplitValue}
-                            className="w-full px-2 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#fb8c00] focus:border-[#fb8c00] disabled:bg-gray-100 disabled:text-gray-500 transition"
+                            aria-label={`จำนวนเงินของ ${participant.name || 'ผู้ร่วมบิล'}`}
+                            className="w-full px-2 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-ink/25 focus:border-ink disabled:bg-gray-100 disabled:text-gray-500 transition"
                             placeholder="0.00"
-                            value={participant.amount === '' ? '' : String(participant.amount)}
-                            onFocus={(e) => e.currentTarget.select()}
+                            value={participant.amount === '' ? '' : Number(participant.amount)}
+                            normalize={normalizeMoneyInput}
                             onChange={(e) => setAmountAt(index, e.target.value)}
                           />
                         </div>
@@ -1853,6 +1795,19 @@ function CreatePercentPageInner() {
                 );
               })}
             </div>
+
+            {shareSummary.total > 0 && shareSummary.rows > 0 ? (
+              <p
+                className={`mt-2 text-sm font-medium ${Math.abs(shareSummary.left) < 0.005 ? 'text-paid' : 'text-owe'}`}
+                aria-live="polite"
+              >
+                {Math.abs(shareSummary.left) < 0.005
+                  ? 'แบ่งครบเท่ายอดบิลแล้ว'
+                  : shareSummary.left > 0
+                    ? `ยังไม่ได้แบ่งอีก ${shareSummary.left.toFixed(2)} บาท`
+                    : `แบ่งเกินยอดบิล ${(-shareSummary.left).toFixed(2)} บาท`}
+              </p>
+            ) : null}
 
             {/* Action buttons row */}
             <div className="mt-2 flex flex-wrap gap-1.5">
@@ -1899,7 +1854,7 @@ function CreatePercentPageInner() {
             <label htmlFor="bill-total" className="block mb-1 text-sm text-gray-600">ยอดรวมทั้งหมด</label>
             <MoneyInput
               id="bill-total"
-              className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00]"
+              className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25"
               placeholder="0.00"
               value={totalPrice === '' ? '' : money(totalPrice)}
               normalize={normalizeMoneyInput}
@@ -1913,7 +1868,7 @@ function CreatePercentPageInner() {
             <label className="block mb-1 text-sm text-gray-600">รายละเอียดเพิ่มเติม</label>
             <textarea
               rows={3}
-              className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#fb8c00] resize-none"
+              className="w-full p-3 border text-gray-800 placeholder:text-gray-400 border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-ink/25 resize-none"
               placeholder="....."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -1922,7 +1877,7 @@ function CreatePercentPageInner() {
 
           {/* Total + Summary */}
           <div className="mb-4 text-center">
-            <p className="text-lg text-[#4a4a4a]">รวมทั้งหมด</p>
+            <p className="text-lg text-ink">รวมทั้งหมด</p>
             <p className="text-2xl font-semibold text-[#fb8c00]">{money(summary.total).toFixed(2)} ฿</p>
 
             <p className={`text-xs mt-1 ${Math.abs(totalPercent - 100) > 0.01 ? 'text-red-500' : 'text-green-600'}`}>
@@ -1931,7 +1886,7 @@ function CreatePercentPageInner() {
           </div>
           <div className="mb-6">
             <div className="text-center mb-2">
-              <p className="text-lg font-semibold text-[#4a4a4a]">สรุปยอดที่ต้องจ่าย</p>
+              <p className="text-lg font-semibold text-ink">สรุปยอดที่ต้องจ่าย</p>
             </div>
 
             <div className="bg-[#f1f1f1] rounded-2xl p-4 sm:p-5">
@@ -1941,14 +1896,14 @@ function CreatePercentPageInner() {
                 <div className="space-y-2">
                   {summary.rows.map((p) => (
                     <div key={p.key} className="flex items-start sm:items-center justify-between gap-3">
-                      <div className="text-[#4a4a4a] min-w-0">
+                      <div className="text-ink min-w-0">
                         {p.name} ({summary.total > 0 ? p.percent.toFixed(0) : '0'}%)
                         <div className="text-xs text-gray-500">
                           {`ตั้งไว้: ${p.percentInput.toFixed(2)}%`}
                         </div>
                       </div>
 
-                      <div className="text-[#4a4a4a] font-semibold whitespace-nowrap">{money(p.amount).toFixed(2)} ฿</div>
+                      <div className="text-ink font-semibold whitespace-nowrap">{money(p.amount).toFixed(2)} ฿</div>
                     </div>
                   ))}
                 </div>
@@ -1961,11 +1916,11 @@ function CreatePercentPageInner() {
               disabled={submitting || uploading || creatingDraft || creatingInvite}
               className={`w-full sm:w-72 inline-flex items-center justify-center gap-2 px-3 py-3 font-semibold rounded-full shadow-md transition-all duration-300 ${submitting || uploading || creatingDraft || creatingInvite
                 ? 'bg-gray-300 text-gray-600 cursor-not-allowed'
-                : 'bg-[#fb8c00] text-white hover:bg-[#e65100] hover:shadow-lg'
+                : 'bg-saffron text-ink hover:bg-[#ffa01f] hover:shadow-lg'
                 }`}
               type="button"
             >
-              <CheckCircleIcon className="w-5 h-5 text-white" />
+              <CheckCircleIcon className="w-5 h-5" />
               <span>{submitting || creatingInvite ? 'กำลังบันทึก...' : 'ยืนยันและบันทึกบิล'}</span>
             </button>
           </div>
@@ -1997,7 +1952,7 @@ function CreatePercentPageInner() {
 
 export default function CreatePercentPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#fbf7f1]" />}>
+    <Suspense fallback={<div className="min-h-dvh" />}>
       <CreatePercentPageInner />
     </Suspense>
   );

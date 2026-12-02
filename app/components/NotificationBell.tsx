@@ -1,21 +1,17 @@
 'use client';
 
-import { useEffect, useRef, useState, useCallback } from 'react';
-import Link from 'next/link';
+import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { BellIcon, TrashIcon } from '@heroicons/react/24/outline';
-
-type NotificationType =
-  | 'BILL_ADDED_YOU'
-  | 'BILL_UPDATED'
-  | 'BILL_STATUS_CHANGED'
-  | 'BILL_CLOSED'
-  | 'DAILY_UNPAID_SUMMARY'
-  | 'FRIEND_REQUEST';
+import { BellIcon } from '@heroicons/react/24/outline';
+import { Sheet } from '@/components/ui/Sheet';
+import { Spinner } from '@/components/ui/Bits';
+import { useFeedback } from '@/components/ui/Feedback';
+import { api, errorText } from '@/lib/client/api';
+import { timeAgo } from '@/lib/dates';
 
 type NotificationItem = {
   _id: string;
-  type: NotificationType;
+  type: string;
   title: string;
   message: string;
   href?: string;
@@ -23,317 +19,225 @@ type NotificationItem = {
   createdAt: string;
   fromUserId?: string;
   friendRequestStatus?: 'pending' | 'accepted' | 'rejected';
-  meta?: { overdueDays?: number; unpaidCount?: number; totalOwed?: number };
 };
 
-type ListResponse =
-  | { ok: true; items: NotificationItem[]; unreadCount: number }
-  | { ok: false; message: string };
+type ListResponse = { ok: true; items: NotificationItem[]; unreadCount: number };
+type Filter = 'unread' | 'all';
 
-const timeAgo = (iso: string) => {
-  const d = new Date(iso).getTime();
-  const diff = Date.now() - d;
-  const m = Math.floor(diff / 60000);
-  if (m < 1) return 'เมื่อสักครู่';
-  if (m < 60) return `${m} นาทีที่แล้ว`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h} ชั่วโมงที่แล้ว`;
-  const days = Math.floor(h / 24);
-  return `${days} วันที่แล้ว`;
-};
-
-// ✅ กัน popover ซ้อนกัน (event bus)
-const POPOVER_EVENT = 'sb:popover-open';
-type PopoverOpenDetail = { id: 'notifications' | 'userMenu' | string };
-
-function dispatchPopoverOpen(id: PopoverOpenDetail['id']) {
-  if (typeof window === 'undefined') return;
-  window.dispatchEvent(new CustomEvent<PopoverOpenDetail>(POPOVER_EVENT, { detail: { id } }));
-}
+/** How often the unread count is refreshed while the page is in view. */
+const REFRESH_MS = 60_000;
 
 export default function NotificationBell() {
   const router = useRouter();
+  const { toast, confirm } = useFeedback();
+
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<'unread' | 'all'>('unread');
+  const [filter, setFilter] = useState<Filter>('unread');
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [processingId, setProcessingId] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
-  const boxRef = useRef<HTMLDivElement | null>(null);
-
-  const fetchList = useCallback(async (filter: 'unread' | 'all') => {
-    setLoading(true);
+  const load = useCallback(async (which: Filter, quiet = false) => {
+    if (!quiet) setLoading(true);
     try {
-      const res = await fetch(`/api/notifications?filter=${filter}&limit=20`);
-      const data = (await res.json()) as ListResponse;
-      if (data.ok) {
-        setItems(data.items);
-        setUnreadCount(data.unreadCount);
-      }
+      const data = await api<ListResponse>(`/api/notifications?filter=${which}&limit=20`);
+      setItems(data.items);
+      setUnreadCount(data.unreadCount);
+      setFailed(false);
+    } catch {
+      // A failed background refresh keeps what is on screen.
+      if (!quiet) setFailed(true);
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
     }
   }, []);
 
-  const filter = tab === 'all' ? 'all' : 'unread';
+  // The count on the bell, kept fresh while the tab is visible.
+  useEffect(() => {
+    void load(filter, true);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void load(filter, true);
+    }, REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [load, filter]);
 
   useEffect(() => {
-    void fetchList(filter);
-  }, [fetchList, filter]);
+    if (open) void load(filter);
+  }, [open, filter, load]);
 
-  useEffect(() => {
-    if (open) void fetchList(filter);
-  }, [open, fetchList, filter]);
-
-  // ✅ ถ้า popover อื่นเปิด (เช่น userMenu) ให้ปิดกระดิ่งทันที
-  useEffect(() => {
-    const onOtherPopoverOpen = (e: Event) => {
-      const ce = e as CustomEvent<PopoverOpenDetail>;
-      const id = ce.detail?.id;
-      if (id && id !== 'notifications') setOpen(false);
-    };
-
-    window.addEventListener(POPOVER_EVENT, onOtherPopoverOpen);
-    return () => window.removeEventListener(POPOVER_EVENT, onOtherPopoverOpen);
-  }, []);
-
-  // ✅ คลิกนอกกล่อง = ปิด
-  useEffect(() => {
-    const onClickOutside = (e: MouseEvent) => {
-      if (!boxRef.current) return;
-      if (!boxRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    if (open) document.addEventListener('mousedown', onClickOutside);
-    return () => document.removeEventListener('mousedown', onClickOutside);
-  }, [open]);
+  const openItem = async (item: NotificationItem) => {
+    if (!item.isRead) {
+      try {
+        await api('/api/notifications/mark-read', { method: 'POST', json: { ids: [item._id] } });
+        setUnreadCount((n) => Math.max(0, n - 1));
+      } catch {
+        // Reading the notification matters more than marking it.
+      }
+    }
+    if (item.href) {
+      setOpen(false);
+      router.push(item.href);
+    } else {
+      void load(filter, true);
+    }
+  };
 
   const clearAll = async () => {
-    try {
-      await fetch('/api/notifications/clear', { method: 'POST' });
-    } finally {
-      await fetchList(tab);
-    }
-  };
-
-  const markOneRead = async (id: string) => {
-    await fetch('/api/notifications/mark-read', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids: [id] }),
+    const yes = await confirm({
+      title: 'ลบการแจ้งเตือนทั้งหมด?',
+      body: 'การแจ้งเตือนที่ลบแล้วเรียกคืนไม่ได้',
+      confirmText: 'ลบทั้งหมด',
+      danger: true,
     });
-    await fetchList(tab);
-  };
-
-  // ✅ ยอมรับคำขอเพื่อน
-  const handleAcceptFriendRequest = async (notificationId: string, fromUserId?: string) => {
+    if (!yes) return;
     try {
-      setProcessingId(notificationId);
-      const res = await fetch('/api/friends/accept', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fromUserId, notificationId }),
-      });
-      if (res.ok) {
-        await fetchList(tab);
-        alert('ยอมรับคำขอเพื่อนสำเร็จ');
-      } else {
-        const data = (await res.json().catch(() => null)) as { error?: string } | null;
-        alert(data?.error ?? 'ไม่สามารถยอมรับคำขอได้');
-      }
+      await api('/api/notifications/clear', { method: 'POST' });
+      toast.ok('ลบการแจ้งเตือนทั้งหมดแล้ว');
+      await load(filter);
     } catch (error) {
-      console.error('Error accepting friend request:', error);
-      alert('ไม่สามารถยอมรับคำขอได้');
-    } finally {
-      setProcessingId(null);
+      toast.error(errorText(error));
     }
   };
 
-  // ✅ ปฏิเสธคำขอเพื่อน
-  const handleRejectFriendRequest = async (notificationId: string, fromUserId?: string) => {
+  const answerFriendRequest = async (item: NotificationItem, accept: boolean) => {
+    setBusyId(item._id);
     try {
-      setProcessingId(notificationId);
-      const res = await fetch('/api/friends/reject', {
+      await api(accept ? '/api/friends/accept' : '/api/friends/reject', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fromUserId, notificationId }),
+        json: { fromUserId: item.fromUserId, notificationId: item._id },
       });
-      if (res.ok) {
-        await fetchList(tab);
-        alert('ปฏิเสธคำขอสำเร็จ');
-      } else {
-        const data = (await res.json().catch(() => null)) as { error?: string } | null;
-        alert(data?.error ?? 'ไม่สามารถปฏิเสธคำขอได้');
-      }
+      toast.ok(accept ? 'รับเป็นเพื่อนแล้ว' : 'ปฏิเสธคำขอแล้ว');
+      await load(filter, true);
     } catch (error) {
-      console.error('Error rejecting friend request:', error);
-      alert('ไม่สามารถปฏิเสธคำขอได้');
+      toast.error(errorText(error));
     } finally {
-      setProcessingId(null);
+      setBusyId(null);
     }
   };
 
   return (
-    <div className="relative" ref={boxRef}>
+    <>
       <button
         type="button"
-        onClick={() =>
-          setOpen((v) => {
-            const next = !v;
-            if (next) dispatchPopoverOpen('notifications'); // ✅ เปิดกระดิ่ง -> ปิดอันอื่น
-            return next;
-          })
-        }
-        className="relative h-10 w-10 rounded-full hover:bg-gray-100 flex items-center justify-center"
-        aria-label="notifications"
+        onClick={() => setOpen(true)}
+        className="relative grid h-11 w-11 place-items-center rounded-lg text-ink hover:bg-table"
+        aria-label={unreadCount > 0 ? `การแจ้งเตือน ยังไม่ได้อ่าน ${unreadCount} รายการ` : 'การแจ้งเตือน'}
       >
-        <BellIcon className="h-6 w-6 text-gray-700" />
-        {unreadCount > 0 && (
-         <span className="absolute top-0 right-0 sm:-top-0.5 sm:-right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#fb8c00] text-white text-[11px] font-bold flex items-center justify-center">
+        <BellIcon className="h-6 w-6" aria-hidden="true" />
+        {unreadCount > 0 ? (
+          <span className="amount absolute right-1 top-1 grid h-[1.15rem] min-w-[1.15rem] place-items-center rounded-full bg-owe px-1 text-[0.6875rem] font-bold text-white">
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>
-        )}
+        ) : null}
       </button>
 
-      {open && (
-        <div className="fixed inset-x-2 top-16 sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 mt-0 sm:mt-2 w-auto sm:w-[360px] rounded-2xl border border-black/10 bg-white shadow-[0_18px_50px_rgba(0,0,0,0.12)] overflow-hidden z-50">
-          <div className="px-4 py-3 border-b border-black/5 flex items-center justify-between">
-            <div className="font-semibold text-gray-900">แจ้งเตือน</div>
-            <button
-              type="button"
-              onClick={clearAll}
-              className="flex items-center gap-1 text-xs text-gray-500 hover:text-red-500"
-            >
-              <TrashIcon className="h-3.5 w-3.5" />
+      <Sheet open={open} onClose={() => setOpen(false)} title="การแจ้งเตือน">
+        <div className="flex items-center justify-between gap-3">
+          <div className="inline-flex rounded-lg bg-table p-1" role="tablist" aria-label="ตัวกรองการแจ้งเตือน">
+            {(
+              [
+                ['unread', 'ยังไม่ได้อ่าน'],
+                ['all', 'ทั้งหมด'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={filter === key}
+                onClick={() => setFilter(key)}
+                className={`min-h-9 rounded-md px-3 text-sm font-semibold ${
+                  filter === key ? 'bg-paper text-ink shadow-sm' : 'text-ink-soft'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {items.length > 0 ? (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={clearAll}>
               ลบทั้งหมด
             </button>
-          </div>
-
-          <div className="px-3 py-2 border-b border-black/5 flex gap-2">
-            <button
-              type="button"
-              onClick={() => setTab('unread')}
-              className={[
-                'px-3 py-1.5 rounded-full text-sm font-semibold',
-                tab === 'unread' ? 'bg-orange-50 text-[#e65100]' : 'text-gray-600 hover:bg-gray-50',
-              ].join(' ')}
-            >
-              ยังไม่อ่าน
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('all')}
-              className={[
-                'px-3 py-1.5 rounded-full text-sm font-semibold',
-                tab === 'all' ? 'bg-orange-50 text-[#e65100]' : 'text-gray-600 hover:bg-gray-50',
-              ].join(' ')}
-            >
-              ทั้งหมด
-            </button>
-          </div>
-
-          <div className="max-h-[60vh] sm:max-h-[420px] overflow-y-auto">
-            {loading ? (
-              <div className="p-4 text-sm text-gray-500">กำลังโหลด...</div>
-            ) : items.length === 0 ? (
-              <div className="p-6 text-center">
-                <div className="text-sm font-semibold text-gray-900">ไม่มีการแจ้งเตือน</div>
-                <div className="text-xs text-gray-500 mt-1">คุณไม่มีแจ้งเตือนในตอนนี้</div>
-              </div>
-            ) : (
-              <div className="divide-y divide-black/5">
-                {items.map((n) => (
-                  
-                  <div key={n._id} className="p-4 hover:bg-gray-50">
-                    <div className="flex items-start gap-3">
-                      <span
-                        className={[
-                          'mt-1 h-2.5 w-2.5 rounded-full',
-                          n.isRead ? 'bg-gray-300' : 'bg-[#fb8c00]',
-                        ].join(' ')}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="font-semibold text-sm text-gray-900 truncate">{n.title}</div>
-                          <div className="text-[11px] text-gray-400">{timeAgo(n.createdAt)}</div>
-                        </div>
-
-                        <div className="text-sm text-gray-600 mt-1">
-                          {n.message}{' '}
-                          {typeof n.meta?.overdueDays === 'number' && n.meta.overdueDays > 0 && (
-                            <span className="ml-1 text-xs font-semibold text-red-500">
-                              (ค้าง {n.meta.overdueDays} วัน)
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="mt-3 flex items-center gap-2">
-                          {n.type === 'FRIEND_REQUEST' ? (
-                            n.friendRequestStatus === 'pending' ? (
-                              // แสดงปุ่มยอมรับ/ปฏิเสธสำหรับคำขอเพื่อน
-                              <>
-                                <button
-                                  onClick={() => handleAcceptFriendRequest(n._id, n.fromUserId)}
-                                  disabled={processingId === n._id}
-                                  className="text-sm font-semibold text-green-600 hover:text-green-700 disabled:opacity-50"
-                                >
-                                  ยอมรับ
-                                </button>
-                                <button
-                                  onClick={() => handleRejectFriendRequest(n._id, n.fromUserId)}
-                                  disabled={processingId === n._id}
-                                  className="text-sm font-semibold text-red-600 hover:text-red-700 disabled:opacity-50"
-                                >
-                                  ปฏิเสธ
-                                </button>
-                              </>
-                            ) : (
-                              <span
-                                className={[
-                                  'text-sm font-semibold',
-                                  n.friendRequestStatus === 'accepted' ? 'text-green-600' : 'text-gray-500',
-                                ].join(' ')}
-                              >
-                                {n.friendRequestStatus === 'accepted' ? 'เป็นเพื่อนกันแล้ว' : 'คุณปฏิเสธคำขอแล้ว'}
-                              </span>
-                            )
-                          ) : n.href ? (
-                            <button
-                              type="button"
-                              className="text-sm font-semibold text-[#fb8c00] hover:text-[#e65100]"
-                              onClick={() => { setOpen(false); router.push(n.href!); }}
-                            >
-                              ไปยังบิลนี้
-                            </button>
-                          ) : (
-                            <span className="text-xs text-gray-400">—</span>
-                          )}
-
-                          {!n.isRead && (
-                            <button
-                              type="button"
-                              onClick={() => markOneRead(n._id)}
-                              className="ml-auto text-xs font-semibold text-gray-600 hover:text-gray-900"
-                            >
-                              ทำเครื่องหมายว่าอ่านแล้ว
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="px-4 py-3 border-t border-black/5 text-right">
-            <Link   href="/settings?tab=notifications" className="text-sm font-semibold text-[#fb8c00] hover:text-[#e65100]">
-              ตั้งค่าการแจ้งเตือน
-            </Link>
-          </div>
+          ) : null}
         </div>
-      )}
-    </div>
+
+        <div className="mt-3">
+          {loading ? (
+            <div className="py-8 text-center">
+              <Spinner />
+            </div>
+          ) : failed ? (
+            <div className="note note-error">
+              โหลดการแจ้งเตือนไม่สำเร็จ{' '}
+              <button type="button" className="font-semibold underline" onClick={() => void load(filter)}>
+                ลองอีกครั้ง
+              </button>
+            </div>
+          ) : items.length === 0 ? (
+            <p className="py-8 text-center text-ink-soft">
+              {filter === 'unread' ? 'อ่านครบทุกรายการแล้ว' : 'ยังไม่มีการแจ้งเตือน'}
+            </p>
+          ) : (
+            <ul className="divide-y divide-line-soft">
+              {items.map((item) => {
+                const isPendingRequest =
+                  item.type === 'FRIEND_REQUEST' && (item.friendRequestStatus ?? 'pending') === 'pending';
+                return (
+                  <li key={item._id} className="py-3">
+                    <button
+                      type="button"
+                      onClick={() => void openItem(item)}
+                      className="flex w-full items-start gap-3 rounded-lg text-left"
+                    >
+                      <span
+                        className={`mt-2 h-2 w-2 shrink-0 rounded-full ${item.isRead ? 'bg-transparent' : 'bg-saffron'}`}
+                        aria-hidden="true"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className={`block ${item.isRead ? 'font-medium' : 'font-semibold'} text-ink`}>
+                          {item.title}
+                          {!item.isRead ? <span className="sr-only"> (ยังไม่ได้อ่าน)</span> : null}
+                        </span>
+                        <span className="mt-0.5 block whitespace-pre-line break-words text-sm text-ink-soft">
+                          {item.message}
+                        </span>
+                        <span className="mt-1 block text-xs text-ink-faint">{timeAgo(item.createdAt)}</span>
+                      </span>
+                    </button>
+
+                    {isPendingRequest ? (
+                      <div className="ml-5 mt-2 flex gap-2">
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={busyId === item._id}
+                          onClick={() => void answerFriendRequest(item, true)}
+                        >
+                          รับเป็นเพื่อน
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-quiet btn-sm"
+                          disabled={busyId === item._id}
+                          onClick={() => void answerFriendRequest(item, false)}
+                        >
+                          ปฏิเสธ
+                        </button>
+                      </div>
+                    ) : item.type === 'FRIEND_REQUEST' && item.friendRequestStatus ? (
+                      <p className="ml-5 mt-1 text-sm text-ink-soft">
+                        {item.friendRequestStatus === 'accepted' ? 'รับเป็นเพื่อนแล้ว' : 'ปฏิเสธแล้ว'}
+                      </p>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </Sheet>
+    </>
   );
 }

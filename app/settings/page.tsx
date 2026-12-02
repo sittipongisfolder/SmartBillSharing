@@ -1,1006 +1,403 @@
 'use client';
 
-import { ReactNode, useEffect, useState, useMemo, Suspense, useCallback } from 'react';
 import Image from 'next/image';
-import { useSession } from 'next-auth/react';
-import {
-  BellIcon,
-  ChevronRightIcon,
-  KeyIcon,
-  UserCircleIcon,
-  UserIcon,
-} from '@heroicons/react/24/outline';
-import { ClipboardIcon, CheckIcon } from '@heroicons/react/24/outline';
+import { Suspense, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'next/navigation';
+import { useSession } from 'next-auth/react';
 import QRCode from 'qrcode';
-
-const THAI_BANK_OPTIONS = [
-  { id: 'kbank', name: 'กสิกรไทย', logoPath: '/banks/kbank.svg' },
-  { id: 'ktb', name: 'กรุงไทย', logoPath: '/banks/ktb.svg' },
-  { id: 'bbl', name: 'กรุงเทพ', logoPath: '/banks/bbl.svg' },
-  { id: 'scb', name: 'ไทยพาณิชย์', logoPath: '/banks/scb.svg' },
-  { id: 'bay', name: 'กรุงศรีอยุธยา', logoPath: '/banks/bay.svg' },
-  { id: 'ttb', name: 'ทหารไทยธนชาต (ttb)', logoPath: '/banks/ttb.svg' },
-  { id: 'gsb', name: 'ออมสิน', logoPath: '/banks/gsb.svg' },
-  { id: 'baac', name: 'ธ.ก.ส.', logoPath: '/banks/baac.svg' },
-  { id: 'uob', name: 'ยูโอบี (UOB)', logoPath: '/banks/uob.svg' },
-  { id: 'cimb', name: 'ซีไอเอ็มบี ไทย (CIMB Thai)', logoPath: '/banks/cimb.svg' },
-  { id: 'kkp', name: 'เกียรตินาคินภัทร (KKP)', logoPath: '/banks/kkp.svg' },
-  { id: 'lhb', name: 'แลนด์ แอนด์ เฮ้าส์ (LH Bank)', logoPath: '/banks/lhb.svg' },
-  { id: 'icbc', name: 'ไอซีบซี (ICBC Thai)', logoPath: '/banks/icbc.svg' },
-  { id: 'sc', name: 'สแตนดาร์ดชาร์เตอร์ด (ไทย)', logoPath: '/banks/sc.svg' },
-];
-
-const FALLBACK_LOGO_COLORS = [
-  'bg-blue-100 text-blue-700',
-  'bg-green-100 text-green-700',
-  'bg-purple-100 text-purple-700',
-  'bg-amber-100 text-amber-700',
-  'bg-pink-100 text-pink-700',
-  'bg-cyan-100 text-cyan-700',
-];
-
-type TabKey = 'profile' | 'password' | 'notifications';
-
-type PatchResOk = { ok: true; message: string };
-type PatchResErr = { ok: false; message: string };
-type PatchRes = PatchResOk | PatchResErr;
-
-
-
-type Profile = {
-  name: string;
-  email: string;
-  bank: string;
-  bankAccountNumber: string;
-  promptPayPhone: string;
-  role?: 'user' | 'admin';
-};
-
-type ProfileGetOk = { ok: true; profile: Profile };
-type ProfileGetErr = { ok: false; message: string };
-type ProfileGetResponse = ProfileGetOk | ProfileGetErr;
+import { ClipboardDocumentIcon } from '@heroicons/react/24/outline';
+import BankPicker from '@/components/BankPicker';
+import { PageHeader, PasswordField, Spinner, TextField } from '@/components/ui/Bits';
+import { useFeedback } from '@/components/ui/Feedback';
+import { api, errorText } from '@/lib/client/api';
+import { formatThaiDateTime } from '@/lib/dates';
 
 const LINE_OA_ID = '@610buebz';
 const LINE_ADD_FRIEND_URL = `https://line.me/R/ti/p/${LINE_OA_ID}`;
 
+const onlyDigits = (s: string) => s.replace(/\D/g, '');
+const passwordOk = (s: string) => s.length >= 8 && /\p{L}/u.test(s) && /\d/.test(s);
 
-
-
-
-function SettingsPageInner() {
-  const { data: session } = useSession();
-  const userName = session?.user?.name ?? 'User';
-  const userEmail = session?.user?.email ?? '—';
-
-  const searchParams = useSearchParams();
-
-  const initialTab = useMemo<TabKey>(() => {
-    return searchParams.get('tab') === 'notifications' ? 'notifications' : 'profile';
-  }, [searchParams]);
-
-  const [tab, setTab] = useState<TabKey>(initialTab);
-
-
+function Section({ id, title, lead, children }: { id: string; title: string; lead?: string; children: React.ReactNode }) {
   return (
-    <div className="min-h-screen bg-[#fbf7f1]">
-      <header className="sticky top-0 z-10 bg-white/80 backdrop-blur border-b border-black/5">
-        <div className="mx-auto max-w-6xl px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#fb8c00]/10 text-[#fb8c00]">
-              <span className="text-lg">🍊</span>
-            </span>
-            <span className="font-semibold text-black">Smart Bill Sharing System</span>
-          </div>
-        </div>
-      </header>
-      <div className="mx-auto max-w-6xl px-6 py-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* LEFT */}
-          <aside className="lg:col-span-4 space-y-6">
-            {/* Profile card */}
-            <div className="bg-white rounded-2xl border border-black/5 shadow-sm p-6">
-              <div className="flex items-start gap-4">
-                <div className="relative">
-                  <div className="h-16 w-16 rounded-2xl bg-orange-50 flex items-center justify-center">
-                    <UserCircleIcon className="h-12 w-12 text-[#fb8c00]" />
-                  </div>
-                  <span className="absolute -right-1 -bottom-1 h-7 w-7 rounded-full bg-[#fb8c00] text-white flex items-center justify-center text-xs shadow">
-                    ✎
-                  </span>
-                </div>
-
-                <div className="min-w-0">
-                  <div className="font-semibold text-lg text-gray-900 truncate">{userName}</div>
-                  <div className="text-sm text-gray-500 truncate">{userEmail}</div>
-                </div>
-              </div>
-            </div>
-
-
-
-            {/* Settings menu */}
-            <div className="bg-white rounded-2xl border border-black/5 shadow-sm p-3">
-              <div className="px-3 py-2 text-sm font-semibold text-gray-700">การตั้งค่า</div>
-
-              <MenuItem
-                active={tab === 'password'}
-                icon={<KeyIcon className="h-5 w-5" />}
-                title="เปลี่ยนรหัสผ่าน"
-                onClick={() => setTab('password')}
-              />
-              <MenuItem
-                active={tab === 'profile'}
-                icon={<UserIcon className="h-5 w-5" />}
-                title="จัดการบัญชีผู้ใช้"
-                onClick={() => setTab('profile')}
-              />
-              <MenuItem
-                active={tab === 'notifications'}
-                icon={<BellIcon className="h-5 w-5" />}
-                title={
-                  <span className="inline-flex items-center gap-1">
-                    จัดการแจ้งเตือน <span className="text-green-600">(LINE)</span>
-                  </span>
-                }
-                onClick={() => setTab('notifications')}
-              />
-            </div>
-          </aside>
-
-          {/* RIGHT */}
-          <section className="lg:col-span-8">
-            <div className="bg-white rounded-2xl border border-black/5 shadow-sm p-6">
-              {tab === 'password' && <ChangePasswordCard />}
-              {tab === 'profile' && <AccountInfoCard />}
-              {tab === 'notifications' && <NotificationsCard />}
-            </div>
-          </section>
-        </div>
-      </div>
-    </div>
+    <section id={id} className="panel scroll-mt-20 p-5" aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`} className="text-lg font-bold text-ink">
+        {title}
+      </h2>
+      {lead ? <p className="mt-1 text-ink-soft">{lead}</p> : null}
+      <div className="mt-4">{children}</div>
+    </section>
   );
 }
 
-function MenuItem({
-  active,
-  icon,
-  title,
-  onClick,
-}: {
-  active: boolean;
-  icon: React.ReactNode;
-  title: ReactNode;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={[
-        'w-full flex items-center justify-between rounded-xl px-3 py-3 transition',
-        active ? 'bg-orange-50 text-[#e65100]' : 'hover:bg-gray-50 text-gray-700',
-      ].join(' ')}
-    >
-      <div className="flex items-center gap-3">
-        <span className={active ? 'text-[#fb8c00]' : 'text-gray-500'}>{icon}</span>
-        <span className="text-sm font-medium">{title}</span>
-      </div>
-      <ChevronRightIcon className="h-4 w-4 text-gray-400" />
-    </button>
-  );
-}
+function ProfileSection() {
+  const { toast } = useFeedback();
+  const { update } = useSession();
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [bank, setBank] = useState('');
+  const [account, setAccount] = useState('');
+  const [promptPay, setPromptPay] = useState('');
+  const [errors, setErrors] = useState<{ name?: string; account?: string; promptPay?: string }>({});
 
+  useEffect(() => {
+    api<{ profile: { name: string; email: string; bank: string; bankAccountNumber: string; promptPayPhone?: string } }>(
+      '/api/account/profile',
+    )
+      .then(({ profile }) => {
+        setName(profile.name ?? '');
+        setEmail(profile.email ?? '');
+        setBank(profile.bank ?? '');
+        setAccount(profile.bankAccountNumber ?? '');
+        setPromptPay(profile.promptPayPhone ?? '');
+      })
+      .catch((e) => toast.error(errorText(e)))
+      .finally(() => setLoading(false));
+  }, [toast]);
 
-
-
-
-/** ✅ Change Password UI (เรียก API จริง) */
-function ChangePasswordCard() {
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirm, setConfirm] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-
-  const onSubmit = async (e: React.FormEvent) => {
+  const save = async (e: FormEvent) => {
     e.preventDefault();
-    setMsg(null);
+    const found: typeof errors = {};
+    if (!name.trim()) found.name = 'กรุณากรอกชื่อ';
+    if (account.length < 10 || account.length > 12) found.account = 'เลขบัญชี 10–12 หลัก';
+    if (promptPay && !/^0\d{9}$/.test(promptPay)) found.promptPay = 'เบอร์ 10 หลัก ขึ้นต้นด้วย 0';
+    setErrors(found);
+    if (Object.keys(found).length > 0) return;
 
-    if (!currentPassword || !newPassword || !confirm) {
-      setMsg({ type: 'err', text: 'กรุณากรอกข้อมูลให้ครบ' });
-      return;
-    }
-    if (newPassword.length < 8) {
-      setMsg({ type: 'err', text: 'รหัสผ่านใหม่ควรมีอย่างน้อย 8 ตัวอักษร' });
-      return;
-    }
-    if (newPassword !== confirm) {
-      setMsg({ type: 'err', text: 'ยืนยันรหัสผ่านใหม่ไม่ตรงกัน' });
-      return;
-    }
-
-    setLoading(true);
+    setSaving(true);
     try {
-      const res = await fetch('/api/account/change-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ currentPassword, newPassword }),
+      await api('/api/account/profile', {
+        method: 'PATCH',
+        json: { name: name.trim(), bank, bankAccountNumber: account, promptPayPhone: promptPay },
       });
-      const data = (await res.json()) as PatchRes;
-      if (!res.ok || !data.ok) {
-        setMsg({ type: 'err', text: data.message || 'เปลี่ยนรหัสผ่านไม่สำเร็จ' });
-        return;
-      }
-
-      setMsg({ type: 'ok', text: data.message || 'เปลี่ยนรหัสผ่านสำเร็จ' });
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirm('');
-    } catch {
-      setMsg({ type: 'err', text: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' });
+      toast.ok('บันทึกข้อมูลแล้ว');
+      void update();
+    } catch (err) {
+      toast.error(errorText(err));
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
-  const inputClass =
-    'w-full px-4 py-3 rounded-xl border text-gray-900 border-gray-500 bg-gray-50/50 transition-all duration-200 outline-none ' +
-    'focus:border-[#fb8c00] focus:ring-4 focus:ring-orange-100 focus:bg-white text-sm';
+  if (loading) {
+    return (
+      <div className="py-4">
+        <Spinner />
+      </div>
+    );
+  }
 
   return (
-    <div>
-      <div className="font-semibold text-gray-900">เปลี่ยนรหัสผ่าน</div>
-      <p className="text-sm text-gray-500 mt-1">เพื่อความปลอดภัย กรุณาใส่รหัสผ่านเดิมก่อนตั้งรหัสใหม่</p>
+    <form onSubmit={save} className="space-y-4" noValidate>
+      <TextField label="ชื่อที่เพื่อนเห็น" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} error={errors.name} />
+      <TextField label="อีเมล" value={email} disabled hint="เปลี่ยนอีเมลไม่ได้ ใช้สำหรับเข้าสู่ระบบและรับลิงก์ตั้งรหัสผ่าน" />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <BankPicker value={bank} onChange={setBank} />
+        <TextField
+          label="เลขที่บัญชี"
+          inputMode="numeric"
+          value={account}
+          onChange={(e) => setAccount(onlyDigits(e.target.value).slice(0, 12))}
+          error={errors.account}
+        />
+      </div>
+      <TextField
+        label="เบอร์พร้อมเพย์ (ไม่บังคับ)"
+        type="tel"
+        inputMode="numeric"
+        value={promptPay}
+        onChange={(e) => setPromptPay(onlyDigits(e.target.value).slice(0, 10))}
+        error={errors.promptPay}
+        hint="ถ้าใส่ หน้าจ่ายเงินจะมี QR พร้อมเพย์ให้เพื่อนสแกนจ่ายคุณ ลบออกได้โดยเว้นว่างแล้วบันทึก"
+      />
+      <button type="submit" className="btn btn-primary" disabled={saving}>
+        {saving ? 'กำลังบันทึก…' : 'บันทึกข้อมูล'}
+      </button>
+    </form>
+  );
+}
 
-      <form onSubmit={onSubmit} className="mt-5 space-y-4 max-w-xl">
-        <div className="space-y-2">
-          <label className="text-sm font-semibold text-gray-700 ml-1">รหัสผ่านปัจจุบัน</label>
-          <input
-            type="password"
-            className={inputClass}
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            placeholder="••••••••"
-          />
-        </div>
+function PasswordSection() {
+  const { toast } = useFeedback();
+  const { update } = useSession();
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [errors, setErrors] = useState<{ next?: string; confirm?: string }>({});
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-        <div className="space-y-2">
-          <label className="text-sm font-semibold text-gray-700 ml-1">รหัสผ่านใหม่</label>
-          <input
-            type="password"
-            className={inputClass}
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="อย่างน้อย 8 ตัว"
-          />
-        </div>
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setFormError('');
+    const found: typeof errors = {};
+    if (!passwordOk(next)) found.next = 'อย่างน้อย 8 ตัว มีทั้งตัวอักษรและตัวเลข';
+    if (confirm !== next) found.confirm = 'รหัสผ่านใหม่ทั้งสองช่องไม่ตรงกัน';
+    setErrors(found);
+    if (Object.keys(found).length > 0 || !current) {
+      if (!current) setFormError('กรุณากรอกรหัสผ่านปัจจุบัน');
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await api<{ keepSessionKey?: string }>('/api/account/change-password', {
+        method: 'POST',
+        json: { currentPassword: current, newPassword: next },
+      });
+      // Other sessions are signed out; this one stays by showing the one-time key.
+      await update({ passwordChangeKey: result.keepSessionKey });
+      toast.ok('เปลี่ยนรหัสผ่านแล้ว ที่อื่นที่เข้าสู่ระบบไว้ (อุปกรณ์หรือหน้าต่างอื่น) จะถูกออกจากระบบ');
+      setCurrent('');
+      setNext('');
+      setConfirm('');
+    } catch (err) {
+      setFormError(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  };
 
-        <div className="space-y-2">
-          <label className="text-sm font-semibold text-gray-700 ml-1">ยืนยันรหัสผ่านใหม่</label>
-          <input
-            type="password"
-            className={inputClass}
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            placeholder="พิมพ์อีกครั้ง"
-          />
-        </div>
+  return (
+    <form onSubmit={save} className="space-y-4 sm:max-w-sm" noValidate>
+      <PasswordField label="รหัสผ่านปัจจุบัน" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
+      <PasswordField
+        label="รหัสผ่านใหม่"
+        autoComplete="new-password"
+        maxLength={72}
+        value={next}
+        onChange={(e) => setNext(e.target.value)}
+        error={errors.next}
+        hint="อย่างน้อย 8 ตัว มีทั้งตัวอักษรและตัวเลข"
+      />
+      <PasswordField
+        label="ยืนยันรหัสผ่านใหม่"
+        autoComplete="new-password"
+        maxLength={72}
+        value={confirm}
+        onChange={(e) => setConfirm(e.target.value)}
+        error={errors.confirm}
+      />
+      {formError ? (
+        <p className="note note-error" role="alert">
+          {formError}
+        </p>
+      ) : null}
+      <button type="submit" className="btn btn-primary" disabled={saving}>
+        {saving ? 'กำลังเปลี่ยน…' : 'เปลี่ยนรหัสผ่าน'}
+      </button>
+    </form>
+  );
+}
 
-        {msg && (
-          <div
-            className={[
-              'rounded-xl px-4 py-3 text-sm font-medium border',
-              msg.type === 'ok'
-                ? 'bg-green-50 text-green-700 border-green-100'
-                : 'bg-red-50 text-red-600 border-red-100',
-            ].join(' ')}
-          >
-            {msg.text}
+type LineStatus = { linked: boolean; linkedAt: string | null };
+
+function NotificationsSection() {
+  const { toast, confirm } = useFeedback();
+  const [status, setStatus] = useState<LineStatus | null>(null);
+  const [code, setCode] = useState<{ code: string; expiresAt: string } | null>(null);
+  const [requesting, setRequesting] = useState(false);
+  const [qr, setQr] = useState<string | null>(null);
+  const [daily, setDaily] = useState<boolean | null>(null);
+  const [savingDaily, setSavingDaily] = useState(false);
+
+  const loadStatus = useCallback(async () => {
+    try {
+      const data = await api<{ linked: boolean; linkedAt: string | null }>('/api/line/status');
+      setStatus({ linked: data.linked, linkedAt: data.linkedAt ?? null });
+      if (data.linked) setCode(null);
+    } catch {
+      setStatus({ linked: false, linkedAt: null });
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStatus();
+    api<{ settings: { dailySummaryEnabled?: boolean } }>('/api/notifications/settings')
+      .then((d) => setDaily(d.settings.dailySummaryEnabled ?? true))
+      .catch(() => setDaily(true));
+    QRCode.toDataURL(LINE_ADD_FRIEND_URL, { width: 176, margin: 1, color: { dark: '#16233b' } })
+      .then(setQr)
+      .catch(() => setQr(null));
+  }, [loadStatus]);
+
+  // After a code is shown, the page notices the link made in LINE without a reload.
+  useEffect(() => {
+    if (!code || status?.linked) return;
+    const timer = window.setInterval(() => void loadStatus(), 4000);
+    return () => window.clearInterval(timer);
+  }, [code, status?.linked, loadStatus]);
+
+  const requestCode = async () => {
+    setRequesting(true);
+    try {
+      const data = await api<{ code: string; expiresAt: string }>('/api/line/link-code', { method: 'POST' });
+      setCode({ code: data.code, expiresAt: data.expiresAt });
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setRequesting(false);
+    }
+  };
+
+  const unlink = async () => {
+    const yes = await confirm({
+      title: 'เลิกเชื่อม LINE?',
+      body: 'คุณจะไม่ได้รับแจ้งเตือนบิลทาง LINE อีก จนกว่าจะเชื่อมใหม่',
+      confirmText: 'เลิกเชื่อม',
+      danger: true,
+    });
+    if (!yes) return;
+    try {
+      await api('/api/line/unlink', { method: 'POST' });
+      toast.ok('เลิกเชื่อม LINE แล้ว');
+      await loadStatus();
+    } catch (e) {
+      toast.error(errorText(e));
+    }
+  };
+
+  const setDailySummary = async (value: boolean) => {
+    setDaily(value);
+    setSavingDaily(true);
+    try {
+      await api('/api/notifications/settings', { method: 'PATCH', json: { dailySummaryEnabled: value } });
+      toast.ok(value ? 'เปิดสรุปยอดค้างรายวันแล้ว' : 'ปิดสรุปยอดค้างรายวันแล้ว');
+    } catch (e) {
+      setDaily(!value);
+      toast.error(errorText(e));
+    } finally {
+      setSavingDaily(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h3 className="font-display font-semibold text-ink">LINE</h3>
+        {status === null ? (
+          <div className="py-3">
+            <Spinner />
+          </div>
+        ) : status.linked ? (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-ink">
+              <span className="font-semibold text-paid">เชื่อมแล้ว</span>
+              {status.linkedAt ? <span className="text-ink-soft"> ตั้งแต่ {formatThaiDateTime(status.linkedAt)}</span> : null}
+            </p>
+            <button type="button" className="btn btn-danger btn-sm" onClick={() => void unlink()}>
+              เลิกเชื่อม
+            </button>
+          </div>
+        ) : (
+          <div className="mt-2 grid gap-5 sm:grid-cols-[auto_minmax(0,1fr)]">
+            <div className="flex flex-col items-center">
+              {qr ? <Image src={qr} alt={`QR เพิ่มเพื่อน LINE ${LINE_OA_ID}`} width={128} height={128} unoptimized className="h-32 w-32 rounded-lg border border-line" /> : null}
+              <a href={LINE_ADD_FRIEND_URL} target="_blank" rel="noreferrer" className="mt-2 text-sm font-semibold text-ink underline">
+                เพิ่มเพื่อน {LINE_OA_ID}
+              </a>
+            </div>
+            <ol className="list-decimal space-y-2 pl-5 text-ink">
+              <li>เพิ่ม SmartBill เป็นเพื่อนใน LINE</li>
+              <li>
+                ขอรหัส แล้วพิมพ์ในแชท SmartBill ว่า <span className="font-semibold">LINK</span> ตามด้วยรหัส
+                {code ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <span className="amount rounded-lg border border-line bg-table px-3 py-1.5 text-2xl font-bold tracking-[0.2em]">
+                      LINK {code.code}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-quiet btn-sm"
+                      onClick={() =>
+                        navigator.clipboard
+                          .writeText(`LINK ${code.code}`)
+                          .then(() => toast.ok('คัดลอกแล้ว ไปวางในแชท LINE ได้เลย'))
+                          .catch(() => toast.error('คัดลอกไม่ได้ กรุณาพิมพ์เอง'))
+                      }
+                    >
+                      <ClipboardDocumentIcon className="h-5 w-5" aria-hidden="true" />
+                      คัดลอก
+                    </button>
+                    <p className="w-full text-sm text-ink-soft">
+                      ใช้ได้ถึง {formatThaiDateTime(code.expiresAt)} · หน้านี้จะขึ้นว่าเชื่อมแล้วเองเมื่อพิมพ์สำเร็จ
+                    </p>
+                  </div>
+                ) : (
+                  <div className="mt-2">
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => void requestCode()} disabled={requesting}>
+                      {requesting ? 'กำลังขอรหัส…' : 'ขอรหัสเชื่อม LINE'}
+                    </button>
+                  </div>
+                )}
+              </li>
+            </ol>
           </div>
         )}
+      </div>
 
-        <button
-          type="submit"
-          disabled={loading}
-          className={[
-            'w-full sm:w-auto px-6 py-3 rounded-xl font-bold text-white transition',
-            'bg-[linear-gradient(135deg,#fb8c00_0%,#e65100_100%)]',
-            'shadow-lg shadow-orange-200 hover:shadow-orange-300 hover:-translate-y-0.5 active:scale-[0.98]',
-            loading ? 'opacity-60 cursor-not-allowed hover:translate-y-0' : '',
-          ].join(' ')}
-        >
-          {loading ? 'กำลังบันทึก...' : 'บันทึกรหัสผ่าน'}
-        </button>
-      </form>
-    </div>
-  );
-}
-
-/** (UI เฉย ๆ) */
-function AccountInfoCard() {
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState(''); // read-only
-  const [bank, setBank] = useState('');
-  const [bankAccountNumber, setBankAccountNumber] = useState('');
-  const [promptPayPhone, setPromptPayPhone] = useState('');
-  const [isBankDropdownOpen, setIsBankDropdownOpen] = useState(false);
-  const [brokenBankLogos, setBrokenBankLogos] = useState<Record<string, true>>({});
-
-  const markLogoBroken = (id: string) => setBrokenBankLogos((prev) => ({ ...prev, [id]: true }));
-  const getBankInitial = (bankName: string) => {
-    const latin = bankName.match(/[A-Za-z]+/);
-    if (latin) return latin[0].slice(0, 2).toUpperCase();
-    return bankName.slice(0, 2);
-  };
-  const selectedBankOption = THAI_BANK_OPTIONS.find((b) => b.name === bank);
-
-  const inputClass =
-    'w-full px-4 py-3 rounded-xl text-gray-900 border border-gray-400 bg-gray-50/50 transition-all duration-200 outline-none ' +
-    'focus:border-[#fb8c00] focus:ring-4 focus:ring-orange-100 focus:bg-white text-sm';
-
-  const inputClass2 =
-    'w-full px-4 py-3 rounded-xl text-gray-500 border border-gray-200 bg-gray-50/50 transition-all duration-200 outline-none ' +
-    'focus:border-[#fb8c00] focus:ring-4 focus:ring-orange-100 focus:bg-white text-sm';
-
-  const selectClass =
-    'w-full px-4 py-3 rounded-xl text-gray-900 border border-gray-400 bg-gray-50/50 transition-all duration-200 outline-none ' +
-    'focus:border-[#fb8c00] focus:ring-4 focus:ring-orange-100 focus:bg-white text-sm';
-
-  useEffect(() => {
-    let alive = true;
-
-    (async () => {
-      try {
-        setLoading(true);
-        const res = await fetch('/api/account/profile', { method: 'GET' });
-
-        const data = (await res.json()) as ProfileGetResponse;
-
-        if (!alive) return;
-
-        if (!res.ok || !data.ok) {
-          setMsg({ type: 'err', text: !data.ok ? data.message : 'โหลดข้อมูลไม่สำเร็จ' });
-          return;
-        }
-
-        setName(data.profile.name ?? '');
-        setEmail(data.profile.email ?? '');
-        setBank(data.profile.bank ?? '');
-        setBankAccountNumber(data.profile.bankAccountNumber ?? '');
-        setPromptPayPhone(data.profile.promptPayPhone ?? '');
-      } catch {
-        if (!alive) return;
-        setMsg({ type: 'err', text: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' });
-      } finally {
-        if (!alive) return;
-        setLoading(false);
-      }
-    })();
-
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-
-  const onSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setMsg(null);
-
-    if (!name || !bank || !bankAccountNumber) {
-      setMsg({ type: 'err', text: 'กรุณากรอกข้อมูลให้ครบ' });
-      return;
-    }
-
-    if (!/^\d{10,12}$/.test(bankAccountNumber)) {
-      setMsg({ type: 'err', text: 'กรุณากรอกเลขบัญชี 10-12 หลัก (ตัวเลขเท่านั้น)' });
-      return;
-    }
-
-    if (promptPayPhone && !/^0\d{9}$/.test(promptPayPhone)) {
-      setMsg({ type: 'err', text: 'กรุณากรอกเบอร์พร้อมเพย์ 10 หลัก (ตัวเลขเท่านั้น)' });
-      return;
-    }
-
-    setSaving(true);
-    try {
-      const res = await fetch('/api/account/profile', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, bank, bankAccountNumber, promptPayPhone }),
-      });
-      const data = (await res.json()) as { ok: boolean; message: string };
-
-      if (!res.ok || !data.ok) {
-        setMsg({ type: 'err', text: data.message || 'บันทึกไม่สำเร็จ' });
-        return;
-      }
-
-      setMsg({ type: 'ok', text: data.message || 'บันทึกข้อมูลสำเร็จ' });
-    } catch {
-      setMsg({ type: 'err', text: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div>
-      <div className="font-semibold text-gray-900">ข้อมูลบัญชีผู้ใช้</div>
-      <p className="text-sm text-gray-500 mt-1">แก้ไขข้อมูลบัญชีผู้ใช้ (ชื่อ/ธนาคาร/เลขบัญชีหรือเบอร์โทร)</p>
-
-      {loading ? (
-        <div className="mt-5 text-sm text-gray-500">Loading...</div>
-      ) : (
-        <form onSubmit={onSave} className="mt-5 space-y-4 max-w-xl">
-          <div className="space-y-2">
-            <label className="text-sm font-semibold text-gray-700 ml-1">ชื่อ</label>
-            <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} />
+      <div className="border-t border-line-soft pt-5">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h3 id="daily-label" className="font-display font-semibold text-ink">
+              สรุปยอดค้างรายวัน
+            </h3>
+            <p className="mt-1 text-ink-soft">ทุกวัน 16:00 น. บอกว่าคุณยังค้างจ่ายกี่บิล รวมเท่าไร (ส่งเฉพาะวันที่มียอดค้าง)</p>
           </div>
-
-          <div className="space-y-2">
-            <label className="text-sm font-semibold text-gray-700 ml-1">อีเมล (อ่านอย่างเดียว)</label>
-            <input className={inputClass2} value={email} readOnly />
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-sm font-semibold text-gray-700 ml-1">ธนาคาร</label>
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setIsBankDropdownOpen((o) => !o)}
-                className={`${selectClass} flex items-center gap-3 text-left`}
-              >
-                {selectedBankOption ? (
-                  <>
-                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full">
-                      {!brokenBankLogos[selectedBankOption.id] ? (
-                        <Image
-                          src={selectedBankOption.logoPath}
-                          alt={selectedBankOption.name}
-                          width={28}
-                          height={28}
-                          className="object-contain"
-                          onError={() => markLogoBroken(selectedBankOption.id)}
-                        />
-                      ) : (
-                        <span
-                          className={`inline-flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-bold ${
-                            FALLBACK_LOGO_COLORS[THAI_BANK_OPTIONS.findIndex((b) => b.id === selectedBankOption.id) % FALLBACK_LOGO_COLORS.length]
-                          }`}
-                        >
-                          {getBankInitial(selectedBankOption.name)}
-                        </span>
-                      )}
-                    </span>
-                    <span className="flex-1 truncate">{selectedBankOption.name}</span>
-                  </>
-                ) : (
-                  <span className="text-gray-400">เลือกธนาคารของคุณ</span>
-                )}
-                <svg className="ml-auto h-4 w-4 shrink-0 text-gray-400" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-                  <path fillRule="evenodd" d="M5.22 8.22a.75.75 0 011.06 0L10 11.94l3.72-3.72a.75.75 0 111.06 1.06l-4.25 4.25a.75.75 0 01-1.06 0L5.22 9.28a.75.75 0 010-1.06z" clipRule="evenodd" />
-                </svg>
-              </button>
-
-              {isBankDropdownOpen && (
-                <ul
-                  role="listbox"
-                  className="absolute z-50 mt-1 w-full rounded-xl border border-gray-200 bg-white shadow-lg max-h-60 overflow-y-auto"
-                >
-                  {THAI_BANK_OPTIONS.map((item, idx) => {
-                    const isBroken = brokenBankLogos[item.id];
-                    const fallbackClass = FALLBACK_LOGO_COLORS[idx % FALLBACK_LOGO_COLORS.length];
-                    return (
-                      <li
-                        key={item.id}
-                        role="option"
-                        aria-selected={bank === item.name}
-                        onClick={() => { setBank(item.name); setIsBankDropdownOpen(false); }}
-                        className={`flex items-center gap-3 px-4 py-2.5 cursor-pointer hover:bg-orange-50 transition ${
-                          bank === item.name ? 'bg-orange-50 font-semibold' : ''
-                        }`}
-                      >
-                        <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full">
-                          {!isBroken ? (
-                            <Image
-                              src={item.logoPath}
-                              alt={item.name}
-                              width={28}
-                              height={28}
-                              className="object-contain"
-                              onError={() => markLogoBroken(item.id)}
-                            />
-                          ) : (
-                            <span className={`inline-flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-bold ${fallbackClass}`}>
-                              {getBankInitial(item.name)}
-                            </span>
-                          )}
-                        </span>
-                        <span className="text-sm text-gray-900">{item.name}</span>
-                        {bank === item.name && (
-                          <svg className="ml-auto h-4 w-4 text-[#fb8c00]" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-                            <path fillRule="evenodd" d="M16.704 4.153a.75.75 0 01.143 1.052l-8 10.5a.75.75 0 01-1.127.075l-4.5-4.5a.75.75 0 011.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 011.05-.143z" clipRule="evenodd" />
-                          </svg>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-sm font-semibold text-gray-700 ml-1">เลขบัญชี (10-12 หลัก)</label>
-            <input
-              className={inputClass}
-              value={bankAccountNumber}
-              maxLength={12}
-              inputMode="numeric"
-              onChange={(e) => setBankAccountNumber(e.target.value.replace(/\D/g, '').slice(0, 12))}
-              placeholder="เช่น 012345678901"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-sm font-semibold text-gray-700 ml-1">เบอร์พร้อมเพย์ (10 หลัก, ไม่บังคับ)</label>
-            <input
-              className={inputClass}
-              value={promptPayPhone}
-              maxLength={10}
-              inputMode="numeric"
-              onChange={(e) => setPromptPayPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
-              placeholder="เช่น 0123456789"
-            />
-          </div>
-
-          {msg && (
-            <div
-              className={[
-                'rounded-xl px-4 py-3 text-sm font-medium border',
-                msg.type === 'ok'
-                  ? 'bg-green-50 text-green-700 border-green-100'
-                  : 'bg-red-50 text-red-600 border-red-100',
-              ].join(' ')}
-            >
-              {msg.text}
-            </div>
-          )}
-
           <button
-            type="submit"
-            disabled={saving}
-            className={[
-              'w-full sm:w-auto px-6 py-3 rounded-xl font-bold text-white transition',
-              'bg-[linear-gradient(135deg,#fb8c00_0%,#e65100_100%)]',
-              'shadow-lg shadow-orange-200 hover:shadow-orange-300 hover:-translate-y-0.5 active:scale-[0.98]',
-              saving ? 'opacity-60 cursor-not-allowed hover:translate-y-0' : '',
-            ].join(' ')}
+            type="button"
+            role="switch"
+            aria-checked={daily ?? false}
+            aria-labelledby="daily-label"
+            disabled={daily === null || savingDaily}
+            onClick={() => void setDailySummary(!daily)}
+            className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors ${
+              daily ? 'bg-ink' : 'bg-line'
+            } disabled:opacity-50`}
           >
-            {saving ? 'กำลังบันทึก...' : 'บันทึกการเปลี่ยนแปลง'}
+            <span
+              className={`inline-block h-6 w-6 rounded-full bg-white shadow transition-transform ${daily ? 'translate-x-7' : 'translate-x-1'}`}
+            />
           </button>
-        </form>
-      )}
+        </div>
+        <p className="mt-2 text-sm text-ink-soft">แจ้งเตือนเรื่องบิลอื่น ๆ (มีคนเพิ่มคุณในบิล มีคนจ่าย บิลจ่ายครบ) เปิดไว้เสมอ</p>
+      </div>
     </div>
   );
 }
 
-
-function NotificationsCard() {
-  type Settings = {
-    dailySummaryEnabled: boolean;
-  };
-
-  type GetRes = { ok: true; settings: Settings } | { ok: false; message: string };
-  type PatchRes = { ok: boolean; message?: string };
-
-  type LineCodeRes = { ok: true; code: string; expiresAt: string } | { ok: false; message: string };
-
-  type LineStatusRes =
-    | { ok: true; linked: boolean; lineNotifyEnabled: boolean; linkedAt: string | null }
-    | { ok: false; message: string };
-
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [dailySummaryEnabled, setDailySummaryEnabled] = useState(true);
-
-  // ✅ LINE states
-  const [lineLoading, setLineLoading] = useState(false);
-  const [lineErr, setLineErr] = useState<string | null>(null);
-  const [lineCode, setLineCode] = useState<string | null>(null);
-  const [lineExpiresAt, setLineExpiresAt] = useState<string | null>(null);
-
-  const [lineLinked, setLineLinked] = useState(false);
-  const [lineChecked, setLineChecked] = useState(false);
-  const [linkedAt, setLinkedAt] = useState<string | null>(null);
-
-  const [copied, setCopied] = useState(false);
-  const [lineQrDataUrl, setLineQrDataUrl] = useState<string | null>(null);
-
-  const formatTH = (iso: string) =>
-    new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso));
-
-  const loadLineStatus = useCallback(async () => {
-    try {
-      const res = await fetch('/api/line/status', { method: 'GET' });
-      const data = (await res.json()) as LineStatusRes;
-
-      if (res.ok && data.ok) {
-        setLineLinked(data.linked);
-        setLinkedAt(data.linkedAt ?? null);
-
-        if (data.linked) {
-          setLineErr(null);
-          setLineCode(null);
-          setLineExpiresAt(null);
-        }
-      }
-    } finally {
-      setLineChecked(true);
-    }
-  }, []);
+function SettingsPageInner() {
+  const searchParams = useSearchParams();
+  const tab = searchParams.get('tab');
 
   useEffect(() => {
-    let alive = true;
-
-    (async () => {
-      try {
-        setLoading(true);
-        const [settingsRes] = await Promise.all([
-          fetch('/api/notifications/settings'),
-          loadLineStatus(),
-        ]);
-
-        const settingsData = (await settingsRes.json()) as GetRes;
-
-        if (!settingsRes.ok || !settingsData.ok) {
-          setMsg({ type: 'err', text: !settingsData.ok ? settingsData.message : 'โหลดไม่สำเร็จ' });
-          return;
-        }
-
-        setDailySummaryEnabled(settingsData.settings.dailySummaryEnabled ?? true);
-        if (!alive) return;
-      } catch {
-        if (!alive) return;
-        setMsg({ type: 'err', text: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' });
-      } finally {
-        if (!alive) return;
-        setLoading(false);
-      }
-    })();
-
-    return () => {
-      alive = false;
-    };
-  }, [loadLineStatus]);
-
-  const saveDailySummarySettings = async () => {
-    setMsg(null);
-    setSaving(true);
-
-    try {
-      const res = await fetch('/api/notifications/settings', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dailySummaryEnabled }),
-      });
-
-      const data = (await res.json()) as PatchRes;
-      if (!res.ok || !data.ok) {
-        setMsg({ type: 'err', text: data.message || 'บันทึกเวลาไม่สำเร็จ' });
-        return;
-      }
-
-      setMsg({ type: 'ok', text: data.message || 'บันทึกการตั้งค่าสรุปรายวันแล้ว' });
-    } catch {
-      setMsg({ type: 'err', text: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' });
-    } finally {
-      setSaving(false);
+    if (tab === 'notifications' || tab === 'password') {
+      document.getElementById(tab)?.scrollIntoView({ block: 'start' });
     }
-  };
-
-  // ✅ ถ้ามี code และยังไม่ linked: polling เช็คสถานะทุก 4 วิ (พอ user ไปพิมพ์ใน LINE แล้วหน้าเว็บจะอัปเดตเอง)
-  useEffect(() => {
-    if (!lineCode) return;
-    if (lineLinked) return;
-
-    const t = setInterval(() => {
-      loadLineStatus();
-    }, 4000);
-
-    return () => clearInterval(t);
-  }, [lineCode, lineLinked, loadLineStatus]);
-
-  useEffect(() => {
-    let alive = true;
-
-    (async () => {
-      try {
-        const qr = await QRCode.toDataURL(LINE_ADD_FRIEND_URL, {
-          width: 176,
-          margin: 1,
-        });
-
-        if (!alive) return;
-        setLineQrDataUrl(qr);
-      } catch {
-        if (!alive) return;
-        setLineQrDataUrl(null);
-      }
-    })();
-
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const requestLineCode = async () => {
-    setLineLoading(true);
-    setLineErr(null);
-
-    try {
-      // ✅ แก้ endpoint ให้ตรงกับของคุณ
-      // ถ้าโปรเจกต์คุณใช้ /api/line/link-code ให้เปลี่ยนบรรทัดนี้
-      const res = await fetch('/api/line/link-code', { method: 'POST' });
-      const data = (await res.json()) as LineCodeRes;
-
-      if (!res.ok || !data.ok) {
-        setLineCode(null);
-        setLineExpiresAt(null);
-        setLineErr(!data.ok ? data.message : 'ขอรหัสไม่สำเร็จ');
-        return;
-      }
-
-      setLineCode(data.code);
-      setLineExpiresAt(data.expiresAt);
-
-      // ✅ หลังขอรหัส ลองเช็คสถานะ 1 ครั้ง
-      await loadLineStatus();
-    } catch {
-      setLineErr('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้');
-    } finally {
-      setLineLoading(false);
-    }
-  };
-
-  const copyLineCommand = async () => {
-    if (!lineCode) return;
-    await navigator.clipboard.writeText(`LINK ${lineCode}`);
-    setCopied(true);
-    setMsg({ type: 'ok', text: `คัดลอกแล้ว: LINK ${lineCode}` });
-    setTimeout(() => setCopied(false), 1500);
-  };
-
-  const unlinkLine = async () => {
-    if (!confirm("ต้องการยกเลิกการเชื่อม LINE ใช่ไหม?")) return;
-
-    try {
-      const res = await fetch("/api/line/unlink", { method: "POST" });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        setMsg({ type: "err", text: data.message ?? "ยกเลิกไม่สำเร็จ" });
-        return;
-      }
-
-      setMsg({ type: "ok", text: "ยกเลิกการเชื่อม LINE แล้ว" });
-
-      // refresh status
-      await loadLineStatus();
-    } catch {
-      setMsg({ type: "err", text: "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้" });
-    }
-  };
+  }, [tab]);
 
   return (
-    <div>
-      <div className="font-semibold text-gray-900">การตั้งค่าแจ้งเตือน</div>
-      <p className="text-sm text-gray-500 mt-1">ระบบเปิดแจ้งเตือนทั่วไปให้อัตโนมัติ และให้คุณเปิดหรือปิดสรุปรายวันได้</p>
-
-      {loading ? (
-        <div className="mt-5 text-sm text-gray-500">Loading...</div>
-      ) : (
-        <div className="mt-6 space-y-4 max-w-2xl">
-          {/* ✅ LINE OA Link */}
-          <div className="rounded-xl border border-green-200 bg-green-50 p-4">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <div className="text-sm font-semibold text-green-900">เชื่อม LINE OA <span className="text-green-600">({LINE_OA_ID})</span> เพื่อรับแจ้งเตือน</div>
-
-                {lineChecked && lineLinked ? (
-                  <div className="text-xs text-green-700 mt-1">
-                    ✅ เชื่อมต่อแล้ว {linkedAt ? `(${formatTH(linkedAt)})` : ''}
-                    <div className="mt-1">ระบบจะส่งแจ้งเตือนบิลมาที่ LINE นี้อัตโนมัติ</div>
-                  </div>
-                ) : (
-                  <div className="text-xs text-green-700 mt-1">
-                    กดขอรหัส แล้วไปพิมพ์ใน LINE OA: <b>LINK xxxxxx</b>
-                  </div>
-                )}
-
-                {lineQrDataUrl && (
-                  <div className="mt-3 inline-flex flex-col items-center rounded-xl border border-green-200 bg-white p-2">
-                    <Image
-                      src={lineQrDataUrl}
-                      alt="QR สำหรับเพิ่มเพื่อน LINE OA"
-                      width={112}
-                      height={112}
-                      unoptimized
-                      className="h-28 w-28 rounded-md"
-                    />
-                    <a
-                      href={LINE_ADD_FRIEND_URL}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="mt-2 text-[11px] font-semibold text-green-700 hover:text-green-800 underline"
-                    >
-                      สแกนเพื่อรับแจ้งเตือนหรือแตะเพื่อเปิดลิงก์
-                    </a>
-                  </div>
-                )}
-              </div>
-
-              {/* ปุ่มขอรหัส/รีเฟรช */}
-              {lineChecked && lineLinked ? (
-                  <button
-                    type="button"
-                    onClick={unlinkLine}
-                    className="px-4 py-2 rounded-xl font-bold border border-red-200 bg-white text-red-600 hover:bg-red-50 transition"
-                  >
-                    ยกเลิกการเชื่อม
-                  </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={requestLineCode}
-                  disabled={lineLoading}
-                  className={[
-                    'px-4 py-2 rounded-xl font-bold text-white transition',
-                    'bg-[linear-gradient(135deg,#16a34a_0%,#22c55e_100%)]',
-                    'shadow-md shadow-green-200 hover:shadow-green-300 hover:-translate-y-0.5 active:scale-[0.98]',
-                    lineLoading ? 'opacity-60 cursor-not-allowed hover:translate-y-0' : '',
-                  ].join(' ')}
-                >
-                  {lineLoading ? 'กำลังขอรหัส...' : 'ขอรหัส LINE'}
-                </button>
-
-              )
-              }
-            </div>
-
-            {lineErr && (
-              <div className="mt-3 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-medium text-red-600">
-                ❌ {lineErr}
-              </div>
-            )}
-
-            {/* ถ้ายังไม่เชื่อม และมี code ให้โชว์ */}
-            {!lineLinked && lineCode && lineExpiresAt && (
-              <div className="mt-4">
-                <div className="text-xs text-green-800">รหัสของคุณ (หมดอายุ: {formatTH(lineExpiresAt)})</div>
-
-                <div className="mt-2 flex flex-wrap items-center gap-3">
-                  <div className="px-4 py-2 rounded-xl bg-white border border-green-200 text-2xl font-extrabold tracking-[0.35em] text-green-900">
-                    {lineCode}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={copyLineCommand}
-                    className={[
-                      'inline-flex items-center gap-2 px-4 py-2 rounded-xl font-bold transition',
-                      'border border-green-600 bg-green-900 text-white',
-                      'hover:bg-green-100 active:scale-[0.98]',
-                      'shadow-sm',
-                    ].join(' ')}
-                  >
-                    {copied ? (
-                      <>
-                        <CheckIcon className="h-5 w-5" />
-                        คัดลอกแล้ว
-                      </>
-                    ) : (
-                      <>
-                        <ClipboardIcon className="h-5 w-5" />
-                        คัดลอก
-                      </>
-                    )}
-                  </button>
-
-
-                </div>
-
-                <div className="mt-3 text-xs text-green-700 leading-relaxed">
-                  ไปที่แชท LINE OA แล้วพิมพ์: <b>LINK {lineCode}</b>
-                  <br />
-                  * หลังพิมพ์สำเร็จ หน้านี้จะอัปเดตเป็น “เชื่อมต่อแล้ว” อัตโนมัติ
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="rounded-xl border border-black/5 bg-gray-50 p-4 text-sm text-gray-700">
-            <div className="font-semibold text-gray-900">สถานะการแจ้งเตือน</div>
-            <p className="mt-1">การแจ้งเตือนทั่วไปเปิดแบบถาวร ส่วนสรุปยอดค้างรายวันสามารถเปิดหรือปิดได้</p>
-            <p className="mt-1 text-xs text-gray-500">ระบบจะส่งสรุปรายวันทุกวันเวลา 16:00 น. ตามเวลาไทย (Asia/Bangkok, UTC+7)</p>
-
-            <div className="mt-4 flex items-center gap-3">
-              <label className="text-xs text-gray-600 font-semibold">สรุปรายวัน</label>
-              <button
-                type="button"
-                onClick={() => setDailySummaryEnabled((prev) => !prev)}
-                role="switch"
-                aria-checked={dailySummaryEnabled}
-                aria-label="เปิดหรือปิดสรุปรายวัน"
-                className={[
-                  'relative inline-flex h-7 w-12 items-center rounded-full border transition-colors duration-200',
-                  dailySummaryEnabled
-                    ? 'bg-orange-400 border-orange-400'
-                    : 'bg-gray-300 border-gray-300',
-                ].join(' ')}
-              >
-                <span
-                  className={[
-                    'inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform duration-200',
-                    dailySummaryEnabled ? 'translate-x-6' : 'translate-x-1',
-                  ].join(' ')}
-                />
-              </button>
-              <span className={dailySummaryEnabled ? 'text-xs font-semibold text-orange-700' : 'text-xs font-semibold text-gray-500'}>
-                {dailySummaryEnabled ? 'เปิด' : 'ปิด'}
-              </span>
-            </div>
-
-            <div className="mt-4">
-              <button
-                type="button"
-                onClick={saveDailySummarySettings}
-                disabled={saving}
-                className={[
-                  'px-4 py-2 rounded-xl font-semibold text-white transition',
-                  'bg-[linear-gradient(135deg,#fb8c00_0%,#e65100_100%)]',
-                  saving ? 'opacity-60 cursor-not-allowed' : 'hover:brightness-110',
-                ].join(' ')}
-              >
-                {saving ? 'กำลังบันทึก...' : 'บันทึกการตั้งค่า'}
-              </button>
-            </div>
-
-            <p className="mt-3 text-xs text-gray-500">
-              {dailySummaryEnabled
-                ? 'ตอนนี้ระบบจะส่งสรุปรายวันเวลา 16:00 น. ของทุกวัน'
-                : 'ตอนนี้ระบบปิดการส่งสรุปรายวันอยู่'}
-            </p>
-          </div>
-
-          {msg && (
-            <div
-              className={[
-                'rounded-xl px-4 py-3 text-sm font-medium border',
-                msg.type === 'ok'
-                  ? 'bg-green-50 text-green-700 border-green-100'
-                  : 'bg-red-50 text-red-600 border-red-100',
-              ].join(' ')}
-            >
-              {msg.text}
-            </div>
-          )}
-
-        </div>
-      )}
-    </div>
+    <main className="mx-auto max-w-3xl px-4 pt-6">
+      <PageHeader title="ตั้งค่า" />
+      <div className="space-y-5">
+        <Section id="profile" title="บัญชีและการรับเงิน" lead="เพื่อนจะโอนเงินเข้าบัญชีนี้">
+          <ProfileSection />
+        </Section>
+        <Section id="notifications" title="การแจ้งเตือน">
+          <NotificationsSection />
+        </Section>
+        <Section id="password" title="รหัสผ่าน">
+          <PasswordSection />
+        </Section>
+      </div>
+    </main>
   );
 }
 
 export default function SettingsPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#fbf7f1]" />}>
+    <Suspense fallback={<div className="py-12 text-center"><Spinner /></div>}>
       <SettingsPageInner />
     </Suspense>
   );

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { notify } from '@/lib/client/notify';
 
 type SplitType = "equal" | "percentage" | "personal";
 type BillStatus = "unpaid" | "pending" | "paid";
@@ -247,7 +248,7 @@ export default function AdminBillDetailClient() {
       }
 
       router.refresh();
-      alert("บันทึกบิลเรียบร้อย");
+      notify("บันทึกบิลเรียบร้อย");
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Network error");
     } finally {
