@@ -1,34 +1,27 @@
 import { NextResponse } from "next/server";
 import { connectMongoDB } from "@/lib/mongodb";
 import AuditLog, { AUDIT_ACTIONS } from "@/models/auditLog";
+import User from "@/models/user";
+import { auditMetaForDisplay } from "@/lib/auditMeta";
 import { isAdminUser, requireAdmin } from "@/lib/adminAuth";
 import { recordAudit } from "@/lib/audit";
 import { AUDIT_GROUPS, auditActionLabel } from "@/lib/auditLabels";
 import { escapeRegex } from "@/lib/validation";
+import { bangkokDayRange, csvCell, toInt } from "@/lib/adminQuery";
 
 const OBJECT_ID = /^[0-9a-fA-F]{24}$/;
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const toInt = (v: string | null, fallback: number) => {
-  const n = Number(v);
-  return Number.isFinite(n) ? Math.trunc(n) : fallback;
-};
-
 /** The most rows a CSV export holds. */
 const EXPORT_LIMIT = 5000;
 
-function csvCell(value: unknown): string {
-  const text = value === null || value === undefined ? "" : typeof value === "string" ? value : JSON.stringify(value);
-  // A cell starting with = + - @ would run as a formula in a spreadsheet.
-  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
-  return `"${safe.replace(/"/g, '""')}"`;
-}
 
 /**
- * The audit trail, newest first. Filters: action or group, who did it
- * (`actor`: an id, or part of an email), what it was done to (`targetType`,
+ * The audit trail, newest first. Filters: action or group, the person
+ * involved (`actor`: a user id matches rows they did or that were done to
+ * their account; otherwise part of an email), what it was done to (`targetType`,
  * `targetId`), and a date range. `format=csv` downloads the rows instead.
  */
 export async function GET(req: Request) {
@@ -58,18 +51,28 @@ export async function GET(req: Request) {
     if (g) match.action = { $in: g.actions };
   }
   if (actor) {
-    match.$or = OBJECT_ID.test(actor) || actor === "system" || actor.startsWith("guest:")
-      ? [{ actorId: actor }]
-      : [{ actorEmail: { $regex: escapeRegex(actor), $options: "i" } }, { "meta.email": { $regex: escapeRegex(actor), $options: "i" } }];
+    if (actor === "system" || actor.startsWith("guest:")) {
+      match.$or = [{ actorId: actor }];
+    } else if (OBJECT_ID.test(actor)) {
+      match.$or = [{ actorId: actor }, { targetType: "user", targetId: actor }];
+    } else {
+      // Part of an email: rows by those people, rows done to their accounts,
+      // and failed sign-ins typed with that address.
+      const pattern = { $regex: escapeRegex(actor), $options: "i" };
+      const ids = (await User.find({ email: pattern }).select("_id").limit(50).lean()).map((u) => String(u._id));
+      match.$or = [
+        { actorEmail: pattern },
+        { "meta.email": pattern },
+        ...(ids.length ? [{ actorId: { $in: ids } }, { targetType: "user", targetId: { $in: ids } }] : []),
+      ];
+    }
   }
   if (targetType === "bill" || targetType === "user" || targetType === "system") match.targetType = targetType;
   if (targetId && targetId.length <= 40) match.targetId = targetId;
 
   // Dates are days in Bangkok (UTC+7), as the page shows them.
-  const range: Record<string, Date> = {};
-  if (/^\d{4}-\d{2}-\d{2}$/.test(from)) range.$gte = new Date(`${from}T00:00:00+07:00`);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(to)) range.$lt = new Date(new Date(`${to}T00:00:00+07:00`).getTime() + 24 * 60 * 60 * 1000);
-  if (Object.keys(range).length) match.createdAt = range;
+  const range = bangkokDayRange(from, to);
+  if (range) match.createdAt = range;
 
   if (format === "csv") {
     const rows = await AuditLog.find(match).sort({ createdAt: -1 }).limit(EXPORT_LIMIT).lean();
@@ -90,7 +93,7 @@ export async function GET(req: Request) {
         r.targetType,
         r.targetId,
         r.ip,
-        r.meta,
+        auditMetaForDisplay(r.action, r.meta),
       ]
         .map(csvCell)
         .join(","),
@@ -130,7 +133,7 @@ export async function GET(req: Request) {
       targetId: r.targetId,
       ip: r.ip,
       userAgent: r.userAgent,
-      meta: r.meta ?? {},
+      meta: auditMetaForDisplay(r.action, r.meta),
       createdAt: r.createdAt,
     })),
   });

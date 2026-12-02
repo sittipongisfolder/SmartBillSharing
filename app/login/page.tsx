@@ -22,6 +22,7 @@ function LoginContent() {
   const sessionExpired = searchParams.get('sessionExpired') === '1';
   const justRegistered = searchParams.get('registered') === '1';
   const passwordReset = searchParams.get('reset') === '1';
+  const signedOutAfter = searchParams.get('signedOut');
 
   // Only a path inside the app: an address from the link must not send a
   // signed-in person to another site.
@@ -82,6 +83,11 @@ function LoginContent() {
       {sessionExpired ? (
         <p className="note note-warn mb-4">หมดเวลาใช้งานแล้ว กรุณาเข้าสู่ระบบอีกครั้ง</p>
       ) : null}
+      {signedOutAfter === 'password' ? (
+        <p className="note note-warn mb-4">เปลี่ยนรหัสผ่านแล้ว แต่เครื่องนี้ถูกออกจากระบบด้วย กรุณาเข้าสู่ระบบด้วยรหัสผ่านใหม่</p>
+      ) : signedOutAfter === 'sessions' ? (
+        <p className="note note-warn mb-4">ออกจากระบบที่อุปกรณ์อื่นแล้ว แต่เครื่องนี้ถูกออกจากระบบด้วย กรุณาเข้าสู่ระบบอีกครั้ง</p>
+      ) : null}
       {justRegistered ? <p className="note note-ok mb-4">สมัครสมาชิกแล้ว เข้าสู่ระบบได้เลย</p> : null}
       {passwordReset ? (
         <p className="note note-ok mb-4">ตั้งรหัสผ่านใหม่แล้ว เข้าสู่ระบบด้วยรหัสผ่านใหม่ได้เลย</p>
@@ -96,7 +102,10 @@ function LoginContent() {
           inputMode="email"
           required
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => {
+            setEmail(e.target.value);
+            setError('');
+          }}
         />
 
         <div>
@@ -106,7 +115,10 @@ function LoginContent() {
             autoComplete="current-password"
             required
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              setError('');
+            }}
           />
           <p className="mt-2 text-right">
             <Link href="/forgot-password" className="text-sm font-semibold text-ink-soft underline underline-offset-4">

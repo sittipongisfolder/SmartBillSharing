@@ -5,14 +5,10 @@ import User from "@/models/user";
 import Bill from "@/models/bill";
 import { isAdminUser, requireAdmin } from "@/lib/adminAuth";
 import { escapeRegex } from "@/lib/validation";
+import { toInt } from "@/lib/adminQuery";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const toInt = (v: string | null, fallback: number) => {
-  const n = Number(v);
-  return Number.isFinite(n) ? Math.trunc(n) : fallback;
-};
 
 /** Accounts, a page at a time: search by name or email, filter by role or state. */
 export async function GET(req: Request) {

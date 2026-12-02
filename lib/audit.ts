@@ -1,24 +1,12 @@
 import { headers } from "next/headers";
 import { connectMongoDB } from "@/lib/mongodb";
 import AuditLog, { type AuditAction, type AuditTargetType } from "@/models/auditLog";
+import { scrubAuditMeta } from "@/lib/auditMeta";
 
 export type AuditActor =
   | { kind: "user"; id: string; email?: string | null }
   | { kind: "guest"; id: string }
   | { kind: "system" };
-
-/** Words that must never reach the trail, whatever a caller puts in `meta`. */
-const SECRET_KEYS = /pass(word)?|token|secret|key|code|otp/i;
-
-function scrub(meta: Record<string, unknown> | undefined): Record<string, unknown> {
-  if (!meta) return {};
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(meta)) {
-    if (SECRET_KEYS.test(k)) continue;
-    out[k] = typeof v === "string" ? v.slice(0, 300) : v;
-  }
-  return out;
-}
 
 async function requestOrigin(): Promise<{ ip: string | null; userAgent: string | null }> {
   try {
@@ -55,7 +43,7 @@ export async function recordAudit(input: {
       action: input.action,
       targetType: input.targetType,
       targetId: input.targetId ?? null,
-      meta: scrub(input.meta),
+      meta: scrubAuditMeta(input.meta),
       ip,
       userAgent,
     });

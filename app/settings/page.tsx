@@ -1,13 +1,14 @@
 'use client';
 
 import Image from 'next/image';
-import { Suspense, useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { useSession } from 'next-auth/react';
+import { signOut, useSession } from 'next-auth/react';
 import QRCode from 'qrcode';
 import { ClipboardDocumentIcon } from '@heroicons/react/24/outline';
 import BankPicker from '@/components/BankPicker';
-import { PageHeader, PasswordField, Spinner, TextField } from '@/components/ui/Bits';
+import { Avatar, PasswordField, Spinner, TextField } from '@/components/ui/Bits';
+import AccountChecklist, { announceAccountChanged } from '@/components/AccountChecklist';
 import { useFeedback } from '@/components/ui/Feedback';
 import { api, errorText } from '@/lib/client/api';
 import { formatThaiDateTime } from '@/lib/dates';
@@ -73,6 +74,7 @@ function ProfileSection() {
         json: { name: name.trim(), bank, bankAccountNumber: account, promptPayPhone: promptPay },
       });
       toast.ok('บันทึกข้อมูลแล้ว');
+      announceAccountChanged();
       void update();
     } catch (err) {
       toast.error(errorText(err));
@@ -91,7 +93,16 @@ function ProfileSection() {
 
   return (
     <form onSubmit={save} className="space-y-4" noValidate>
-      <TextField label="ชื่อที่เพื่อนเห็น" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} error={errors.name} />
+      <TextField
+        label="ชื่อที่เพื่อนเห็น"
+        value={name}
+        maxLength={60}
+        onChange={(e) => {
+          setName(e.target.value);
+          setErrors((prev) => ({ ...prev, name: undefined }));
+        }}
+        error={errors.name}
+      />
       <TextField label="อีเมล" value={email} disabled hint="เปลี่ยนอีเมลไม่ได้ ใช้สำหรับเข้าสู่ระบบและรับลิงก์ตั้งรหัสผ่าน" />
       <div className="grid gap-4 sm:grid-cols-2">
         <BankPicker value={bank} onChange={setBank} />
@@ -99,7 +110,10 @@ function ProfileSection() {
           label="เลขที่บัญชี"
           inputMode="numeric"
           value={account}
-          onChange={(e) => setAccount(onlyDigits(e.target.value).slice(0, 12))}
+          onChange={(e) => {
+            setAccount(onlyDigits(e.target.value).slice(0, 12));
+            setErrors((prev) => ({ ...prev, account: undefined }));
+          }}
           error={errors.account}
         />
       </div>
@@ -108,7 +122,10 @@ function ProfileSection() {
         type="tel"
         inputMode="numeric"
         value={promptPay}
-        onChange={(e) => setPromptPay(onlyDigits(e.target.value).slice(0, 10))}
+        onChange={(e) => {
+          setPromptPay(onlyDigits(e.target.value).slice(0, 10));
+          setErrors((prev) => ({ ...prev, promptPay: undefined }));
+        }}
         error={errors.promptPay}
         hint="ถ้าใส่ หน้าจ่ายเงินจะมี QR พร้อมเพย์ให้เพื่อนสแกนจ่ายคุณ ลบออกได้โดยเว้นว่างแล้วบันทึก"
       />
@@ -147,7 +164,7 @@ function PasswordSection() {
         json: { currentPassword: current, newPassword: next },
       });
       // Other sessions are signed out; this one stays by showing the one-time key.
-      await update({ passwordChangeKey: result.keepSessionKey });
+      if (!(await keepThisSession(update, result.keepSessionKey, 'password'))) return;
       toast.ok('เปลี่ยนรหัสผ่านแล้ว ที่อื่นที่เข้าสู่ระบบไว้ (อุปกรณ์หรือหน้าต่างอื่น) จะถูกออกจากระบบ');
       setCurrent('');
       setNext('');
@@ -161,13 +178,24 @@ function PasswordSection() {
 
   return (
     <form onSubmit={save} className="space-y-4 sm:max-w-sm" noValidate>
-      <PasswordField label="รหัสผ่านปัจจุบัน" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
+      <PasswordField
+        label="รหัสผ่านปัจจุบัน"
+        autoComplete="current-password"
+        value={current}
+        onChange={(e) => {
+          setCurrent(e.target.value);
+          setFormError('');
+        }}
+      />
       <PasswordField
         label="รหัสผ่านใหม่"
         autoComplete="new-password"
         maxLength={72}
         value={next}
-        onChange={(e) => setNext(e.target.value)}
+        onChange={(e) => {
+          setNext(e.target.value);
+          setErrors((prev) => ({ ...prev, next: undefined }));
+        }}
         error={errors.next}
         hint="อย่างน้อย 8 ตัว มีทั้งตัวอักษรและตัวเลข"
       />
@@ -176,7 +204,10 @@ function PasswordSection() {
         autoComplete="new-password"
         maxLength={72}
         value={confirm}
-        onChange={(e) => setConfirm(e.target.value)}
+        onChange={(e) => {
+          setConfirm(e.target.value);
+          setErrors((prev) => ({ ...prev, confirm: undefined }));
+        }}
         error={errors.confirm}
       />
       {formError ? (
@@ -201,11 +232,15 @@ function NotificationsSection() {
   const [qr, setQr] = useState<string | null>(null);
   const [daily, setDaily] = useState<boolean | null>(null);
   const [savingDaily, setSavingDaily] = useState(false);
+  const lastLinked = useRef<boolean | null>(null);
 
   const loadStatus = useCallback(async () => {
     try {
       const data = await api<{ linked: boolean; linkedAt: string | null }>('/api/line/status');
       setStatus({ linked: data.linked, linkedAt: data.linkedAt ?? null });
+      // The checklist reads LINE too: tell it when the link changed here.
+      if (lastLinked.current !== null && lastLinked.current !== data.linked) announceAccountChanged();
+      lastLinked.current = data.linked;
       if (data.linked) setCode(null);
     } catch {
       setStatus({ linked: false, linkedAt: null });
@@ -367,29 +402,186 @@ function NotificationsSection() {
   );
 }
 
+const SECTIONS = [
+  { id: 'profile', title: 'บัญชีรับเงิน' },
+  { id: 'notifications', title: 'การแจ้งเตือน' },
+  { id: 'security', title: 'ความปลอดภัย' },
+];
+
+function IdentityCard() {
+  const { data: session } = useSession();
+  const name = session?.user?.name ?? '';
+  return (
+    <div className="flex items-center gap-4">
+      <Avatar name={name} size="lg" />
+      <div className="min-w-0">
+        <p className="truncate font-display text-xl font-bold text-ink">{name}</p>
+        <p className="truncate text-ink-soft">{session?.user?.email}</p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Hands the one-time key to the session so this tab stays signed in. When the
+ * session did not survive (the key was refused, or another tab refreshed the
+ * session first), the person is told and sent to sign in again rather than
+ * shown a success that is not true.
+ */
+async function keepThisSession(
+  update: ReturnType<typeof useSession>['update'],
+  key: string | undefined,
+  after: 'password' | 'sessions',
+): Promise<boolean> {
+  // update() answers undefined without asking the server while another
+  // update() is still running (a profile save just before): wait and ask again.
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const next = await update({ passwordChangeKey: key }).catch(() => null);
+    if (next === undefined) {
+      await new Promise((r) => window.setTimeout(r, 300));
+      continue;
+    }
+    if (next?.user) return true;
+    break;
+  }
+  await signOut({ callbackUrl: `/login?signedOut=${after}` });
+  return false;
+}
+
+/** Sign out every other device, keeping this one. Asks for the password first. */
+function SessionsBlock() {
+  const { toast } = useFeedback();
+  const { update } = useSession();
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    if (!password) {
+      setError('กรุณากรอกรหัสผ่านปัจจุบัน');
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await api<{ keepSessionKey?: string }>('/api/account/sessions', {
+        method: 'POST',
+        json: { currentPassword: password },
+      });
+      if (!(await keepThisSession(update, result.keepSessionKey, 'sessions'))) return;
+      toast.ok('ออกจากระบบที่อุปกรณ์อื่นทั้งหมดแล้ว');
+      setPassword('');
+      setOpen(false);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-6 border-t border-line-soft pt-5">
+      <h3 className="font-display font-semibold text-ink">อุปกรณ์ที่เข้าสู่ระบบ</h3>
+      <p className="mt-1 text-ink-soft">ลืมออกจากระบบที่เครื่องอื่น หรือสงสัยว่ามีคนใช้บัญชีของคุณ ให้ออกจากระบบที่อื่นทั้งหมด เครื่องนี้ยังเข้าสู่ระบบอยู่</p>
+      {open ? (
+        <form onSubmit={submit} className="mt-3 space-y-3 sm:max-w-sm" noValidate>
+          <PasswordField
+            label="รหัสผ่านปัจจุบัน"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              setError('');
+            }}
+            error={error || undefined}
+          />
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              {busy ? 'กำลังออกจากระบบที่อื่น…' : 'ออกจากระบบที่อื่น'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-quiet"
+              onClick={() => {
+                setOpen(false);
+                setPassword('');
+                setError('');
+              }}
+            >
+              ยกเลิก
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button type="button" className="btn btn-quiet mt-3" onClick={() => setOpen(true)}>
+          ออกจากระบบทุกอุปกรณ์อื่น
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Kept apart from everything else on the page, as a way out rather than a setting. */
+function SignOutBlock() {
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-line px-4 py-3">
+      <p className="text-ink-soft">ออกจากระบบที่เครื่องนี้</p>
+      <button type="button" className="btn btn-danger btn-sm" onClick={() => signOut({ callbackUrl: '/login' })}>
+        ออกจากระบบ
+      </button>
+    </div>
+  );
+}
+
 function SettingsPageInner() {
   const searchParams = useSearchParams();
   const tab = searchParams.get('tab');
 
   useEffect(() => {
-    if (tab === 'notifications' || tab === 'password') {
-      document.getElementById(tab)?.scrollIntoView({ block: 'start' });
+    const id = tab === 'password' ? 'security' : tab;
+    if (id === 'notifications' || id === 'security' || id === 'profile') {
+      document.getElementById(id)?.scrollIntoView({ block: 'start' });
     }
   }, [tab]);
 
   return (
-    <main className="mx-auto max-w-3xl px-4 pt-6">
-      <PageHeader title="ตั้งค่า" />
-      <div className="space-y-5">
-        <Section id="profile" title="บัญชีและการรับเงิน" lead="เพื่อนจะโอนเงินเข้าบัญชีนี้">
-          <ProfileSection />
-        </Section>
-        <Section id="notifications" title="การแจ้งเตือน">
-          <NotificationsSection />
-        </Section>
-        <Section id="password" title="รหัสผ่าน">
-          <PasswordSection />
-        </Section>
+    <main className="mx-auto max-w-5xl px-4 pt-6">
+      <div className="grid gap-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
+        {/* Wide screens: where each part of the settings is, always in view. */}
+        <nav aria-label="ส่วนของหน้าตั้งค่า" className="hidden lg:block">
+          <div className="sticky top-20 space-y-1">
+            <h1 className="mb-3 text-2xl font-bold text-ink">ตั้งค่า</h1>
+            {SECTIONS.map((sec) => (
+              <a
+                key={sec.id}
+                href={`#${sec.id}`}
+                className="block rounded-lg px-3 py-2 font-display font-semibold text-ink-soft hover:bg-paper hover:text-ink"
+              >
+                {sec.title}
+              </a>
+            ))}
+          </div>
+        </nav>
+
+        <div className="min-w-0 space-y-5">
+          <h1 className="text-2xl font-bold text-ink lg:hidden">ตั้งค่า</h1>
+          <IdentityCard />
+          <AccountChecklist />
+          <Section id="profile" title="บัญชีรับเงิน" lead="เพื่อนจะโอนเงินเข้าบัญชีนี้ และระบบใช้ข้อมูลนี้ตรวจสลิป">
+            <ProfileSection />
+          </Section>
+          <Section id="notifications" title="การแจ้งเตือน">
+            <NotificationsSection />
+          </Section>
+          <Section id="security" title="ความปลอดภัย">
+            <h3 className="mb-3 font-display font-semibold text-ink">เปลี่ยนรหัสผ่าน</h3>
+            <PasswordSection />
+            <SessionsBlock />
+          </Section>
+          <SignOutBlock />
+        </div>
       </div>
     </main>
   );

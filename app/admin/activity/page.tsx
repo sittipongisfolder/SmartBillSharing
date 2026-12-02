@@ -87,7 +87,7 @@ function ActivityInner() {
         </div>
         <div>
           <label className="label" htmlFor="act-actor">
-            ผู้กระทำ
+            ผู้ใช้ที่เกี่ยวข้อง
           </label>
           <input
             id="act-actor"

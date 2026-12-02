@@ -47,6 +47,18 @@
 
   html {
     -webkit-text-size-adjust: 100%;
+    /* No 300 ms wait before a tap counts on a phone. */
+    touch-action: manipulation;
+  }
+
+  /* Anything that can be clicked shows it. */
+  button:not(:disabled),
+  [role="button"],
+  [role="tab"],
+  [role="switch"],
+  summary,
+  label[for] {
+    cursor: pointer;
   }
 
   body {

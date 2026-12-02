@@ -19,7 +19,7 @@ type Overview = {
     openBills: number;
     paidBills: number;
     outstandingAmount: number;
-    outstandingPeople: number;
+    outstandingShares: number;
     attentionLastDay: number;
   };
   days: Array<{ date: string; bills: number; amount: number }>;
@@ -130,7 +130,7 @@ export default function AdminOverviewPage() {
           note={`จ่ายครบ ${n(s.paidBills)} · ฉบับร่าง ${n(s.draftBills)}`}
           href="/admin/bills?status=unpaid"
         />
-        <Figure label="ยอดค้างทั้งระบบ" value={formatAmount(s.outstandingAmount)} note={`${n(s.outstandingPeople)} คนยังไม่จ่าย`} />
+        <Figure label="ยอดค้างทั้งระบบ" value={formatAmount(s.outstandingAmount)} note={`ค้างอยู่ ${n(s.outstandingShares)} รายการ`} />
         <Figure
           label="บัญชีที่ถูกระงับ"
           value={n(s.suspendedUsers)}

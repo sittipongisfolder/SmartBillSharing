@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { PlusIcon } from '@heroicons/react/24/outline';
 import { Avatar, EmptyState, Spinner } from '@/components/ui/Bits';
+import AccountChecklist from '@/components/AccountChecklist';
 import { Leader, Receipt } from '@/components/ui/Receipt';
 import { api } from '@/lib/client/api';
 import { participantName, viewBill, type ApiBill, type BillForViewer, ownerName } from '@/lib/client/billView';
@@ -128,6 +129,7 @@ export default function Dashboard() {
         </section>
 
         <div className="space-y-6">
+          <AccountChecklist />
           {failed ? (
             <div className="note note-error">
               โหลดบิลไม่สำเร็จ{' '}

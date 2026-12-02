@@ -29,6 +29,8 @@ export default function RegisterPage() {
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const clearError = (key: keyof Errors) => setErrors((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
+
   const validate = (): Errors => {
     const e: Errors = {};
     if (!username.trim()) e.username = 'กรุณากรอกชื่อที่เพื่อนจะเห็น';
@@ -89,7 +91,10 @@ export default function RegisterPage() {
           autoComplete="nickname"
           maxLength={30}
           value={username}
-          onChange={(e) => setUsername(e.target.value)}
+          onChange={(e) => {
+            setUsername(e.target.value);
+            clearError('username');
+          }}
           error={errors.username}
         />
         <TextField
@@ -99,7 +104,10 @@ export default function RegisterPage() {
           autoComplete="email"
           maxLength={254}
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => {
+            setEmail(e.target.value);
+            clearError('email');
+          }}
           error={errors.email}
           hint="ใช้รับลิงก์ตั้งรหัสผ่านใหม่ กรุณาใช้อีเมลที่เปิดอ่านได้จริง"
         />
@@ -108,7 +116,10 @@ export default function RegisterPage() {
           autoComplete="new-password"
           maxLength={72}
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          onChange={(e) => {
+            setPassword(e.target.value);
+            clearError('password');
+          }}
           error={errors.password}
           hint="อย่างน้อย 8 ตัว มีทั้งตัวอักษรและตัวเลข"
         />
@@ -117,19 +128,32 @@ export default function RegisterPage() {
           autoComplete="new-password"
           maxLength={72}
           value={confirm}
-          onChange={(e) => setConfirm(e.target.value)}
+          onChange={(e) => {
+            setConfirm(e.target.value);
+            clearError('confirm');
+          }}
           error={errors.confirm}
         />
 
         <fieldset className="space-y-4 border-t border-line pt-4">
           <legend className="mb-1 font-display font-semibold text-ink">บัญชีรับเงิน</legend>
-          <BankPicker value={bank} onChange={setBank} error={errors.bank} />
+          <BankPicker
+            value={bank}
+            onChange={(value) => {
+              setBank(value);
+              clearError('bank');
+            }}
+            error={errors.bank}
+          />
           <TextField
             label="เลขที่บัญชี"
             inputMode="numeric"
             autoComplete="off"
             value={account}
-            onChange={(e) => setAccount(onlyDigits(e.target.value).slice(0, 12))}
+            onChange={(e) => {
+            setAccount(onlyDigits(e.target.value).slice(0, 12));
+            clearError('account');
+          }}
             error={errors.account}
             hint="ตัวเลขอย่างเดียว ไม่ต้องใส่ขีด"
           />
@@ -139,7 +163,10 @@ export default function RegisterPage() {
             inputMode="numeric"
             autoComplete="tel-national"
             value={promptPay}
-            onChange={(e) => setPromptPay(onlyDigits(e.target.value).slice(0, 10))}
+            onChange={(e) => {
+            setPromptPay(onlyDigits(e.target.value).slice(0, 10));
+            clearError('promptPay');
+          }}
             error={errors.promptPay}
             hint="ถ้าใส่ เพื่อนจะสแกน QR จ่ายให้คุณได้ทันที"
           />

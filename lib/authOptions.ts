@@ -6,6 +6,7 @@ import User from "@/models/user";
 import { RATE_LIMITS, clearRateLimit, clientIp, consumeRateLimit, isRateLimited } from "@/lib/rateLimit";
 import { hashToken } from "@/lib/tokens";
 import { recordAudit } from "@/lib/audit";
+import { maskTypedEmail } from "@/lib/auditMeta";
 
 /** Shown by the login page when a caller has to wait before trying again. */
 export const TOO_MANY_LOGIN_ATTEMPTS = "TooManyAttempts";
@@ -79,13 +80,17 @@ export const authOptions: NextAuthOptions = {
           throw new Error(TOO_MANY_LOGIN_ATTEMPTS);
         }
 
-        const failed = async (reason: string) => {
+        // A wrong password is recorded against the account it was for; an
+        // address that matches no account is kept only in part (it may be a
+        // password typed into the wrong field).
+        const failed = async (reason: "no account" | "wrong password", userId?: string) => {
           await consumeRateLimit(ipKey, RATE_LIMITS.loginPerIp);
           await recordAudit({
             actor: { kind: "system" },
             action: "LOGIN_FAILED",
             targetType: "user",
-            meta: { email, reason },
+            targetId: userId ?? null,
+            meta: { email: userId ? email : maskTypedEmail(email), reason },
           });
           return null;
         };
@@ -97,7 +102,7 @@ export const authOptions: NextAuthOptions = {
           if (!user) return failed("no account");
 
           const isMatch = await bcrypt.compare(password, user.password);
-          if (!isMatch) return failed("wrong password");
+          if (!isMatch) return failed("wrong password", user._id.toString());
 
           // A suspended account is refused even with the right password, and
           // that does not count as a guess.

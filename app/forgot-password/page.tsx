@@ -15,6 +15,10 @@ export default function ForgotPasswordPage() {
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (loading) return;
+    if (!email.trim()) {
+      setError('กรุณากรอกอีเมลที่ใช้สมัคร');
+      return;
+    }
     setError('');
     setLoading(true);
     try {
@@ -61,14 +65,17 @@ export default function ForgotPasswordPage() {
           autoComplete="email"
           required
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => {
+            setEmail(e.target.value);
+            setError('');
+          }}
         />
         {error ? (
           <p className="note note-error" role="alert">
             {error}
           </p>
         ) : null}
-        <button type="submit" className="btn btn-primary btn-block" disabled={loading || !email.trim()}>
+        <button type="submit" className="btn btn-primary btn-block" disabled={loading}>
           {loading ? 'กำลังส่ง…' : 'ส่งลิงก์ตั้งรหัสผ่านใหม่'}
         </button>
       </form>

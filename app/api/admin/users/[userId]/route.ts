@@ -8,7 +8,8 @@ import { isAdminUser, requireAdmin } from "@/lib/adminAuth";
 import { recordAudit } from "@/lib/audit";
 import { isObjectIdString } from "@/lib/validation";
 import { buildPasswordResetUrl, createPasswordResetToken } from "@/lib/passwordReset";
-import { sendPasswordResetEmail } from "@/lib/mailer";
+import { isEmailConfigured, sendPasswordResetEmail } from "@/lib/mailer";
+import { auditMetaForDisplay } from "@/lib/auditMeta";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -114,7 +115,7 @@ export async function GET(_req: Request, ctx: RouteContext) {
       targetType: r.targetType,
       targetId: r.targetId,
       ip: r.ip,
-      meta: r.meta ?? {},
+      meta: auditMetaForDisplay(r.action, r.meta),
       createdAt: r.createdAt,
     })),
   });
@@ -160,7 +161,7 @@ export async function PATCH(req: Request, ctx: RouteContext) {
     const role = body.role === "admin" ? "admin" : "user";
     if (isSelf) return NextResponse.json({ ok: false, error: "เปลี่ยนสิทธิ์ของตัวเองไม่ได้" }, { status: 409 });
     if (role === "user" && user.role === "admin" && (await otherAdmins()) === 0) {
-      return NextResponse.json({ ok: false, error: "ต้องมีผู้ดูแลระบบอย่างน้อย 1 คน" }, { status: 409 });
+      return NextResponse.json({ ok: false, error: "ต้องมีผู้ดูแลระบบที่ใช้งานได้อย่างน้อย 1 คน" }, { status: 409 });
     }
     if ((user.role === "admin" ? "admin" : "user") === role) return NextResponse.json({ ok: true });
     await User.updateOne({ _id: userId }, { $set: { role } });
@@ -175,8 +176,10 @@ export async function PATCH(req: Request, ctx: RouteContext) {
     }
     if (user.disabledAt) return NextResponse.json({ ok: true });
     // The session check reads disabledAt on every request, so this signs the
-    // account out everywhere at once.
-    await User.updateOne({ _id: userId }, { $set: { disabledAt: new Date(), passwordChangeKeyHash: null } });
+    // account out everywhere at once. sessionsRevokedAt is set too, so a
+    // session that made no request while suspended stays ended after a restore.
+    const now = new Date();
+    await User.updateOne({ _id: userId }, { $set: { disabledAt: now, sessionsRevokedAt: now, passwordChangeKeyHash: null } });
     const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 200) : "";
     await recordAudit({ actor, action: "ADMIN_USER_SUSPENDED", ...target, meta: { name: user.name, reason } });
     return NextResponse.json({ ok: true });
@@ -197,16 +200,23 @@ export async function PATCH(req: Request, ctx: RouteContext) {
   }
 
   if (action === "send-reset-link") {
+    const noEmail = () => NextResponse.json({ ok: false, error: "ยังไม่ได้ตั้งค่าการส่งอีเมล จึงส่งลิงก์ไม่ได้" }, { status: 503 });
+    // Checked before a token is written, so this refusal leaves the user's own
+    // pending link alone. A send that fails later has already replaced that
+    // link, and the new one is cleared so no unsent link stays usable.
+    if (!isEmailConfigured()) return noEmail();
     const { rawToken, hashedToken, expiresAt } = createPasswordResetToken();
     await User.updateOne({ _id: userId }, { $set: { resetPasswordToken: hashedToken, resetPasswordExpiresAt: expiresAt } });
+    const clearToken = () => User.updateOne({ _id: userId }, { $set: { resetPasswordToken: null, resetPasswordExpiresAt: null } });
     try {
       const result = await sendPasswordResetEmail({ to: user.email, name: user.name, resetUrl: buildPasswordResetUrl(rawToken) });
       if (!result.delivered) {
-        return NextResponse.json({ ok: false, error: "ยังไม่ได้ตั้งค่าการส่งอีเมล จึงส่งลิงก์ไม่ได้" }, { status: 503 });
+        await clearToken();
+        return noEmail();
       }
     } catch (error) {
       console.error("Admin reset link failed:", error);
-      await User.updateOne({ _id: userId }, { $set: { resetPasswordToken: null, resetPasswordExpiresAt: null } });
+      await clearToken();
       return NextResponse.json({ ok: false, error: "ส่งอีเมลไม่สำเร็จ กรุณาลองอีกครั้ง" }, { status: 502 });
     }
     await recordAudit({ actor, action: "ADMIN_RESET_LINK_SENT", ...target, meta: { name: user.name } });

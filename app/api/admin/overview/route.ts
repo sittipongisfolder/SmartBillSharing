@@ -4,24 +4,20 @@ import User from "@/models/user";
 import Bill from "@/models/bill";
 import AuditLog from "@/models/auditLog";
 import { isAdminUser, requireAdmin } from "@/lib/adminAuth";
+import { bangkokStartOfDay } from "@/lib/adminQuery";
+import { auditMetaForDisplay } from "@/lib/auditMeta";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** Midnight in Bangkok (UTC+7), today. */
-function bangkokToday(): Date {
-  const now = new Date(Date.now() + 7 * 60 * 60 * 1000);
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - 7 * 60 * 60 * 1000);
-}
-
 export async function GET() {
   const admin = await requireAdmin();
   if (!isAdminUser(admin)) return admin;
 
   await connectMongoDB();
-  const today = bangkokToday();
+  const today = bangkokStartOfDay();
   const weekAgo = new Date(Date.now() - 7 * DAY);
   const fortnight = new Date(today.getTime() - 13 * DAY);
 
@@ -52,7 +48,7 @@ export async function GET() {
     Bill.countDocuments({ ...published, billStatus: { $in: ["unpaid", "pending"] } }),
     Bill.countDocuments({ ...published, billStatus: "paid" }),
     // What participants still owe their bill owners, across published bills.
-    Bill.aggregate<{ amount: number; people: number }>([
+    Bill.aggregate<{ amount: number; shares: number }>([
       { $match: published },
       { $unwind: "$participants" },
       {
@@ -61,7 +57,7 @@ export async function GET() {
           $expr: { $ne: ["$participants.userId", "$createdBy"] },
         },
       },
-      { $group: { _id: null, amount: { $sum: "$participants.amount" }, people: { $sum: 1 } } },
+      { $group: { _id: null, amount: { $sum: "$participants.amount" }, shares: { $sum: 1 } } },
     ]),
     Bill.aggregate<{ _id: string; bills: number; amount: number }>([
       { $match: { ...published, createdAt: { $gte: fortnight } } },
@@ -102,7 +98,7 @@ export async function GET() {
       openBills,
       paidBills,
       outstandingAmount: Math.round((outstanding[0]?.amount ?? 0) * 100) / 100,
-      outstandingPeople: outstanding[0]?.people ?? 0,
+      outstandingShares: outstanding[0]?.shares ?? 0,
       attentionLastDay: attention,
     },
     days,
@@ -113,7 +109,7 @@ export async function GET() {
       actorEmail: r.actorEmail,
       targetType: r.targetType,
       targetId: r.targetId,
-      meta: r.meta ?? {},
+      meta: auditMetaForDisplay(r.action, r.meta),
       createdAt: r.createdAt,
     })),
   });

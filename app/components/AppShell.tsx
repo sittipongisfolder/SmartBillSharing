@@ -73,16 +73,22 @@ function UserMenu({ name, isAdmin }: { name: string; isAdmin: boolean }) {
           <p className="truncate font-display font-semibold text-ink">{name}</p>
           {isAdmin ? <p className="text-sm text-ink-soft">ผู้ดูแลระบบ</p> : null}
         </div>
-        {!isAdmin ? (
-          <MenuItem>
-            <Link
-              href="/settings"
-              className="flex min-h-11 items-center gap-2 rounded-lg px-3 text-ink data-[focus]:bg-table"
-            >
-              <Cog6ToothIcon className="h-5 w-5 text-ink-soft" aria-hidden="true" />
-              ตั้งค่าบัญชี
-            </Link>
-          </MenuItem>
+        {/* An admin has no main menu, so their own settings and the admin pages are reached here. */}
+        {isAdmin ? (
+          <>
+            <MenuItem>
+              <Link href="/admin" className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-ink data-[focus]:bg-table">
+                <HomeIcon className="h-5 w-5" aria-hidden="true" />
+                หน้าผู้ดูแลระบบ
+              </Link>
+            </MenuItem>
+            <MenuItem>
+              <Link href="/settings" className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-ink data-[focus]:bg-table">
+                <Cog6ToothIcon className="h-5 w-5" aria-hidden="true" />
+                ตั้งค่าบัญชีของฉัน
+              </Link>
+            </MenuItem>
+          </>
         ) : null}
         <MenuItem>
           <button
@@ -173,14 +179,16 @@ export default function AppShell({ children }: { children: ReactNode }) {
               if (!item) {
                 const active = pathname.startsWith('/open-bill');
                 return (
-                  <li key="new" className="grid place-items-center">
+                  <li key="new">
                     <Link
                       href="/open-bill"
                       aria-current={active ? 'page' : undefined}
-                      className="-mt-4 grid h-14 w-14 place-items-center rounded-full bg-saffron text-ink shadow-md ring-4 ring-paper"
+                      className="flex min-h-14 flex-col items-center justify-end gap-0.5 pb-1.5 text-xs font-semibold text-ink"
                     >
-                      <PlusIcon className="h-7 w-7" aria-hidden="true" />
-                      <span className="sr-only">สร้างบิล</span>
+                      <span className="-mt-5 grid h-12 w-12 place-items-center rounded-full bg-saffron shadow-md ring-4 ring-paper">
+                        <PlusIcon className="h-7 w-7" aria-hidden="true" />
+                      </span>
+                      สร้างบิล
                     </Link>
                   </li>
                 );

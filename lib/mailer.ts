@@ -32,6 +32,11 @@ function getSmtpConfig() {
   };
 }
 
+/** Whether email can be sent at all, so a caller can refuse before writing a token. */
+export function isEmailConfigured(): boolean {
+  return getSmtpConfig() !== null;
+}
+
 async function sendMail(options: MailOptions) {
   const smtpConfig = getSmtpConfig();
 

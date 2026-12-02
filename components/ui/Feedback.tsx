@@ -63,12 +63,15 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   const push = useCallback(
     (kind: ToastKind, text: string) => {
       const id = nextId.current++;
-      // At most three on screen: the oldest gives way.
+      // At most three on screen: the oldest gives way. Good news goes away by
+      // itself; an error stays until the person closes it, so it is not missed.
       setToasts((prev) => [...prev.slice(-2), { id, kind, text }]);
-      timers.current.set(
-        id,
-        setTimeout(() => dismiss(id), TOAST_MS),
-      );
+      if (kind === "ok") {
+        timers.current.set(
+          id,
+          setTimeout(() => dismiss(id), TOAST_MS),
+        );
+      }
     },
     [dismiss],
   );

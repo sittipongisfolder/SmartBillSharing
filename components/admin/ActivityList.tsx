@@ -23,6 +23,8 @@ function actorText(row: ActivityRow): string {
   return row.actorEmail || 'ผู้ใช้';
 }
 
+const roleText = (role: string) => (role === 'admin' ? 'ผู้ดูแลระบบ' : role === 'user' ? 'ผู้ใช้ทั่วไป' : role);
+
 /** One line of detail from what the row recorded, in plain words. */
 function detailText(row: ActivityRow): string {
   const m = row.meta ?? {};
@@ -41,7 +43,7 @@ function detailText(row: ActivityRow): string {
     };
     parts.push(reasons[m.reason] ?? m.reason);
   }
-  if (typeof m.from === 'string' && typeof m.to === 'string') parts.push(`${m.from} → ${m.to}`);
+  if (typeof m.from === 'string' && typeof m.to === 'string') parts.push(`${roleText(m.from)} → ${roleText(m.to)}`);
   if (row.action === 'SLIP_REJECTED') {
     if (m.receiverMatched === false) parts.push('บัญชีผู้รับไม่ตรง');
     else if (m.amountMatched === false) parts.push('ยอดไม่พอ');
@@ -76,7 +78,7 @@ export default function ActivityList({ rows, compact = false }: { rows: Activity
               aria-hidden="true"
             />
             <div className="min-w-0 flex-1">
-              <p className="text-ink">
+              <p className="break-words text-ink">
                 <span className={`font-semibold ${attention ? 'text-owe' : ''}`}>{auditActionLabel(row.action)}</span>
                 {detail ? <span className="text-ink-soft"> · {detail}</span> : null}
               </p>
