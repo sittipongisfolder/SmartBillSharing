@@ -18,6 +18,10 @@ export type RateLimitRule = { limit: number; windowSeconds: number };
 export const RATE_LIMITS = {
   loginPerEmail: { limit: 10, windowSeconds: 15 * 60 },
   loginPerIp: { limit: 40, windowSeconds: 15 * 60 },
+  /** One audit row per refused account per window (see loginBlockedAudit). */
+  loginBlockedAuditPerEmail: { limit: 1, windowSeconds: 15 * 60 },
+  /** One audit row per refused address per window, whatever accounts it tried. */
+  loginBlockedAuditPerIp: { limit: 1, windowSeconds: 15 * 60 },
   registerPerIp: { limit: 20, windowSeconds: 60 * 60 },
   forgotPasswordPerEmail: { limit: 3, windowSeconds: 60 * 60 },
   forgotPasswordPerIp: { limit: 10, windowSeconds: 60 * 60 },

@@ -83,6 +83,18 @@ export function auditActionLabel(action: string): string {
   return (AUDIT_ACTION_LABELS as Record<string, string>)[action] ?? action;
 }
 
+const AUDIT_REASON_LABELS: Record<string, string> = {
+  "wrong password": "รหัสผ่านผิด",
+  "no account": "ไม่มีบัญชีนี้",
+  suspended: "บัญชีถูกระงับ",
+  "too many tries": "ลองเข้าสู่ระบบบ่อยเกินไป",
+};
+
+/** A recorded reason in Thai; a reason not listed is shown as stored. */
+export function auditReasonLabel(reason: string): string {
+  return AUDIT_REASON_LABELS[reason] ?? reason;
+}
+
 /** Actions an admin should look at: shown in a warning colour. */
 export const AUDIT_ATTENTION = new Set<string>([
   "LOGIN_FAILED",

@@ -7,6 +7,7 @@ import User from "@/models/user";
 import { replyText, verifyLineSignature } from "@/lib/line";
 import { RATE_LIMITS, clearRateLimit, consumeRateLimit, minutesText } from "@/lib/rateLimit";
 import { recordAudit } from "@/lib/audit";
+import { asLineString } from "@/lib/lineEvent";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -86,12 +87,13 @@ export async function POST(request: Request) {
       const e = ev as LineEventMessageText;
       if (e.message?.type !== "text") continue;
 
-      const lineUserId = e.source?.userId;
+      const lineUserId = asLineString(e.source?.userId);
       if (!lineUserId) continue;
 
-      const code = parseLinkCommand(e.message.text);
+      const text = asLineString(e.message.text) ?? "";
+      const code = parseLinkCommand(text);
       if (!code) {
-        const t = e.message.text.trim().toLowerCase();
+        const t = text.trim().toLowerCase();
         if (t === "help" || t === "ช่วยเหลือ" || t === "เชื่อมบัญชี") {
           await replyText(e.replyToken, "พิมพ์: LINK 123456 (เอารหัสจากหน้าเว็บ Settings)");
         }

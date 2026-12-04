@@ -12,6 +12,11 @@
     "test:watch": "vitest",
     "ci:local": "node scripts/ci-local.mjs"
   },
+  "config": {
+    "mongodbMemoryServer": {
+      "disablePostinstall": "1"
+    }
+  },
   "dependencies": {
     "@headlessui/react": "^2.2.9",
     "@heroicons/react": "^2.2.0",
@@ -47,6 +52,7 @@
     "autoprefixer": "^10.4.21",
     "eslint": "^9",
     "eslint-config-next": "15.3.2",
+    "mongodb-memory-server": "^11.4.0",
     "postcss": "^8.5.5",
     "tailwindcss": "^4.1.9",
     "typescript": "^5",

@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/authOptions";
 import { RATE_LIMITS, consumeRateLimit, minutesText } from "@/lib/rateLimit";
 import { keepLineTotal } from "@/lib/ocrItems";
+import { htmlToText } from "@/lib/htmlToText";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -109,24 +110,6 @@ function compactForCompare(value: string) {
 function positiveNumberOrNull(v: unknown) {
   const n = toNumber(v, Number.NaN);
   return Number.isFinite(n) && n > 0 ? round2(n) : null;
-}
-
-function htmlToText(input: string) {
-  const s = input || "";
-  if (!s) return s;
-
-  return s
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|tr|li|h\d)>/gi, "\n")
-    .replace(/<\/t[dh]>/gi, "\t")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
 }
 
 function stripMarkdownTableToPlainLines(text: string): string {
