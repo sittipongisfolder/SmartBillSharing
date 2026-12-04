@@ -1,8 +1,7 @@
 import GuestAccessLink from "@/models/guestAccessLink";
 import { generateToken, hashToken } from "@/lib/tokens";
+import { ACCESS_LINK_LIFETIME_MS } from "@/lib/inviteExpiry";
 
-/** How long a guest's own link to the bill works. */
-export const ACCESS_LINK_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 /** A guest may open the invite on a few devices; older links stop working. */
 const MAX_ACTIVE_ACCESS_LINKS = 5;
 

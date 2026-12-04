@@ -7,11 +7,12 @@ import Bill from "@/models/bill";
 import { idOf } from "@/lib/billAccess";
 import { splitEqually } from "@/lib/money";
 import { RATE_LIMITS, clientIp, consumeRateLimit, minutesText } from "@/lib/rateLimit";
-import { getInviteIdFromPublicToken, hashToken } from "@/lib/tokens";
-import { ACCESS_LINK_LIFETIME_MS, issueAccessLink } from "@/lib/guestAccess";
+import { issueAccessLink } from "@/lib/guestAccess";
 import { isString } from "@/lib/typeGuards";
 import { isObjectIdString } from "@/lib/validation";
 import { recordAudit } from "@/lib/audit";
+import { findUsableInvite } from "@/lib/inviteLookup";
+import { ACCESS_LINK_LIFETIME_MS } from "@/lib/inviteExpiry";
 
 export const runtime = "nodejs";
 
@@ -70,13 +71,7 @@ export async function POST(req: Request) {
 
     await connectMongoDB();
 
-    const inviteId = getInviteIdFromPublicToken(token);
-    const stillValid = { revoked: false, $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] };
-
-    const invite =
-      inviteId && isObjectIdString(inviteId)
-        ? await Invite.findOne({ _id: inviteId, ...stillValid })
-        : await Invite.findOne({ tokenHash: hashToken(token), ...stillValid });
+    const invite = await findUsableInvite(token);
 
     if (!invite) {
       return NextResponse.json({ error: "ลิงก์เชิญนี้ใช้ไม่ได้หรือหมดอายุแล้ว" }, { status: 404 });

@@ -1,10 +1,8 @@
 import { notFound, redirect } from 'next/navigation';
 import { connectMongoDB } from '@/lib/mongodb';
-import Invite from '@/models/invite';
 import Bill from '@/models/bill';
-import { getInviteIdFromPublicToken, hashToken } from '@/lib/tokens';
 import { issueAccessLink } from '@/lib/guestAccess';
-import { isObjectIdString } from '@/lib/validation';
+import { findUsableInviteLean } from '@/lib/inviteLookup';
 import GuestFrame from '@/app/components/GuestFrame';
 import { Leader, Receipt } from '@/components/ui/Receipt';
 import JoinForm from './JoinForm';
@@ -27,13 +25,7 @@ export default async function InviteJoinPage({ params }: { params: Promise<{ tok
   const { token: rawToken } = await params;
 
   await connectMongoDB();
-  const inviteId = getInviteIdFromPublicToken(rawToken);
-  const stillValid = { revoked: false, $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] };
-
-  const invite =
-    inviteId && isObjectIdString(inviteId)
-      ? await Invite.findOne({ _id: inviteId, ...stillValid }).lean()
-      : await Invite.findOne({ tokenHash: hashToken(rawToken), ...stillValid }).lean();
+  const invite = await findUsableInviteLean(rawToken);
 
   if (!invite) {
     return (
