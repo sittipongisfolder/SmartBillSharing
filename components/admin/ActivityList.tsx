@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { AUDIT_ATTENTION, auditActionLabel } from '@/lib/auditLabels';
+import { AUDIT_ATTENTION, auditActionLabel, auditReasonLabel } from '@/lib/auditLabels';
 import { formatThaiDateTime, timeAgo } from '@/lib/dates';
 import { formatAmount } from '@/lib/money';
 
@@ -36,12 +36,7 @@ function detailText(row: ActivityRow): string {
   if (typeof m.total === 'number') parts.push(`${formatAmount(m.total)} บาท`);
   if (typeof m.amount === 'number') parts.push(`${formatAmount(m.amount)} บาท`);
   if (typeof m.reason === 'string' && m.reason) {
-    const reasons: Record<string, string> = {
-      'wrong password': 'รหัสผ่านผิด',
-      'no account': 'ไม่มีบัญชีนี้',
-      suspended: 'บัญชีถูกระงับ',
-    };
-    parts.push(reasons[m.reason] ?? m.reason);
+    parts.push(auditReasonLabel(m.reason));
   }
   if (typeof m.from === 'string' && typeof m.to === 'string') parts.push(`${roleText(m.from)} → ${roleText(m.to)}`);
   if (row.action === 'SLIP_REJECTED') {

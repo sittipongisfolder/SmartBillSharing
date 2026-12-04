@@ -7,6 +7,7 @@ import { RATE_LIMITS, clearRateLimit, clientIp, consumeRateLimit, isRateLimited 
 import { hashToken } from "@/lib/tokens";
 import { recordAudit } from "@/lib/audit";
 import { maskTypedEmail } from "@/lib/auditMeta";
+import { auditLoginRefused } from "@/lib/loginBlockedAudit";
 
 /** Shown by the login page when a caller has to wait before trying again. */
 export const TOO_MANY_LOGIN_ATTEMPTS = "TooManyAttempts";
@@ -67,16 +68,19 @@ export const authOptions: NextAuthOptions = {
         // limit nobody is checked at all until the window ends, so a password
         // cannot be guessed by trying thousands.
         const emailKey = `login:email:${email}`;
-        const ipKey = `login:ip:${clientIp(req?.headers as Record<string, unknown> | undefined)}`;
+        const ip = clientIp(req?.headers as Record<string, unknown> | undefined);
+        const ipKey = `login:ip:${ip}`;
         // Per account, every attempt is counted before the password is checked,
         // so tries sent all at once cannot slip past the limit; a success clears
         // it. Per address only wrong passwords count: many people behind one
         // campus network sign in from the same address.
         if (await isRateLimited(ipKey, RATE_LIMITS.loginPerIp)) {
+          await auditLoginRefused(email, ip);
           throw new Error(TOO_MANY_LOGIN_ATTEMPTS);
         }
         const byEmail = await consumeRateLimit(emailKey, RATE_LIMITS.loginPerEmail);
         if (!byEmail.allowed) {
+          await auditLoginRefused(email);
           throw new Error(TOO_MANY_LOGIN_ATTEMPTS);
         }
 
