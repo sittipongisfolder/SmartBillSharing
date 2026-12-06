@@ -7,6 +7,7 @@ import Bill from '@/models/bill';
 import Notification from '@/models/notification';
 import NotificationSettings from '@/models/notificationSettings';
 import { pushToUserLine } from '@/lib/lineNotify';
+import { canReceiveNotices } from '@/lib/noticeRecipient';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -82,6 +83,7 @@ export async function GET(req: Request) {
   let skippedDisabled = 0;
   let skippedAlreadySentToday = 0;
   let skippedNoUnpaid = 0;
+  let skippedAdmin = 0;
   let skippedAlreadyHasNotification = 0;
   let lineDelivered = 0;
   let lineSkippedNotLinked = 0;
@@ -107,6 +109,12 @@ export async function GET(req: Request) {
     }
 
     const userId = s.userId as mongoose.Types.ObjectId;
+
+    // An Admin gets no summary. Nothing is marked or written for one.
+    if (!(await canReceiveNotices(userId))) {
+      skippedAdmin += 1;
+      continue;
+    }
 
     // bills ที่ user นี้ยัง unpaid
     // Published bills only: nobody owes anything on a draft yet.
@@ -182,7 +190,7 @@ export async function GET(req: Request) {
 
     if (lineResult.ok) {
       lineDelivered += 1;
-    } else if (lineResult.reason === 'not_linked') {
+    } else if (lineResult.reason === 'not_linked' || lineResult.reason === 'not_recipient') {
       lineSkippedNotLinked += 1;
     } else {
       linePushFailed += 1;
@@ -204,6 +212,7 @@ export async function GET(req: Request) {
     skippedDisabled,
     skippedAlreadySentToday,
     skippedNoUnpaid,
+    skippedAdmin,
     skippedAlreadyHasNotification,
     lineDelivered,
     lineSkippedNotLinked,

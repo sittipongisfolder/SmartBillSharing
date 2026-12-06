@@ -6,6 +6,7 @@ import User from '@/models/user';
 import Notification from '@/models/notification';
 import NotificationSettings from '@/models/notificationSettings';
 import { pushToUserLine, pushToUserLineWithImage } from '@/lib/lineNotify';
+import { canReceiveNotices } from '@/lib/noticeRecipient';
 
 type ObjectIdLike = mongoose.Types.ObjectId | string;
 
@@ -156,6 +157,9 @@ async function ensureSettings(userId: mongoose.Types.ObjectId) {
 }
 
 async function isEnabled(userId: mongoose.Types.ObjectId, type: NotificationType): Promise<boolean> {
+  // An Admin gets no notices, and the check comes before ensureSettings so
+  // that no settings row is written for one.
+  if (!(await canReceiveNotices(userId))) return false;
   await ensureSettings(userId);
   return DEFAULT_TYPES.includes(type);
 }
@@ -171,6 +175,8 @@ async function createOnce(args: {
   dedupe?: boolean;
 }): Promise<boolean> {
   const { userId, type, billId, dedupe = true } = args;
+
+  // Every caller has passed isEnabled, which refuses an Admin, before this.
 
   // ✅ กันยิงซ้ำเฉพาะเมื่อ dedupe=true
   if (dedupe && billId) {
