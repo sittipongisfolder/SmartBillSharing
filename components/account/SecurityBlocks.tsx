@@ -5,6 +5,7 @@ import { signOut, useSession } from 'next-auth/react';
 import { PasswordField } from '@/components/ui/Bits';
 import { useFeedback } from '@/components/ui/Feedback';
 import { api, errorText } from '@/lib/client/api';
+import { announceServerEnd } from '@/lib/client/sessionEnd';
 
 const passwordOk = (s: string) => s.length >= 8 && /\p{L}/u.test(s) && /\d/.test(s);
 
@@ -119,6 +120,8 @@ async function keepThisSession(
     if (next?.user) return true;
     break;
   }
+  // The server ended this session: the other windows show "session expired" (#60).
+  announceServerEnd();
   await signOut({ callbackUrl: `/login?signedOut=${after}` });
   return false;
 }

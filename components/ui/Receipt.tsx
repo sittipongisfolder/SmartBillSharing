@@ -85,8 +85,24 @@ export function BillStamp({ status, stage }: { status?: string; stage?: string }
   return <Stamp kind="owe">ยังไม่มีใครจ่าย</Stamp>;
 }
 
-/** The stamp for one person's share. */
-export function ShareStamp({ paid, fresh = false }: { paid: boolean; fresh?: boolean }) {
+/**
+ * The stamp for one person's share. A caller that passes `stage` and `amount`
+ * gets "unpaid" only when something is owed: no "unpaid" stamp on a draft (the
+ * owner may still change the shares) or on a share of 0.00. "Paid" stays.
+ */
+export function ShareStamp({
+  paid,
+  fresh = false,
+  amount,
+  stage,
+}: {
+  paid: boolean;
+  fresh?: boolean;
+  amount?: number;
+  stage?: string;
+}) {
+  if (!paid && stage === "draft") return null;
+  if (!paid && typeof amount === "number" && !(amount > 0)) return null;
   return paid ? (
     <Stamp kind="paid" fresh={fresh}>
       จ่ายแล้ว

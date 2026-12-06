@@ -363,7 +363,13 @@ export default function PaySlipClient({
               <span className="amount text-3xl font-bold text-ink">{formatAmount(total)}</span>
             </div>
             <div className="mt-3 flex justify-end">
-              <ShareStamp paid={paid} fresh={justPaid} />
+              {/* Issue #60: a guest sees "unpaid" only when something is owed. */}
+              <ShareStamp
+                paid={paid}
+                fresh={justPaid}
+                amount={isGuestMode ? myShare : undefined}
+                stage={isGuestMode ? (isDraft ? 'draft' : 'active') : undefined}
+              />
             </div>
           </div>
         </Receipt>

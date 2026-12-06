@@ -99,7 +99,7 @@ export default async function GuestAccessPage({
           </div>
           {billStage === 'active' ? (
             <div className="mt-3 flex justify-end">
-              <ShareStamp paid={paid} />
+              <ShareStamp paid={paid} amount={Number(me.amount) || 0} />
             </div>
           ) : null}
         </div>
