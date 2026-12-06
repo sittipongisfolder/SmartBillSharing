@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/authOptions";
+import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import { RATE_LIMITS, consumeRateLimit, minutesText } from "@/lib/rateLimit";
 import { keepLineTotal } from "@/lib/ocrItems";
 import { htmlToText } from "@/lib/htmlToText";
@@ -996,13 +995,8 @@ ${rawText}
 export async function POST(req: Request) {
   try {
     // Signed-in users only: every call spends paid OCR quota.
-    const session = await getServerSession(authOptions);
-    if (!session?.user) {
-      return NextResponse.json(
-        { ok: false, error: "Unauthorized" },
-        { status: 401 },
-      );
-    }
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
 
     // Refused before the body is read into memory (the form adds a little to the file).
     const declaredLength = Number(req.headers.get("content-length") ?? "");
@@ -1013,7 +1007,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const ocrUserId = (session.user as { id?: string }).id ?? session.user.email ?? "unknown";
+    const ocrUserId = sessionUser.id;
     const limit = await consumeRateLimit(`ocr:${ocrUserId}`, RATE_LIMITS.ocrPerUser);
     if (!limit.allowed) {
       return NextResponse.json(

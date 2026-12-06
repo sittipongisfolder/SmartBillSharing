@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/authOptions";
+import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
 import User from "@/models/user";
@@ -46,8 +45,9 @@ function toPlain<T>(doc: T): T {
 // shares are checked against the total.
 export async function PATCH(req: NextRequest, context: RouteContext) {
   try {
-    const session = await getServerSession(authOptions);
-    const ownerId = (session?.user as { id?: string } | undefined)?.id ?? "";
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    const ownerId = sessionUser.id;
 
     if (!isObjectIdString(ownerId)) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -171,7 +171,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 
     await draftBill.save();
     await recordAudit({
-      actor: { kind: "user", id: ownerId, email: session?.user?.email ?? null },
+      actor: { kind: "user", id: ownerId, email: sessionUser.email ?? null },
       action: "BILL_PUBLISHED",
       targetType: "bill",
       targetId: billId,

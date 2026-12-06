@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/authOptions';
+import { requireUser, isSessionUser } from '@/lib/adminAuth';
 import { connectMongoDB } from '@/lib/mongodb';
 import User from '@/models/user';
 import Notification from '@/models/notification';
@@ -26,8 +25,9 @@ function buildBillHistoryHref(billId?: string) {
 }
 
 export async function GET(req: Request) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.email) {
+  const sessionUser = await requireUser();
+  if (!isSessionUser(sessionUser)) return sessionUser;
+  if (!sessionUser.email) {
     return NextResponse.json({ ok: false, message: 'Unauthorized' }, { status: 401 });
   }
 
@@ -39,7 +39,7 @@ export async function GET(req: Request) {
 
   await connectMongoDB();
 
-  const user = await User.findOne({ email: session.user.email }).select('_id');
+  const user = await User.findOne({ email: sessionUser.email }).select('_id');
   if (!user) return NextResponse.json({ ok: false, message: 'User not found' }, { status: 404 });
 
   const where = { userId: user._id, ...(filter === 'unread' ? { isRead: false } : {}) };

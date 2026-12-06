@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/authOptions';
+import { requireUser, isSessionUser } from '@/lib/adminAuth';
 import Bill from '@/models/bill';
 import { connectMongoDB } from '@/lib/mongodb';
 import { idOf } from '@/lib/billAccess';
@@ -36,12 +35,9 @@ type RouteContext = { params: Promise<{ billId: string }> };
 // itself; letting them call this would let anyone mark themselves paid.
 export async function PATCH(req: NextRequest, context: RouteContext) {
   try {
-    const session = await getServerSession(authOptions);
-    const sessionUserId = (session?.user as { id?: string } | undefined)?.id ?? '';
-    if (!sessionUserId) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    const sessionUserId = sessionUser.id;
     const { billId } = await context.params;
     if (!isObjectIdString(billId)) {
       return NextResponse.json({ error: 'Bill not found' }, { status: 404 });
@@ -115,7 +111,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     await billDoc.save();
     if (wasPaid !== (nextStatus === 'paid')) {
       await recordAudit({
-        actor: { kind: 'user', id: sessionUserId, email: session?.user?.email ?? null },
+        actor: { kind: 'user', id: sessionUserId, email: sessionUser.email ?? null },
         action: nextStatus === 'paid' ? 'PAYMENT_MARKED_PAID' : 'PAYMENT_MARKED_UNPAID',
         targetType: 'bill',
         targetId: billId,

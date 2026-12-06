@@ -1,17 +1,12 @@
 import mongoose from "mongoose";
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession, DefaultUser } from "next-auth";
 
-import { authOptions } from "@/lib/authOptions";
+import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import { notifyFriendRequest } from "@/lib/notify";
 import User from "@/models/user";
 import FriendRelation, { buildPairKey } from "@/models/friendRelation";
 import { RATE_LIMITS, consumeRateLimit } from "@/lib/rateLimit";
-
-interface SessionUserWithId extends DefaultUser {
-  id: string;
-}
 
 interface SendRequestBody {
   targetUserId: string;
@@ -27,24 +22,19 @@ function parseId(raw: string): mongoose.Types.ObjectId | null {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = (await getServerSession(authOptions)) as {
-      user: SessionUserWithId;
-    } | null;
-
-    if (!session?.user?.id) {
-      return NextResponse.json({ error: "ต้องเข้าสู่ระบบก่อน" }, { status: 401 });
-    }
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
 
     const { targetUserId } = (await req.json()) as SendRequestBody;
     if (!targetUserId) {
       return NextResponse.json({ error: "ต้องระบุ targetUserId" }, { status: 400 });
     }
 
-    if (targetUserId === session.user.id) {
+    if (targetUserId === sessionUser.id) {
       return NextResponse.json({ error: "ไม่สามารถส่งคำขอเพื่อนให้ตัวเอง" }, { status: 400 });
     }
 
-    const requesterId = parseId(session.user.id);
+    const requesterId = parseId(sessionUser.id);
     const addresseeId = parseId(targetUserId);
     if (!requesterId || !addresseeId) {
       return NextResponse.json({ error: "รหัสผู้ใช้ไม่ถูกต้อง" }, { status: 400 });
@@ -117,20 +107,15 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const session = (await getServerSession(authOptions)) as {
-      user: SessionUserWithId;
-    } | null;
-
-    if (!session?.user?.id) {
-      return NextResponse.json({ error: "ต้องเข้าสู่ระบบก่อน" }, { status: 401 });
-    }
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
 
     const { targetUserId } = (await req.json()) as CancelRequestBody;
     if (!targetUserId) {
       return NextResponse.json({ error: "ต้องระบุ targetUserId" }, { status: 400 });
     }
 
-    const requesterId = parseId(session.user.id);
+    const requesterId = parseId(sessionUser.id);
     const addresseeId = parseId(targetUserId);
     if (!requesterId || !addresseeId) {
       return NextResponse.json({ error: "รหัสผู้ใช้ไม่ถูกต้อง" }, { status: 400 });

@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import type { Session } from "next-auth";
-import { authOptions } from "@/lib/authOptions";
+import { requireUser, isSessionUser, ADMIN_NOT_A_USER } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import { maskedMatch } from "@/lib/slipMatch";
 import { RATE_LIMITS, consumeRateLimit, minutesText } from "@/lib/rateLimit";
@@ -260,11 +258,6 @@ async function claimSlipReference(
   }
 }
 
-function getUserIdFromSession(session: Session | null): string | null {
-  const id = session?.user && "id" in session.user ? session.user.id : null;
-  return typeof id === "string" && id.length > 0 ? id : null;
-}
-
 // ---------- SlipOK normalize ----------
 type SlipOkNormalized = {
   ok: boolean;
@@ -493,8 +486,8 @@ type RouteCtx = { params: Promise<{ billId: string }> };
 
 export async function POST(req: NextRequest, { params }: RouteCtx) {
   try {
-    const session = await getServerSession(authOptions);
-    const sessionUserId = getUserIdFromSession(session);
+    // Set only on the signed-in path below; the guest-token path never reads a session.
+    let sessionUserId: string | null = null;
 
     const { billId } = await params;
     if (!isObjectIdString(billId)) {
@@ -646,12 +639,20 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
         { $set: { lastUsedAt: new Date() } },
       );
     } else {
-      if (!sessionUserId) {
-        return NextResponse.json<SlipCheckResponse>(
-          { ok: false, message: "กรุณาเข้าสู่ระบบก่อนส่งสลิป" },
-          { status: 401 },
-        );
+      // A User only: an Admin is refused (403) and no session is 401.
+      const sessionUser = await requireUser();
+      if (!isSessionUser(sessionUser)) {
+        // The page reads "message" from the 401 as before; the Admin refusal is the shared 403 plus "message".
+        if (sessionUser.status === 401) {
+          return NextResponse.json<SlipCheckResponse>(
+            { ok: false, message: "กรุณาเข้าสู่ระบบก่อนส่งสลิป" },
+            { status: 401 },
+          );
+        }
+        // The Admin refusal: the shared "error" plus "message", which is what the pay page shows.
+        return NextResponse.json({ ok: false, error: ADMIN_NOT_A_USER, message: ADMIN_NOT_A_USER }, { status: 403 });
       }
+      sessionUserId = sessionUser.id;
 
       const targetFromForm = explicitUserId ?? sessionUserId;
       const isOwner = String(ownerId) === String(sessionUserId);

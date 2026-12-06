@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/authOptions";
+import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import Bill from "@/models/bill";
 import { connectMongoDB } from "@/lib/mongodb";
 import { notifyBillAddedYou, notifyBillCreatedOwner } from "@/lib/notify";
@@ -43,8 +42,9 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 // The caller's own bills only: the ones they created or take part in.
 export async function GET() {
   try {
-    const session = await getServerSession(authOptions);
-    const sessionUserId = (session?.user as { id?: string } | undefined)?.id ?? "";
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    const sessionUserId = sessionUser.id;
 
     if (!isObjectIdString(sessionUserId)) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -90,8 +90,9 @@ export async function GET() {
 // joins through a draft's invite link.
 export async function POST(req: NextRequest) {
   try {
-    const session = await getServerSession(authOptions);
-    const userId = (session?.user as { id?: string } | undefined)?.id ?? "";
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    const userId = sessionUser.id;
     if (!isObjectIdString(userId)) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -127,7 +128,7 @@ export async function POST(req: NextRequest) {
     if (!seen.has(userId)) {
       rawParticipants.unshift({
         userId,
-        name: (session?.user?.name ?? "").trim().slice(0, 80) || "เจ้าของบิล",
+        name: (sessionUser.name ?? "").trim().slice(0, 80) || "เจ้าของบิล",
         amount: 0,
       });
     }
@@ -231,7 +232,7 @@ export async function POST(req: NextRequest) {
 
     try {
       await recordAudit({
-        actor: { kind: "user", id: userId, email: session?.user?.email ?? null },
+        actor: { kind: "user", id: userId, email: sessionUser.email ?? null },
         action: "BILL_CREATED",
         targetType: "bill",
         targetId: String(newBill._id),

@@ -1,7 +1,6 @@
 import mongoose from 'mongoose';
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/authOptions';
+import { requireUser, isSessionUser } from '@/lib/adminAuth';
 import { connectMongoDB } from '@/lib/mongodb';
 import { RATE_LIMITS, consumeRateLimit } from '@/lib/rateLimit';
 import { escapeRegex, isObjectIdString } from '@/lib/validation';
@@ -29,8 +28,9 @@ function maskEmail(email: string): string {
 // anyone who is not yet a friend masked.
 export async function GET(req: NextRequest) {
   try {
-    const session = await getServerSession(authOptions);
-    const meId = (session?.user as { id?: string } | undefined)?.id ?? '';
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    const meId = sessionUser.id;
     if (!isObjectIdString(meId)) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
