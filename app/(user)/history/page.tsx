@@ -6,6 +6,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useSession } from 'next-auth/react';
 import { useSearchParams } from 'next/navigation';
 import {
+  ArrowUturnLeftIcon,
   ChevronDownIcon,
   LinkIcon,
   MagnifyingGlassIcon,
@@ -176,7 +177,7 @@ function BillDetail({
                       {slip ? (
                         <button
                           type="button"
-                          className="btn btn-quiet btn-sm"
+                          className="btn btn-quiet btn-sm max-sm:min-h-11"
                           onClick={() =>
                             onShowPicture({
                               title: `สลิปของ ${p.name}`,
@@ -190,7 +191,7 @@ function BillDetail({
                         </button>
                       ) : null}
                       {guest && !paid ? (
-                        <button type="button" className="btn btn-quiet btn-sm" onClick={() => onCopyGuestLink(bill, p)}>
+                        <button type="button" className="btn btn-quiet btn-sm max-sm:min-h-11" onClick={() => onCopyGuestLink(bill, p)}>
                           <LinkIcon className="h-5 w-5" aria-hidden="true" />
                           คัดลอกลิงก์ของ {p.name}
                         </button>
@@ -198,10 +199,11 @@ function BillDetail({
                       {p.amount > 0 ? (
                         <button
                           type="button"
-                          className="btn btn-ghost btn-sm"
+                          className="btn btn-quiet btn-sm max-sm:min-h-11"
                           disabled={busyKey === key}
                           onClick={() => onMark(bill, p, !paid)}
                         >
+                          {paid ? <ArrowUturnLeftIcon className="h-5 w-5" aria-hidden="true" /> : null}
                           {paid ? 'เปลี่ยนเป็นยังไม่จ่าย' : 'ได้รับเงินแล้ว (เงินสด/อื่น ๆ)'}
                         </button>
                       ) : null}
@@ -519,9 +521,10 @@ function HistoryPageContent() {
                   >
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-display text-[1.0625rem] font-semibold text-ink">{bill.title}</p>
-                      <p className="truncate text-sm text-ink-soft">
-                        {formatThaiDate(bill.createdAt)} · {isOwner ? 'คุณสร้าง' : `${ownerNameOf(bill) || 'เพื่อน'} สร้าง`} ·{' '}
-                        {bill.participants.length} คน
+                      <p className="break-words text-sm text-ink-soft sm:truncate">
+                        <span className="whitespace-nowrap">{formatThaiDate(bill.createdAt)}</span> ·{' '}
+                        {isOwner ? 'คุณสร้าง' : `${ownerNameOf(bill) || 'เพื่อน'} สร้าง`} ·{' '}
+                        <span className="whitespace-nowrap">{bill.participants.length} คน</span>
                       </p>
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1">
