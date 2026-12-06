@@ -1,7 +1,7 @@
 import { connectMongoDB } from '@/lib/mongodb';
 import GuestAccessLink from '@/models/guestAccessLink';
 import { hashToken } from '@/lib/tokens';
-import PaySlipClient from '@/app/bills/[billId]/pay/PaySlipClient';
+import PaySlipClient from '@/app/(user)/bills/[billId]/pay/PaySlipClient';
 import GuestFrame, { GuestHeader } from '@/app/components/GuestFrame';
 
 export const dynamic = 'force-dynamic';
