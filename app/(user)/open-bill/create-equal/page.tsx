@@ -14,6 +14,7 @@ import { splitEqually } from '@/lib/money';
 import { notify } from '@/lib/client/notify';
 import { createFormHasInput } from '@/lib/client/unsavedGuard';
 import { useUnsavedGuard } from '@/lib/client/useUnsavedGuard';
+import { useFormReceipt } from '@/lib/client/useFormReceipt';
 
 
 interface User {
@@ -195,6 +196,7 @@ function CreateBillPageInner() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const directUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const formReceipt = useFormReceipt();
   const [selectedFileName, setSelectedFileName] = useState<string>('');
 
   // ✅ OCR Preview Modal
@@ -363,8 +365,7 @@ function CreateBillPageInner() {
     const picked = e.target.files?.[0];
     if (!picked) return;
 
-    localStorage.removeItem('ocrReceiptImageUrl');
-    localStorage.removeItem('ocrReceiptImagePublicId');
+    formReceipt.clear();
 
     setSelectedFileName(picked.name);
     setUploading(true);
@@ -401,8 +402,7 @@ function CreateBillPageInner() {
       const receiptImagePublicId = uploadData.publicId || '';
 
       if (receiptImageUrl) {
-        localStorage.setItem('ocrReceiptImageUrl', receiptImageUrl);
-        localStorage.setItem('ocrReceiptImagePublicId', receiptImagePublicId);
+        formReceipt.set(receiptImageUrl, receiptImagePublicId);
       }
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : 'เกิดข้อผิดพลาด';
@@ -417,8 +417,7 @@ function CreateBillPageInner() {
   const handleReceiptChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const picked = e.target.files?.[0];
     if (!picked) return;
-    localStorage.removeItem('ocrReceiptImageUrl');
-    localStorage.removeItem('ocrReceiptImagePublicId');
+    formReceipt.clear();
     setSelectedFileName(picked.name);
     setUploading(true);
     // ocr function
@@ -606,7 +605,7 @@ function CreateBillPageInner() {
       setOcrImageFile(null);
 
       // อัปโหลดรูปบิลแบบเบื้องหลัง เพื่อให้ปุ่มตอบสนองทันที
-      if (pendingImageFile && !localStorage.getItem('ocrReceiptImageUrl')) {
+      if (pendingImageFile && !formReceipt.has()) {
         void (async () => {
           try {
             const fd = new FormData();
@@ -628,8 +627,7 @@ function CreateBillPageInner() {
             };
 
             if (uploadData.url) {
-              localStorage.setItem('ocrReceiptImageUrl', uploadData.url);
-              localStorage.setItem('ocrReceiptImagePublicId', uploadData.publicId || '');
+              formReceipt.set(uploadData.url, uploadData.publicId || '');
             }
           } catch (uploadErr) {
             console.error('Background receipt upload failed:', uploadErr);
@@ -651,8 +649,7 @@ function CreateBillPageInner() {
     setSelectedFileName('');
     setSelectedImagePreview(null);
 
-    localStorage.removeItem('ocrReceiptImageUrl');
-    localStorage.removeItem('ocrReceiptImagePublicId');
+    formReceipt.clear();
 
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (directUploadInputRef.current) directUploadInputRef.current.value = '';
@@ -701,8 +698,7 @@ function CreateBillPageInner() {
     setCreatingInvite(false);
     setIsAddParticipantOpen(false);
 
-    localStorage.removeItem('ocrReceiptImageUrl');
-    localStorage.removeItem('ocrReceiptImagePublicId');
+    formReceipt.clear();
 
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (directUploadInputRef.current) directUploadInputRef.current.value = '';
@@ -862,9 +858,8 @@ function CreateBillPageInner() {
     const effectiveTotal =
       typeof totalPrice === 'number' && totalPrice > 0 ? money(totalPrice) : itemsTotal;
 
-    // ✅ Get receipt image info from localStorage
-    const receiptImageUrl = localStorage.getItem('ocrReceiptImageUrl') || '';
-    const receiptImagePublicId = localStorage.getItem('ocrReceiptImagePublicId') || '';
+    // Only a receipt picked on this form (#58)
+    const { receiptImageUrl, receiptImagePublicId } = formReceipt.forSave();
 
     return {
       title: title.trim(),
@@ -1259,9 +1254,8 @@ function CreateBillPageInner() {
 
       notify(draftBillId ? 'เปิดบิลสำเร็จ!' : 'สร้างบิลสำเร็จ!');
 
-      // ✅ Clear OCR receipt image info
-      localStorage.removeItem('ocrReceiptImageUrl');
-      localStorage.removeItem('ocrReceiptImagePublicId');
+      // ✅ Clear this form's receipt
+      formReceipt.clear();
 
       const billIdFromResponse = (() => {
         if (!data || typeof data !== 'object') return '';

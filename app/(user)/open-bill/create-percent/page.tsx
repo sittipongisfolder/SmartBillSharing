@@ -13,6 +13,7 @@ import MoneyInput from '@/components/MoneyInput';
 import { notify } from '@/lib/client/notify';
 import { createFormHasInput } from '@/lib/client/unsavedGuard';
 import { useUnsavedGuard } from '@/lib/client/useUnsavedGuard';
+import { useFormReceipt } from '@/lib/client/useFormReceipt';
 
 interface User {
   _id: string;
@@ -266,6 +267,7 @@ function CreatePercentPageInner() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const directUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const formReceipt = useFormReceipt();
   const [selectedFileName, setSelectedFileName] = useState<string>('');
 
   // ✅ OCR Preview Modal
@@ -376,8 +378,7 @@ function CreatePercentPageInner() {
     const picked = e.target.files?.[0];
     if (!picked) return;
 
-    localStorage.removeItem('ocrReceiptImageUrl');
-    localStorage.removeItem('ocrReceiptImagePublicId');
+    formReceipt.clear();
 
     setSelectedFileName(picked.name);
     setUploading(true);
@@ -414,8 +415,7 @@ function CreatePercentPageInner() {
       const receiptImagePublicId = uploadData.publicId || '';
 
       if (receiptImageUrl) {
-        localStorage.setItem('ocrReceiptImageUrl', receiptImageUrl);
-        localStorage.setItem('ocrReceiptImagePublicId', receiptImagePublicId);
+        formReceipt.set(receiptImageUrl, receiptImagePublicId);
       }
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : 'เกิดข้อผิดพลาด';
@@ -621,7 +621,7 @@ function CreatePercentPageInner() {
       ocrPreview.closePreview();
       setOcrImageFile(null);
 
-      if (pendingImageFile && !localStorage.getItem('ocrReceiptImageUrl')) {
+      if (pendingImageFile && !formReceipt.has()) {
         void (async () => {
           try {
             const fd = new FormData();
@@ -640,8 +640,7 @@ function CreatePercentPageInner() {
             };
 
             if (uploadData.url) {
-              localStorage.setItem('ocrReceiptImageUrl', uploadData.url);
-              localStorage.setItem('ocrReceiptImagePublicId', uploadData.publicId || '');
+              formReceipt.set(uploadData.url, uploadData.publicId || '');
             }
           } catch (uploadErr) {
             console.error('Background receipt upload failed:', uploadErr);
@@ -662,8 +661,7 @@ function CreatePercentPageInner() {
     setSelectedFileName('');
     setSelectedImagePreview(null);
 
-    localStorage.removeItem('ocrReceiptImageUrl');
-    localStorage.removeItem('ocrReceiptImagePublicId');
+    formReceipt.clear();
 
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (directUploadInputRef.current) directUploadInputRef.current.value = '';
@@ -1405,8 +1403,8 @@ function CreatePercentPageInner() {
       const endpoint = draftBillId ? `/api/bills/${draftBillId}/publish` : '/api/bills';
       const method = draftBillId ? 'PATCH' : 'POST';
 
-      const receiptImageUrl = localStorage.getItem('ocrReceiptImageUrl') || '';
-      const receiptImagePublicId = localStorage.getItem('ocrReceiptImagePublicId') || '';
+      // Only a receipt picked on this form (#58)
+      const { receiptImageUrl, receiptImagePublicId } = formReceipt.forSave();
 
       const res = await fetch(endpoint, {
         method,
@@ -1448,8 +1446,7 @@ function CreatePercentPageInner() {
 
       if (res.ok) {
         notify(draftBillId ? 'เปิดบิลสำเร็จ!' : 'สร้างบิลสำเร็จ!');
-        localStorage.removeItem('ocrReceiptImageUrl');
-        localStorage.removeItem('ocrReceiptImagePublicId');
+        formReceipt.clear();
 
         const billIdFromResponse = (() => {
           if (!data || typeof data !== 'object') return '';
