@@ -12,6 +12,8 @@ import Image from 'next/image';
 import MoneyInput from '@/components/MoneyInput';
 import { splitEqually } from '@/lib/money';
 import { notify } from '@/lib/client/notify';
+import { createFormHasInput } from '@/lib/client/unsavedGuard';
+import { useUnsavedGuard } from '@/lib/client/useUnsavedGuard';
 
 
 interface User {
@@ -202,6 +204,16 @@ function CreateBillPageInner() {
   const [isSelectedImageZoomOpen, setIsSelectedImageZoomOpen] = useState(false);
 
   const [draftBillId, setDraftBillId] = useState('');
+  const allowLeave = useUnsavedGuard(
+    createFormHasInput({
+      title,
+      description,
+      totalPrice,
+      items: itemList,
+      participantCount: participants.length,
+      hasImage: !!ocrImageFile,
+    }),
+  );
   const [inviteLinkByLocalId, setInviteLinkByLocalId] = useState<Record<string, string>>({});
   const [copiedInviteLocalId, setCopiedInviteLocalId] = useState<string | null>(null);
   const [creatingDraft, setCreatingDraft] = useState(false);
@@ -1264,6 +1276,7 @@ function CreateBillPageInner() {
 
       const targetBillId = billIdFromResponse || draftBillId;
       if (targetBillId) {
+        allowLeave();
         window.location.assign(`/history?billId=${encodeURIComponent(targetBillId)}`);
         return;
       }

@@ -6,6 +6,8 @@ import MoneyInput from '@/components/MoneyInput';
 import { Sheet } from '@/components/ui/Sheet';
 import { useFeedback } from '@/components/ui/Feedback';
 import { api, errorText } from '@/lib/client/api';
+import { isDirty, UNSAVED_MESSAGE } from '@/lib/client/unsavedGuard';
+import { useUnsavedGuard } from '@/lib/client/useUnsavedGuard';
 import { formatAmount, normalizeMoneyText, splitEqually, toSatang } from '@/lib/money';
 
 type IdRef = string | { _id: string } | undefined;
@@ -72,6 +74,8 @@ export default function EditBillSheet({
   const [people, setPeople] = useState<PersonRow[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  // The bill the fields were last loaded from; null until the load effect has run for this open.
+  const [loadedFrom, setLoadedFrom] = useState<EditableBill | null>(null);
 
   const ownerId = bill ? idOf(bill.createdBy) : '';
   const isEqual = bill?.splitType === 'equal';
@@ -79,7 +83,11 @@ export default function EditBillSheet({
   const sharesFixed = !!bill && (bill.splitType === 'personal' || hasGuests);
 
   useEffect(() => {
-    if (!open || !bill) return;
+    if (!open || !bill) {
+      setLoadedFrom(null);
+      return;
+    }
+    setLoadedFrom(bill);
     setTitle(bill.title ?? '');
     setDescription(bill.description ?? '');
     setItems((bill.items ?? []).map((it) => ({ key: nextKey(), items: it.items, price: it.price })));
@@ -97,6 +105,34 @@ export default function EditBillSheet({
     );
     setError('');
   }, [open, bill, ownerId]);
+
+  // Changed = the fields differ from what the open bill holds (what the effect above loads).
+  const changed = useMemo(() => {
+    // Before the load effect has filled the fields they hold the last bill's values, not edits.
+    if (!open || !bill || loadedFrom !== bill) return false;
+    const held = {
+      title: bill.title ?? '',
+      description: bill.description ?? '',
+      items: (bill.items ?? []).map((it) => [it.items, Number(it.price)]),
+      total: Number(bill.totalPrice) || '',
+      people: bill.participants.filter((p) => idOf(p.userId)).map((p) => [idOf(p.userId), Number(p.amount)]),
+    };
+    const now = {
+      title,
+      description,
+      items: items.map((i) => [i.items, Number(i.price)]),
+      total,
+      people: people.map((p) => [p.userId, Number(p.amount)]),
+    };
+    return isDirty(held, now);
+  }, [open, bill, loadedFrom, title, description, items, total, people]);
+  useUnsavedGuard(changed);
+
+  // Esc, the backdrop, the X and Cancel all come here; saving closes through onClose directly.
+  const requestClose = () => {
+    if (changed && !window.confirm(UNSAVED_MESSAGE)) return;
+    onClose();
+  };
 
   const itemsTotal = useMemo(() => sum(items.map((i) => i.price)), [items]);
   const effectiveTotal = Number(total) || 0;
@@ -167,12 +203,12 @@ export default function EditBillSheet({
   return (
     <Sheet
       open={open}
-      onClose={onClose}
+      onClose={requestClose}
       title="แก้ไขบิล"
       size="lg"
       footer={
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <button type="button" className="btn btn-quiet" onClick={onClose} disabled={saving}>
+          <button type="button" className="btn btn-quiet" onClick={requestClose} disabled={saving}>
             ยกเลิก
           </button>
           <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={saving}>

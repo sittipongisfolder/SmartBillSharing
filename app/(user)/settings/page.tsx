@@ -13,6 +13,8 @@ import AccountChecklist, { announceAccountChanged } from '@/components/AccountCh
 import { useFeedback } from '@/components/ui/Feedback';
 import { api, errorText } from '@/lib/client/api';
 import { formatThaiDateTime } from '@/lib/dates';
+import { isDirty } from '@/lib/client/unsavedGuard';
+import { useUnsavedGuard } from '@/lib/client/useUnsavedGuard';
 
 const LINE_OA_ID = '@610buebz';
 const LINE_ADD_FRIEND_URL = `https://line.me/R/ti/p/${LINE_OA_ID}`;
@@ -42,6 +44,9 @@ function ProfileSection() {
   const [account, setAccount] = useState('');
   const [promptPay, setPromptPay] = useState('');
   const [errors, setErrors] = useState<{ name?: string; account?: string; promptPay?: string }>({});
+  // What the server holds; the form is "changed" when it differs from this.
+  const [saved, setSaved] = useState<{ name: string; bank: string; account: string; promptPay: string } | null>(null);
+  useUnsavedGuard(saved !== null && isDirty(saved, { name, bank, account, promptPay }));
 
   useEffect(() => {
     api<{ profile: { name: string; email: string; bank: string; bankAccountNumber: string; promptPayPhone?: string } }>(
@@ -53,6 +58,12 @@ function ProfileSection() {
         setBank(profile.bank ?? '');
         setAccount(profile.bankAccountNumber ?? '');
         setPromptPay(profile.promptPayPhone ?? '');
+        setSaved({
+          name: profile.name ?? '',
+          bank: profile.bank ?? '',
+          account: profile.bankAccountNumber ?? '',
+          promptPay: profile.promptPayPhone ?? '',
+        });
       })
       .catch((e) => toast.error(errorText(e)))
       .finally(() => setLoading(false));
@@ -73,6 +84,8 @@ function ProfileSection() {
         method: 'PATCH',
         json: { name: name.trim(), bank, bankAccountNumber: account, promptPayPhone: promptPay },
       });
+      setSaved({ name: name.trim(), bank, account, promptPay });
+      setName(name.trim());
       toast.ok('บันทึกข้อมูลแล้ว');
       announceAccountChanged();
       void update();
