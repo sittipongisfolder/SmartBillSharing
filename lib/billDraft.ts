@@ -333,6 +333,16 @@ export function resolveItems(items: CleanItem[], participants: CleanParticipant[
   }));
 }
 
+/**
+ * Of `ids`, those the bill does not already list. Only these are checked
+ * with addableUserIds, so an account that is on the bill from before (an
+ * Admin promoted later, say) never blocks its owner from saving.
+ */
+export function notYetOnBill(ids: string[], existing: StoredParticipant[]): string[] {
+  const stored = new Set(existing.map((p) => idOf(p.userId)).filter(Boolean));
+  return ids.filter((id) => !stored.has(id));
+}
+
 /** The registered accounts named on the bill, apart from the owner. */
 export function otherUserIds(participants: CleanParticipant[], ownerId: string): string[] {
   return participants

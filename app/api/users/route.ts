@@ -54,7 +54,11 @@ export async function GET(req: NextRequest) {
       const coIds = (await Bill.distinct('participants.userId', { createdBy: me })).map((id) => String(id));
 
       const ids = Array.from(new Set([meId, ...friendIds, ...coIds])).filter(isObjectIdString);
-      const people = await User.find({ _id: { $in: ids.map((id) => new mongoose.Types.ObjectId(id)) } })
+      // An Admin is never offered, even from an older bill or friendship.
+      const people = await User.find({
+        _id: { $in: ids.map((id) => new mongoose.Types.ObjectId(id)) },
+        role: { $ne: 'admin' },
+      })
         .select('_id name email')
         .lean();
 
@@ -96,6 +100,7 @@ export async function GET(req: NextRequest) {
 
     const found = await User.find({
       _id: { $ne: me },
+      role: { $ne: 'admin' },
       $or: [{ name: pattern }, { email: emailPattern }],
     })
       .select('_id name email')

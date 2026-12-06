@@ -21,10 +21,6 @@ export async function POST(req: NextRequest) {
     const sessionUser = await requireUser();
     if (!isSessionUser(sessionUser)) return sessionUser;
 
-    if (!sessionUser.id) {
-      return NextResponse.json({ error: "ต้องเข้าสู่ระบบก่อน" }, { status: 401 });
-    }
-
     const { fromUserId, notificationId } = (await req.json()) as AcceptRequestBody;
 
     const currentUserId = parseId(sessionUser.id);
@@ -56,6 +52,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "ไม่พบข้อมูลผู้ส่งคำขอ" }, { status: 400 });
     }
 
+    // An Admin cannot be added as a friend: a request stored before the account was
+    // promoted is answered as a request that does not exist, and nothing changes.
+    const requester = (await User.findById(requesterId).select("name role").lean()) as { name?: string; role?: string } | null;
+    if (requester?.role === "admin") {
+      return NextResponse.json({ error: "ไม่พบคำขอจากผู้ใช้นี้" }, { status: 400 });
+    }
+
     const relation = await FriendRelation.findOneAndUpdate(
       {
         pairKey: buildPairKey(currentUserId.toString(), requesterId.toString()),
@@ -71,8 +74,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "ไม่พบคำขอจากผู้ใช้นี้" }, { status: 400 });
     }
 
-    const fromUser = await User.findById(requesterId).select("name").lean();
-    const fromUserName = (fromUser as { name?: string } | null)?.name?.trim() || "ผู้ใช้นี้";
+    const fromUserName = requester?.name?.trim() || "ผู้ใช้นี้";
 
     await Notification.updateMany(
       {

@@ -12,6 +12,7 @@ import {
   itemsTotal,
   mergeParticipants,
   otherUserIds,
+  notYetOnBill,
   resolveItems,
   type StoredParticipant,
 } from "@/lib/billDraft";
@@ -95,7 +96,8 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: "ผู้ร่วมบิลมากเกินไป" }, { status: 400 });
     }
 
-    const others = otherUserIds(merged, ownerId);
+    // Only people newly added are checked: those already stored stay.
+    const others = notYetOnBill(otherUserIds(merged, ownerId), existing);
     const known = await addableUserIds(ownerId, others);
     if (others.some((id) => !known.has(id))) {
       return NextResponse.json({ error: NOT_ADDABLE_TEXT }, { status: 400 });

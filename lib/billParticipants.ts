@@ -48,7 +48,8 @@ export const NOT_ADDABLE_TEXT = "เพิ่มเข้าบิลได้�
  * The people, out of `ids`, whom `ownerId` may put on a bill: the owner, their
  * friends, and anyone already on a bill the owner made. Adding someone sends
  * them a notification (on LINE too), so a stranger found by search is not
- * enough: they have to accept a friend request first.
+ * enough: they have to accept a friend request first. An Admin is left out
+ * even when a friend or on an older bill.
  */
 export async function addableUserIds(ownerId: string, ids: string[]): Promise<Set<string>> {
   const wanted = Array.from(new Set(ids.filter(isObjectIdString)));
@@ -57,7 +58,8 @@ export async function addableUserIds(ownerId: string, ids: string[]): Promise<Se
   const wantedIds = wanted.map((id) => new mongoose.Types.ObjectId(id));
 
   const [accounts, relations, coParticipants] = await Promise.all([
-    User.find({ _id: { $in: wantedIds } }).select("_id").lean(),
+    // An Admin is never addable; an account with no role field is a User.
+    User.find({ _id: { $in: wantedIds }, role: { $ne: "admin" } }).select("_id").lean(),
     FriendRelation.find({
       status: "accepted",
       $or: [

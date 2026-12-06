@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
 
     await connectMongoDB();
 
-    const targetUser = await User.findById(addresseeId).select("_id").lean();
+    const targetUser = await User.findOne({ _id: addresseeId, role: { $ne: "admin" } }).select("_id").lean();
     if (!targetUser) {
       return NextResponse.json({ error: "ไม่พบผู้ใช้ปลายทาง" }, { status: 404 });
     }
