@@ -204,7 +204,7 @@ function CreateBillPageInner() {
   const [isSelectedImageZoomOpen, setIsSelectedImageZoomOpen] = useState(false);
 
   const [draftBillId, setDraftBillId] = useState('');
-  const allowLeave = useUnsavedGuard(
+  const leavePage = useUnsavedGuard(
     createFormHasInput({
       title,
       description,
@@ -1276,8 +1276,7 @@ function CreateBillPageInner() {
 
       const targetBillId = billIdFromResponse || draftBillId;
       if (targetBillId) {
-        allowLeave();
-        window.location.assign(`/history?billId=${encodeURIComponent(targetBillId)}`);
+        leavePage(`/history?billId=${encodeURIComponent(targetBillId)}`);
         return;
       }
 

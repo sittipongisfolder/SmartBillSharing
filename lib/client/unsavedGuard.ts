@@ -10,6 +10,16 @@
  *  - the back button: a duplicate history entry is pushed while the form is
  *    dirty, so "back" lands on the same page and `popstate` can ask first.
  *
+ * The spare entry is taken away again whenever the page is left or the form
+ * turns clean (#57), or Back from the next page would show this page twice: a
+ * confirmed link first steps back off it and then follows the link, a save that
+ * navigates replaces it (`leave`), and a form typed back or saved in place
+ * steps back off it. An in-page #fragment link also steps back off it first, so
+ * the jump never buries it. While the spare entry exists, the entry under it is
+ * marked `scrollRestoration = "manual"`, so stepping back onto it keeps the scroll
+ * where the person is (the browser would restore the scroll of the moment the
+ * spare entry was pushed); its mode is put back as soon as the tab is on it again.
+ *
  * It is plain functions over a small `env`, so tests can drive it in Node
  * without a DOM.
  */
@@ -74,35 +84,104 @@ export function clickLeavesPage(click: ClickLike, anchor: AnchorLike | null, cur
   return !(to.origin === from.origin && to.pathname === from.pathname && to.search === from.search);
 }
 
+/** True when a click is a jump to another #fragment of this same page. */
+export function isFragmentJump(click: ClickLike, anchor: AnchorLike | null, currentHref: string): boolean {
+  if (!anchor || click.defaultPrevented || click.button !== 0) return false;
+  if (click.metaKey || click.ctrlKey || click.shiftKey || click.altKey) return false;
+  if (anchor.hasDownload || (anchor.target && anchor.target !== "_self")) return false;
+  try {
+    const to = new URL(anchor.href);
+    const from = new URL(currentHref);
+    return to.origin === from.origin && to.pathname === from.pathname && to.search === from.search && to.hash !== "" && to.hash !== from.hash;
+  } catch {
+    return false;
+  }
+}
+
 export type GuardEnv = {
   /** Window events: beforeunload and popstate. */
   win: Pick<EventTarget, "addEventListener" | "removeEventListener">;
   /** Document events: click. */
   doc: Pick<EventTarget, "addEventListener" | "removeEventListener">;
-  history: { pushState(state: unknown, unused: string, url?: string): void; back(): void; state: unknown };
+  history: {
+    pushState(state: unknown, unused: string, url?: string): void;
+    back(): void;
+    state: unknown;
+    /** Belongs to the current entry; the browser reads the target entry's on a step back or forward. */
+    scrollRestoration: "auto" | "manual";
+  };
   href: () => string;
   confirm: (message: string) => boolean;
+  /** A full-page navigation: `location.replace` when `replace`, else `location.assign`. */
+  navigate: (url: string, replace: boolean) => void;
 };
 
 export type Guard = {
   detach(): void;
-  /** Call just before a save navigates away on purpose: nothing asks after this. */
-  allowLeave(): void;
-  /** Call when the form turns dirty, so the back button is covered. */
+  /** A save that navigates away on purpose: no prompt, and no spare entry left behind. */
+  leave(url: string): void;
+  /** Call whenever the form turns dirty or clean, so the spare entry follows it. */
   sync(): void;
 };
 
 export function attachUnsavedGuard(env: GuardEnv, isDirtyNow: () => boolean): Guard {
   let allowed = false;
   let sentinel = false;
+  let sentinelHref = "";
+  // The scroll restoration mode of the entry under the spare one, put back on return.
+  let underMode: "auto" | "manual" = "auto";
+  // What to do when the step back this guard asked for arrives (back() is async).
+  let onOwnBack: (() => void) | null = null;
+  let followingLink = false;
+  // Set when the person answered "leave" to Back: keep stepping back while still on this page.
+  let leavingByBack = false;
+  // The page without its #fragment: every in-page jump of the form page shares it.
+  const pageOf = (href: string) => href.split("#")[0];
+  const formPage = pageOf(env.href());
 
   const active = () => !allowed && isDirtyNow();
 
+  // Steps back off the spare entry, then runs `then` once the browser is there.
+  const dropSentinel = (then: () => void) => {
+    onOwnBack = then;
+    env.history.back();
+  };
+
+  // Clicks the same anchor again once the guard has stepped back off its spare entry.
+  const clickAgain = (a: { click?: () => void; isConnected?: boolean; href: string }) => () => {
+    if (a.click && a.isConnected !== false) {
+      followingLink = true;
+      try {
+        a.click();
+      } finally {
+        followingLink = false;
+      }
+    } else {
+      allowed = true;
+      env.navigate(a.href, false);
+    }
+  };
+
+  // A #fragment jump the click handler did not see (none in the app today) puts
+  // an entry above the spare one; stepping back then would undo the jump instead,
+  // so the spare entry is let go (it stays).
+  const forgetBuriedSentinel = () => {
+    if (sentinel && !onOwnBack && env.href() !== sentinelHref) sentinel = false;
+  };
+
   // Keeps one extra history entry on this page while the form has changes.
   const ensureSentinel = () => {
+    if (onOwnBack) return; // a step back is on its way; its popstate syncs again
+    forgetBuriedSentinel();
     if (active() && !sentinel) {
-      env.history.pushState(env.history.state, "", env.href());
+      sentinelHref = env.href();
+      underMode = env.history.scrollRestoration;
+      env.history.scrollRestoration = "manual"; // a step back onto it keeps the scroll
+      env.history.pushState(env.history.state, "", sentinelHref);
+      env.history.scrollRestoration = underMode;
       sentinel = true;
+    } else if (!active() && sentinel && !allowed) {
+      dropSentinel(ensureSentinel);
     }
   };
 
@@ -113,23 +192,66 @@ export function attachUnsavedGuard(env: GuardEnv, isDirtyNow: () => boolean): Gu
   };
 
   const onClick = (e: Event) => {
-    if (!active()) return;
+    if (followingLink || !active()) return;
     const click = e as Event & ClickLike & { target: unknown };
     const target = click.target as { closest?: (sel: string) => unknown } | null;
     const a = (target?.closest?.("a[href]") ?? null) as
-      | (AnchorLike & { hasAttribute?: (n: string) => boolean })
+      | (AnchorLike & { hasAttribute?: (n: string) => boolean; click?: () => void; isConnected?: boolean })
       | null;
     const anchor = a ? { href: a.href, target: a.target, hasDownload: a.hasAttribute?.("download") } : null;
-    if (!clickLeavesPage(click, anchor, env.href())) return;
+    if (!clickLeavesPage(click, anchor, env.href())) {
+      // An in-page #fragment jump would push its entry above the spare one and
+      // bury it: step back off the spare entry first, then jump; the jump's own
+      // popstate puts a new spare entry on top.
+      if (a && isFragmentJump(click, anchor, env.href())) {
+        forgetBuriedSentinel();
+        if (!sentinel || onOwnBack) return;
+        e.preventDefault();
+        e.stopPropagation();
+        dropSentinel(clickAgain(a));
+      }
+      return;
+    }
     if (!env.confirm(UNSAVED_MESSAGE)) {
       e.preventDefault();
       e.stopPropagation();
+      return;
     }
+    if (onOwnBack) {
+      // A step back is still on its way (an earlier click, or the form just
+      // turned clean): follow this link once it lands, instead of a second step.
+      if (!a) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const follow = clickAgain(a);
+      onOwnBack = () => follow();
+      return;
+    }
+    forgetBuriedSentinel();
+    if (!sentinel || !a) return;
+    // Leaving: step back off the spare entry first, then follow the same link,
+    // so the next page replaces the spare entry instead of stacking on it.
+    e.preventDefault();
+    e.stopPropagation();
+    dropSentinel(clickAgain(a));
   };
 
   const onPopState = () => {
-    if (!sentinel) return;
+    if (leavingByBack) {
+      // Still on this page (an earlier #fragment entry of it): keep going back.
+      if (pageOf(env.href()) === formPage) env.history.back();
+      return;
+    }
+    forgetBuriedSentinel();
+    if (!sentinel) return ensureSentinel();
     sentinel = false; // the back button has just used it up
+    env.history.scrollRestoration = underMode; // the tab is on the entry under it again
+    if (onOwnBack) {
+      const then = onOwnBack;
+      onOwnBack = null;
+      then();
+      return;
+    }
     if (allowed || !isDirtyNow()) {
       // Nothing to ask (saved or typed back since the spare entry was pushed):
       // the press only used up the spare entry, so step back once more, or
@@ -139,6 +261,7 @@ export function attachUnsavedGuard(env: GuardEnv, isDirtyNow: () => boolean): Gu
     }
     if (env.confirm(UNSAVED_MESSAGE)) {
       allowed = true;
+      leavingByBack = true;
       env.history.back();
     } else {
       ensureSentinel();
@@ -156,8 +279,15 @@ export function attachUnsavedGuard(env: GuardEnv, isDirtyNow: () => boolean): Gu
       env.doc.removeEventListener("click", onClick, true);
       env.win.removeEventListener("popstate", onPopState);
     },
-    allowLeave() {
+    leave(url) {
       allowed = true;
+      forgetBuriedSentinel();
+      if (!sentinel) env.navigate(url, false);
+      else if (onOwnBack) onOwnBack = () => env.navigate(url, false);
+      else {
+        sentinel = false;
+        env.navigate(url, true); // the next page takes the spare entry's place
+      }
     },
     sync: ensureSentinel,
   };
