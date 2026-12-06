@@ -32,7 +32,7 @@ export default function ForgotPasswordPage() {
   };
 
   const footer = (
-    <Link href="/login" className="font-semibold text-ink underline underline-offset-4">
+    <Link href="/login" className="touch-target font-semibold text-ink underline underline-offset-4">
       กลับไปเข้าสู่ระบบ
     </Link>
   );

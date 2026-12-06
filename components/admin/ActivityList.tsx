@@ -77,23 +77,28 @@ export default function ActivityList({ rows, compact = false }: { rows: Activity
                 <span className={`font-semibold ${attention ? 'text-owe' : ''}`}>{auditActionLabel(row.action)}</span>
                 {detail ? <span className="text-ink-soft"> · {detail}</span> : null}
               </p>
-              <p className="truncate text-sm text-ink-soft">
+              {/* A flex line, not a truncated paragraph: each link is its own touch target and a long
+                  e-mail is cut inside its own box instead of widening the page. */}
+              <p className="flex min-w-0 items-center text-sm text-ink-soft">
                 {actorHref ? (
-                  <Link href={actorHref} className="underline-offset-2 hover:underline">
-                    {actorText(row)}
+                  <Link href={actorHref} className="touch-target min-w-0 underline-offset-2 hover:underline">
+                    <span className="truncate">{actorText(row)}</span>
                   </Link>
                 ) : (
-                  actorText(row)
+                  <span className="truncate">{actorText(row)}</span>
                 )}
                 {href ? (
                   <>
-                    {' · '}
-                    <Link href={href} className="underline underline-offset-2">
+                    <span className="shrink-0 whitespace-pre" aria-hidden="true">{' · '}</span>
+                    <Link href={href} className="touch-target shrink-0 underline underline-offset-2">
                       ดู{row.targetType === 'bill' ? 'บิล' : 'บัญชี'}
                     </Link>
                   </>
                 ) : null}
-                {!compact && row.ip ? ` · ${row.ip}` : null}
+                {/* The IP gives way first, so a narrow line still shows who acted. */}
+                {!compact && row.ip ? (
+                  <span className="min-w-0 shrink-[100] truncate whitespace-pre">{` · ${row.ip}`}</span>
+                ) : null}
               </p>
             </div>
             <time

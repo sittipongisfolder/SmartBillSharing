@@ -105,7 +105,7 @@ function BillDetail({
   const extra = Math.round((bill.totalPrice - itemsTotal) * 100) / 100;
 
   return (
-    <div className="grid gap-5 px-1 pb-4 pt-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+    <div className="grid grid-cols-1 gap-5 px-1 pb-4 pt-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <Receipt>
         <div className="px-5 pb-3 pt-5">
           <p className="text-sm text-ink-soft">
@@ -123,7 +123,7 @@ function BillDetail({
           ) : null}
           <hr className="perforation my-3" />
           <Leader label="รวม" amount={bill.totalPrice} strong />
-          {bill.description ? <p className="mt-3 whitespace-pre-line text-sm text-ink-soft">{bill.description}</p> : null}
+          {bill.description ? <p className="mt-3 whitespace-pre-line text-sm text-ink-soft wrap-anywhere">{bill.description}</p> : null}
           {bill.receiptImageUrl ? (
             <button
               type="button"
@@ -177,7 +177,7 @@ function BillDetail({
                       {slip ? (
                         <button
                           type="button"
-                          className="btn btn-quiet btn-sm max-sm:min-h-11"
+                          className="btn btn-quiet btn-sm"
                           onClick={() =>
                             onShowPicture({
                               title: `สลิปของ ${p.name}`,
@@ -191,7 +191,7 @@ function BillDetail({
                         </button>
                       ) : null}
                       {guest && !paid ? (
-                        <button type="button" className="btn btn-quiet btn-sm max-sm:min-h-11" onClick={() => onCopyGuestLink(bill, p)}>
+                        <button type="button" className="btn btn-quiet btn-sm" onClick={() => onCopyGuestLink(bill, p)}>
                           <LinkIcon className="h-5 w-5" aria-hidden="true" />
                           คัดลอกลิงก์ของ {p.name}
                         </button>
@@ -199,7 +199,7 @@ function BillDetail({
                       {p.amount > 0 ? (
                         <button
                           type="button"
-                          className="btn btn-quiet btn-sm max-sm:min-h-11"
+                          className="btn btn-quiet btn-sm"
                           disabled={busyKey === key}
                           onClick={() => onMark(bill, p, !paid)}
                         >
@@ -434,7 +434,7 @@ function HistoryPageContent() {
               role="tab"
               aria-selected={view === key}
               onClick={() => setView(key)}
-              className={`min-h-10 whitespace-nowrap rounded-lg px-3 font-display text-[0.9375rem] font-semibold ${
+              className={`min-h-11 whitespace-nowrap rounded-lg px-3 sm:min-h-10 font-display text-[0.9375rem] font-semibold ${
                 view === key ? 'bg-ink text-white' : 'text-ink-soft hover:text-ink'
               }`}
             >

@@ -256,7 +256,7 @@ function NotificationsSection() {
           <div className="mt-2 grid gap-5 sm:grid-cols-[auto_minmax(0,1fr)]">
             <div className="flex flex-col items-center">
               {qr ? <Image src={qr} alt={`QR เพิ่มเพื่อน LINE ${LINE_OA_ID}`} width={128} height={128} unoptimized className="h-32 w-32 rounded-lg border border-line" /> : null}
-              <a href={LINE_ADD_FRIEND_URL} target="_blank" rel="noreferrer" className="mt-2 text-sm font-semibold text-ink underline">
+              <a href={LINE_ADD_FRIEND_URL} target="_blank" rel="noreferrer" className="touch-target mt-2 text-sm font-semibold text-ink underline">
                 เพิ่มเพื่อน {LINE_OA_ID}
               </a>
             </div>
@@ -374,7 +374,7 @@ function SettingsPageInner() {
 
   return (
     <main className="mx-auto max-w-5xl px-4 pt-6">
-      <div className="grid gap-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
         {/* Wide screens: where each part of the settings is, always in view. */}
         <nav aria-label="ส่วนของหน้าตั้งค่า" className="hidden lg:block">
           <div className="sticky top-20 space-y-1">

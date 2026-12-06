@@ -98,7 +98,7 @@ export default function AdminBillPage({ params }: { params: Promise<{ billId: st
         บิลทั้งหมด
       </Link>
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] lg:items-start">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] lg:items-start">
         <Receipt>
           <div className="px-5 pb-3 pt-5">
             <p className="text-sm text-ink-soft">
