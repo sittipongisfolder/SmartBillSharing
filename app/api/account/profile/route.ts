@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/authOptions';
+import { requireUser, isSessionUser } from '@/lib/adminAuth';
 import { connectMongoDB } from '@/lib/mongodb';
 import User from '@/models/user';
 import { isKnownBank, normalizeBankName } from '@/lib/banks';
@@ -19,14 +18,15 @@ type PatchBody = {
 
 export async function GET() {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user?.email) {
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    if (!sessionUser.email) {
       return NextResponse.json({ ok: false, message: 'Unauthorized' }, { status: 401 });
     }
 
     await connectMongoDB();
 
-    const user = await User.findOne({ email: session.user.email }).select(
+    const user = await User.findOne({ email: sessionUser.email }).select(
       'name email bank bankAccountNumber promptPayPhone role'
     );
 
@@ -56,8 +56,9 @@ export async function GET() {
 
 export async function PATCH(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user?.email) {
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    if (!sessionUser.email) {
       return NextResponse.json({ ok: false, message: 'Unauthorized' }, { status: 401 });
     }
 
@@ -112,7 +113,7 @@ export async function PATCH(req: Request) {
     await connectMongoDB();
 
     const res = await User.updateOne(
-      { email: session.user.email },
+      { email: sessionUser.email },
       {
         ...(Object.keys(updateSet).length > 0 ? { $set: updateSet } : {}),
         ...(Object.keys(updateUnset).length > 0 ? { $unset: updateUnset } : {}),
@@ -124,10 +125,10 @@ export async function PATCH(req: Request) {
 
     // Which fields changed, not their values: an account number is not for the trail.
     await recordAudit({
-      actor: userActor(session.user as { id?: string; email?: string | null }),
+      actor: userActor(sessionUser),
       action: 'PROFILE_UPDATED',
       targetType: 'user',
-      targetId: (session.user as { id?: string }).id ?? null,
+      targetId: sessionUser.id,
       meta: { fields: [...Object.keys(updateSet), ...Object.keys(updateUnset)] },
     });
 

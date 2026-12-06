@@ -1,33 +1,23 @@
 import mongoose from "mongoose";
 import { NextResponse } from "next/server";
-import { getServerSession, DefaultUser } from "next-auth";
 
-import { authOptions } from "@/lib/authOptions";
+import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import User from "@/models/user";
 import FriendRelation from "@/models/friendRelation";
 
-interface SessionUserWithId extends DefaultUser {
-  id: string;
-}
-
 export async function GET() {
   try {
-    const session = (await getServerSession(authOptions)) as {
-      user: SessionUserWithId;
-    } | null;
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
 
-    if (!session?.user?.id) {
-      return NextResponse.json({ error: "ต้องเข้าสู่ระบบก่อน" }, { status: 401 });
-    }
-
-    if (!mongoose.Types.ObjectId.isValid(session.user.id)) {
+    if (!mongoose.Types.ObjectId.isValid(sessionUser.id)) {
       return NextResponse.json({ error: "รหัสผู้ใช้ไม่ถูกต้อง" }, { status: 400 });
     }
 
     await connectMongoDB();
 
-    const me = new mongoose.Types.ObjectId(session.user.id);
+    const me = new mongoose.Types.ObjectId(sessionUser.id);
     const relations = await FriendRelation.find({
       status: "accepted",
       $or: [{ requesterId: me }, { addresseeId: me }],

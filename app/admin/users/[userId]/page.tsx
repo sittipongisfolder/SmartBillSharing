@@ -134,7 +134,7 @@ export default function AdminUserPage({ params }: { params: Promise<{ userId: st
               จัดการบัญชี
             </h2>
             {u.isSelf ? (
-              <p className="mt-2 text-ink-soft">นี่คือบัญชีของคุณ จัดการสิทธิ์หรือระงับบัญชีตัวเองไม่ได้ ใช้<Link href="/settings" className="font-semibold text-ink underline underline-offset-4">หน้าตั้งค่า</Link>แทน</p>
+              <p className="mt-2 text-ink-soft">นี่คือบัญชีของคุณ จัดการสิทธิ์หรือระงับบัญชีตัวเองไม่ได้ จัดการบัญชีของคุณได้ที่<Link href="/admin/account" className="font-semibold text-ink underline underline-offset-4">หน้าบัญชีของฉัน</Link></p>
             ) : (
               <div className="mt-3 flex flex-col gap-2">
                 <button

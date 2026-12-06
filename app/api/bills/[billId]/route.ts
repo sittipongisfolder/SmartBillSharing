@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/authOptions";
+import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
 import SlipReference from "@/models/slipReference";
@@ -94,12 +93,9 @@ type RouteContext = { params: Promise<{ billId: string }> };
 
 export async function GET(_req: NextRequest, ctx: RouteContext) {
   try {
-    const session = await getServerSession(authOptions);
-    const sessionUserId = (session?.user as { id?: string } | undefined)?.id;
-
-    if (!sessionUserId) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    const sessionUserId = sessionUser.id;
 
     const { billId } = await ctx.params;
     if (!isObjectIdString(billId)) {
@@ -182,12 +178,9 @@ export async function GET(_req: NextRequest, ctx: RouteContext) {
 //    items or the total there would leave shares that no longer add up to it.
 export async function PATCH(req: NextRequest, ctx: RouteContext) {
   try {
-    const session = await getServerSession(authOptions);
-    const sessionUserId = (session?.user as { id?: string } | undefined)?.id;
-
-    if (!sessionUserId) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    const sessionUserId = sessionUser.id;
 
     const { billId } = await ctx.params;
     if (!isObjectIdString(billId)) {
@@ -286,7 +279,7 @@ export async function PATCH(req: NextRequest, ctx: RouteContext) {
       billDoc.description = nextDescription;
       await billDoc.save();
       await recordAudit({
-        actor: { kind: "user", id: String(sessionUserId), email: session?.user?.email ?? null },
+        actor: { kind: "user", id: String(sessionUserId), email: sessionUser.email ?? null },
         action: "BILL_UPDATED",
         targetType: "bill",
         targetId: billId,
@@ -348,7 +341,7 @@ export async function PATCH(req: NextRequest, ctx: RouteContext) {
       const oldOwner = oldByUserId.get(ownerId);
       rows.unshift({
         userId: ownerId,
-        name: oldOwner?.name ?? (session?.user as { name?: string } | undefined)?.name ?? "เจ้าของบิล",
+        name: oldOwner?.name ?? sessionUser.name ?? "เจ้าของบิล",
         amount: 0,
       });
     }
@@ -437,7 +430,7 @@ export async function PATCH(req: NextRequest, ctx: RouteContext) {
 
     await billDoc.save();
     await recordAudit({
-      actor: { kind: "user", id: String(sessionUserId), email: session?.user?.email ?? null },
+      actor: { kind: "user", id: String(sessionUserId), email: sessionUser.email ?? null },
       action: "BILL_UPDATED",
       targetType: "bill",
       targetId: billId,
@@ -490,12 +483,9 @@ export async function PATCH(req: NextRequest, ctx: RouteContext) {
 
 export async function DELETE(_req: NextRequest, ctx: RouteContext) {
   try {
-    const session = await getServerSession(authOptions);
-    const sessionUserId = (session?.user as { id?: string } | undefined)?.id;
-
-    if (!sessionUserId) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    const sessionUserId = sessionUser.id;
 
     const { billId } = await ctx.params;
     if (!isObjectIdString(billId)) {
@@ -515,7 +505,7 @@ export async function DELETE(_req: NextRequest, ctx: RouteContext) {
 
     await Bill.deleteOne({ _id: billId });
     await recordAudit({
-      actor: { kind: "user", id: String(sessionUserId), email: session?.user?.email ?? null },
+      actor: { kind: "user", id: String(sessionUserId), email: sessionUser.email ?? null },
       action: "BILL_DELETED",
       targetType: "bill",
       targetId: billId,

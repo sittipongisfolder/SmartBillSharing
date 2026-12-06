@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import { connectMongoDB } from "@/lib/mongodb";
 import User from "@/models/user";
 import Bill from "@/models/bill";
+import FriendRelation from "@/models/friendRelation";
 import AuditLog from "@/models/auditLog";
 import { isAdminUser, requireAdmin } from "@/lib/adminAuth";
 import { recordAudit } from "@/lib/audit";
@@ -122,6 +123,22 @@ export async function GET(_req: Request, ctx: RouteContext) {
   });
 }
 
+const SPLITS_BILLS = "บัญชีนี้ใช้แบ่งบิลอยู่แล้ว กรุณาสร้างบัญชีผู้ดูแลระบบแยกต่างหาก";
+
+/**
+ * True when the account created a bill (any stage), is a participant on one,
+ * or has a pending or accepted friend relation in either direction. Rejected
+ * and canceled relations, a LINE link and notification settings do not count.
+ */
+async function splitsBills(userId: string): Promise<boolean> {
+  const id = new mongoose.Types.ObjectId(userId);
+  const [bill, relation] = await Promise.all([
+    Bill.exists({ $or: [{ createdBy: id }, { "participants.userId": id }] }),
+    FriendRelation.exists({ $or: [{ requesterId: id }, { addresseeId: id }], status: { $in: ["pending", "accepted"] } }),
+  ]);
+  return Boolean(bill || relation);
+}
+
 type Action =
   | { action: "set-role"; role: "admin" | "user" }
   | { action: "suspend"; reason?: string }
@@ -196,6 +213,14 @@ export async function PATCH(req: Request, ctx: RouteContext) {
       const refused = await actorRefused();
       if (refused) return refused;
       if ((fresh.role === "admin" ? "admin" : "user") === role) return NextResponse.json({ ok: true });
+      // An Admin is a separate account (ADR 0001): an account that already
+      // splits bills is not promoted. Read inside the lock, beside the
+      // last-admin check above. The lock serialises admin actions only: a
+      // User's own bill or friend write is not under it, so this read is a
+      // check at this moment, not a guarantee.
+      if (role === "admin" && (await splitsBills(userId))) {
+        return NextResponse.json({ ok: false, error: SPLITS_BILLS }, { status: 409 });
+      }
       await User.updateOne({ _id: userId }, { $set: { role } });
       await recordAudit({ actor, action: "ADMIN_ROLE_CHANGED", ...target, meta: { name: fresh.name, from: fresh.role ?? "user", to: role } });
       return NextResponse.json({ ok: true });

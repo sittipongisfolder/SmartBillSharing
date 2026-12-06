@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/authOptions";
+import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
 import User from "@/models/user";
@@ -13,6 +12,7 @@ import {
   itemsTotal,
   mergeParticipants,
   otherUserIds,
+  notYetOnBill,
   resolveItems,
   type StoredParticipant,
 } from "@/lib/billDraft";
@@ -40,8 +40,9 @@ function toPlain<T>(doc: T): T {
 
 export async function PATCH(req: NextRequest, context: RouteContext) {
   try {
-    const session = await getServerSession(authOptions);
-    const ownerId = (session?.user as { id?: string } | undefined)?.id ?? "";
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    const ownerId = sessionUser.id;
 
     if (!isObjectIdString(ownerId)) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -95,7 +96,8 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: "ผู้ร่วมบิลมากเกินไป" }, { status: 400 });
     }
 
-    const others = otherUserIds(merged, ownerId);
+    // Only people newly added are checked: those already stored stay.
+    const others = notYetOnBill(otherUserIds(merged, ownerId), existing);
     const known = await addableUserIds(ownerId, others);
     if (others.some((id) => !known.has(id))) {
       return NextResponse.json({ error: NOT_ADDABLE_TEXT }, { status: 400 });

@@ -1,7 +1,6 @@
 import mongoose from "mongoose";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/authOptions";
+import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
 import Invite from "@/models/invite";
@@ -44,17 +43,15 @@ function isParticipantPaid(participant: { paymentStatus?: unknown } | undefined)
 }
 
 export async function POST(req: Request, { params }: RouteContext) {
+  // First, so an Admin is refused whatever else the request gets wrong.
+  const sessionUser = await requireUser();
+  if (!isSessionUser(sessionUser)) return sessionUser;
+  const userId = sessionUser.id;
+
   const { billId } = await params;
 
   if (!mongoose.Types.ObjectId.isValid(billId)) {
     return NextResponse.json({ error: "billId ไม่ถูกต้อง" }, { status: 400 });
-  }
-
-  const session = await getServerSession(authOptions);
-  const userId = session?.user?.id;
-
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   const bodyUnknown: unknown = await req.json().catch(() => ({}));
@@ -190,6 +187,11 @@ export async function POST(req: Request, { params }: RouteContext) {
 }
 
 export async function GET(req: Request, { params }: RouteContext) {
+  // First, so an Admin is refused whatever else the request gets wrong.
+  const sessionUser = await requireUser();
+  if (!isSessionUser(sessionUser)) return sessionUser;
+  const userId = sessionUser.id;
+
   const { billId } = await params;
 
   if (!mongoose.Types.ObjectId.isValid(billId)) {
@@ -202,13 +204,6 @@ export async function GET(req: Request, { params }: RouteContext) {
       { error: "participantId ไม่ถูกต้อง" },
       { status: 400 },
     );
-  }
-
-  const session = await getServerSession(authOptions);
-  const userId = session?.user?.id;
-
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   await connectMongoDB();

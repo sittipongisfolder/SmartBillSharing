@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
 import mongoose from 'mongoose';
 
-import { authOptions } from '@/lib/authOptions';
+import { requireUser, isSessionUser } from '@/lib/adminAuth';
 import { connectMongoDB } from '@/lib/mongodb';
 import NotificationSettings from '@/models/notificationSettings';
 import type { NotificationType } from '@/models/notification';
@@ -60,10 +59,10 @@ function normalizeSettingsDocToDTO(doc: unknown): SettingsDTO {
   };
 }
 
-export async function GET(): Promise<NextResponse<ResOk | ResErr>> {
-  const session = await getServerSession(authOptions);
-  const userIdStr = session?.user?.id;
-  if (!userIdStr) return NextResponse.json({ ok: false, message: 'Unauthorized' }, { status: 401 });
+export async function GET(): Promise<NextResponse<ResOk | ResErr> | NextResponse> {
+  const sessionUser = await requireUser();
+  if (!isSessionUser(sessionUser)) return sessionUser;
+  const userIdStr = sessionUser.id;
 
   const userId = toUserObjectId(userIdStr);
   if (!userId) return NextResponse.json({ ok: false, message: 'Invalid user id' }, { status: 400 });
@@ -89,10 +88,10 @@ export async function GET(): Promise<NextResponse<ResOk | ResErr>> {
   return NextResponse.json({ ok: true, settings: normalizeSettingsDocToDTO(updated) }, { status: 200 });
 }
 
-export async function PATCH(req: Request): Promise<NextResponse<{ ok: true; message: string } | ResErr>> {
-  const session = await getServerSession(authOptions);
-  const userIdStr = session?.user?.id;
-  if (!userIdStr) return NextResponse.json({ ok: false, message: 'Unauthorized' }, { status: 401 });
+export async function PATCH(req: Request): Promise<NextResponse<{ ok: true; message: string } | ResErr> | NextResponse> {
+  const sessionUser = await requireUser();
+  if (!isSessionUser(sessionUser)) return sessionUser;
+  const userIdStr = sessionUser.id;
 
   const userId = toUserObjectId(userIdStr);
   if (!userId) return NextResponse.json({ ok: false, message: 'Invalid user id' }, { status: 400 });

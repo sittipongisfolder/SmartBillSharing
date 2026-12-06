@@ -83,7 +83,7 @@ function UserMenu({ name, isAdmin }: { name: string; isAdmin: boolean }) {
               </Link>
             </MenuItem>
             <MenuItem>
-              <Link href="/settings" className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-ink data-[focus]:bg-table">
+              <Link href="/admin/account" className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-ink data-[focus]:bg-table">
                 <Cog6ToothIcon className="h-5 w-5" aria-hidden="true" />
                 ตั้งค่าบัญชีของฉัน
               </Link>

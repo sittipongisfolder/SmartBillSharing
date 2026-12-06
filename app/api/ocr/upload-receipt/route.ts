@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/authOptions';
+import { requireUser, isSessionUser } from '@/lib/adminAuth';
 import { uploadBillReceiptBuffer } from '@/lib/cloudinary';
 import { connectMongoDB } from '@/lib/mongodb';
 import { idOf } from '@/lib/billAccess';
@@ -14,11 +13,9 @@ export const runtime = 'nodejs';
 // into a bill's folder only when the bill is the caller's own.
 export async function POST(req: NextRequest) {
   try {
-    const session = await getServerSession(authOptions);
-    const userId = (session?.user as { id?: string } | undefined)?.id ?? '';
-    if (!userId) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    const userId = sessionUser.id;
 
     if (bodyTooLarge(req.headers.get('content-length'))) {
       return NextResponse.json({ error: 'ไฟล์รูปใหญ่เกินไป' }, { status: 413 });
