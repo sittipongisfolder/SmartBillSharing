@@ -14,6 +14,7 @@ import {
 } from '@heroicons/react/24/outline';
 import type { ComponentType, ReactNode, SVGProps } from 'react';
 import { Avatar } from '@/components/ui/Bits';
+import { showsPhoneTabBar } from '@/lib/client/phoneNav';
 import NotificationBell from './NotificationBell';
 
 /** Pages a visitor sees without signing in: they get no navigation. */
@@ -116,6 +117,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const name = user?.name ?? '';
   const isAdmin = user?.role === 'admin' || pathname.startsWith('/admin');
   const signedIn = status === 'authenticated';
+  // Making a bill is a focus mode on a phone: the page has its own bottom bar.
+  const tabBar = !isAdmin && showsPhoneTabBar(pathname);
 
   return (
     <>
@@ -164,12 +167,12 @@ export default function AppShell({ children }: { children: ReactNode }) {
       </header>
 
       {/* Room at the bottom for the phone's bar, so it never covers a page's last button. */}
-      <div id="main" className={isAdmin ? 'pb-12' : 'pb-nav'}>
+      <div id="main" className={isAdmin ? 'pb-12' : tabBar ? 'pb-nav' : 'md:pb-12'}>
         {children}
       </div>
 
       {/* Phone: the same places within reach of a thumb, the new bill in the middle. */}
-      {!isAdmin ? (
+      {tabBar ? (
         <nav
           className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-paper pb-[env(safe-area-inset-bottom,0px)] md:hidden"
           aria-label="เมนูหลัก"
