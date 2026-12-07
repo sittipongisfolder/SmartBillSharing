@@ -220,3 +220,36 @@ describe("the pill writes amounts as the summary does", () => {
     expect(statusPill(more).text).toBe("แบ่งเกินยอดบิล 2,400.00 ฿");
   });
 });
+
+describe("percent rows: which field shows a derived value", () => {
+  it("marks both fields of every row derived while nobody has typed", () => {
+    const view = percentView(four());
+    expect(view.rows.map((r) => r.percentDerived)).toEqual([true, true, true, true]);
+    expect(view.rows.map((r) => r.amountDerived)).toEqual([true, true, true, true]);
+  });
+
+  it("marks only the other field derived once a row has a typed value", () => {
+    const s = typeKeys(four(), "typePercent", "o", "40");
+    const owner = percentView(s).rows[0];
+    expect(owner.percentDerived).toBe(false);
+    expect(owner.amountDerived).toBe(true);
+    const s2 = typeKeys(four(), "typeAmount", "o", "100");
+    const owner2 = percentView(s2).rows[0];
+    expect(owner2.amountDerived).toBe(false);
+    expect(owner2.percentDerived).toBe(true);
+  });
+
+  it("marks an empty field (a person left without a value) not derived: nothing to replace", () => {
+    const s = typeKeys(four(), "typePercent", "o", "40");
+    const nik = percentView(s).rows[1];
+    expect(nik.percentField).toBe("");
+    expect(nik.percentDerived).toBe(false);
+    expect(nik.amountDerived).toBe(false);
+  });
+
+  it("goes back to derived when the typed value is cleared", () => {
+    let s = typeKeys(four(), "typePercent", "o", "40");
+    s = formReducer(s, typePercent("o", ""));
+    expect(percentView(s).rows[0].percentDerived).toBe(true);
+  });
+});
