@@ -177,3 +177,41 @@ export function sharesMatchTotal(amounts: unknown[], total: number): boolean {
   }
   return sum === toSatang(total);
 }
+
+// Satang arithmetic. Whole satang in, whole satang out, so a caller outside this
+// file never adds, multiplies or caps money with its own operators.
+
+/** The sum of whole satang amounts (0 for none). */
+export function addSatang(...values: number[]): number {
+  return values.reduce((sum, value) => sum + value, 0);
+}
+
+/** a - b in satang; negative when b is more (a discount). */
+export function subtractSatang(a: number, b: number): number {
+  return a - b;
+}
+
+/** A unit price in satang times a whole quantity. */
+export function multiplySatang(satang: number, count: number): number {
+  return satang * count;
+}
+
+/** The amount, but never more than `max`. */
+export function capSatang(satang: number, max: number): number {
+  return Math.min(satang, max);
+}
+
+/** The amount without its sign. */
+export function absSatang(satang: number): number {
+  return Math.abs(satang);
+}
+
+/** A percent figure, not money: `part` of `total` in satang, to two decimals; 0 when the total is 0. */
+export function percentOfSatang(part: number, total: number): number {
+  return total > 0 ? parseMoney((part * 100) / total) : 0;
+}
+
+/** A percent kept between 0 and 100. */
+export function clampPercent(percent: number): number {
+  return Math.min(Math.max(percent, 0), 100);
+}

@@ -1,0 +1,55 @@
+{
+  "title": "ร้านส้มตำ",
+  "totalPrice": 341,
+  "splitType": "personal",
+  "participant": [
+    { "kind": "user", "userId": "6b0e9e1371d3760999949274", "name": "test-owner", "amount": 273.56 },
+    { "kind": "guest_placeholder", "name": "Guest 1", "amount": 33.72 },
+    { "kind": "guest_placeholder", "name": "Guest 2", "amount": 33.72 }
+  ],
+  "participants": [
+    { "kind": "user", "userId": "6b0e9e1371d3760999949274", "name": "test-owner", "amount": 273.56 },
+    { "kind": "guest_placeholder", "name": "Guest 1", "amount": 33.72 },
+    { "kind": "guest_placeholder", "name": "Guest 2", "amount": 33.72 }
+  ],
+  "description": "",
+  "items": [
+    {
+      "items": "[test-owner] ข้าวผัด",
+      "qty": 2,
+      "unit_price": 80,
+      "price": 160,
+      "line_total": 160,
+      "ownerId": "ecaa9483-e58b-4e6e-82c6-8461d048625e",
+      "sharedWith": [],
+      "splitMode": "single",
+      "assignedParticipantKeys": ["user:6b0e9e1371d3760999949274"]
+    },
+    {
+      "items": "[Shared:test-owner,Guest 1,Guest 2] ต้มยำ",
+      "qty": 3,
+      "unit_price": 30,
+      "price": 90,
+      "line_total": 90,
+      "ownerId": "__shared__",
+      "sharedWith": [
+        "ecaa9483-e58b-4e6e-82c6-8461d048625e",
+        "ff0d51a3-f788-477c-a6fd-c9f2e28f611d",
+        "74d8963a-066c-4060-b0ca-1f7fad38f2b2"
+      ],
+      "splitMode": "shared",
+      "assignedParticipantKeys": ["user:6b0e9e1371d3760999949274", "placeholder:guest 1", "placeholder:guest 2"]
+    },
+    {
+      "items": "ปลาทอด",
+      "qty": 1,
+      "unit_price": 60,
+      "price": 60,
+      "line_total": 60,
+      "ownerId": "",
+      "sharedWith": [],
+      "splitMode": "equal",
+      "assignedParticipantKeys": []
+    }
+  ]
+}
