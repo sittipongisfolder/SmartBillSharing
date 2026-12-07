@@ -7,6 +7,7 @@ import { MinusIcon, PlusIcon } from "@heroicons/react/24/outline";
 import MoneyInput from "@/components/MoneyInput";
 import { normalizeMoneyText } from "@/lib/money";
 import type { SplitType } from "@/lib/createBill";
+import { splitTypeLabel } from "@/lib/labels";
 
 /** A money field: 48 px, right-aligned, tabular figures, "฿" inside, decimal keypad. */
 export function MoneyField({
@@ -86,9 +87,9 @@ export function StepHeader({ n, title, aside, done }: { n: number; title: string
 }
 
 const TYPES: Array<[SplitType, string]> = [
-  ["equal", "หารเท่ากัน"],
-  ["percentage", "ตามสัดส่วน"],
-  ["personal", "ตามรายการ"],
+  ["equal", splitTypeLabel("equal")],
+  ["percentage", splitTypeLabel("percentage")],
+  ["personal", splitTypeLabel("personal")],
 ];
 
 /** Changes the way of splitting; nothing typed is lost. */

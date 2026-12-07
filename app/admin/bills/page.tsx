@@ -95,8 +95,8 @@ function BillsInner() {
         <select id="bill-split" className="field sm:w-44" value={splitType} onChange={(e) => setSplitType(e.target.value)}>
           <option value="">ทุกวิธีหาร</option>
           <option value="equal">หารเท่ากัน</option>
-          <option value="percentage">แบ่งตามเปอร์เซ็นต์</option>
-          <option value="personal">แบ่งตามรายการ</option>
+          <option value="percentage">ตามสัดส่วน</option>
+          <option value="personal">ตามรายการ</option>
         </select>
       </div>
 

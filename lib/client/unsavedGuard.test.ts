@@ -10,7 +10,7 @@ import {
 } from "@/lib/client/unsavedGuard";
 
 const plainClick = { defaultPrevented: false, button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
-const HERE = "http://localhost:3000/open-bill/create-equal";
+const HERE = "http://localhost:3000/open-bill/new";
 
 describe("isDirty", () => {
   it("is false for equal values and true for any difference", () => {
