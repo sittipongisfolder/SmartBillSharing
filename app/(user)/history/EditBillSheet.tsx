@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
 import MoneyInput from '@/components/MoneyInput';
 import { Sheet } from '@/components/ui/Sheet';
 import { useFeedback } from '@/components/ui/Feedback';
 import { api, errorText } from '@/lib/client/api';
-import { isDirty, UNSAVED_MESSAGE } from '@/lib/client/unsavedGuard';
+import { askBeforeDiscard, EDIT_BILL_DISCARD_QUESTION } from '@/lib/client/discardChanges';
+import { isDirty } from '@/lib/client/unsavedGuard';
 import { useUnsavedGuard } from '@/lib/client/useUnsavedGuard';
 import { formatAmount, normalizeMoneyText, splitEqually, toSatang } from '@/lib/money';
 
@@ -66,7 +67,7 @@ export default function EditBillSheet({
   users: Person[];
   onSaved: (updated: EditableBill) => void;
 }) {
-  const { toast } = useFeedback();
+  const { toast, confirm } = useFeedback();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [items, setItems] = useState<ItemRow[]>([]);
@@ -128,10 +129,18 @@ export default function EditBillSheet({
   }, [open, bill, loadedFrom, title, description, items, total, people]);
   useUnsavedGuard(changed);
 
-  // Esc, the backdrop, the X and Cancel all come here; saving closes through onClose directly.
-  const requestClose = () => {
-    if (changed && !window.confirm(UNSAVED_MESSAGE)) return;
-    onClose();
+  // Esc, the backdrop, the X and Cancel all come here; saving closes through onClose directly,
+  // and while it runs a close request does nothing (Cancel is disabled then too).
+  // A second request while the question is open (a double tap) is ignored, so it asks once.
+  const asking = useRef(false);
+  const requestClose = async () => {
+    if (asking.current) return;
+    asking.current = true;
+    try {
+      if (await askBeforeDiscard({ changed, saving }, EDIT_BILL_DISCARD_QUESTION, confirm)) onClose();
+    } finally {
+      asking.current = false;
+    }
   };
 
   const itemsTotal = useMemo(() => sum(items.map((i) => i.price)), [items]);
@@ -203,12 +212,12 @@ export default function EditBillSheet({
   return (
     <Sheet
       open={open}
-      onClose={requestClose}
+      onClose={() => void requestClose()}
       title="แก้ไขบิล"
       size="lg"
       footer={
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <button type="button" className="btn btn-quiet" onClick={requestClose} disabled={saving}>
+          <button type="button" className="btn btn-quiet" onClick={() => void requestClose()} disabled={saving}>
             ยกเลิก
           </button>
           <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={saving}>
