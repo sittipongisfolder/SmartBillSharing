@@ -10,9 +10,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { usePathname } from "next/navigation";
 import { CheckCircleIcon, ExclamationTriangleIcon, XMarkIcon } from "@heroicons/react/24/solid";
 import { Sheet } from "@/components/ui/Sheet";
 import { ASK_EVENT, NOTIFY_EVENT, type AskDetail, type NotifyDetail } from "@/lib/client/notify";
+import { createQuestionSlot } from "@/lib/client/questionSlot";
 
 // Messages and questions that belong to the page, not to the browser: a toast
 // that does not stop the person, and a question they answer inside the app.
@@ -49,7 +51,9 @@ const TOAST_MS = 4500;
 export function FeedbackProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [question, setQuestion] = useState<ConfirmOptions | null>(null);
-  const resolver = useRef<((answer: boolean) => void) | null>(null);
+  // The open question's answer and the page that asked it (lib/client/questionSlot.ts).
+  const [slot] = useState(createQuestionSlot);
+  const pathname = usePathname();
   const nextId = useRef(1);
   const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
 
@@ -76,6 +80,27 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     [dismiss],
   );
 
+  // Every question is stamped with the URL path it was asked on. The address bar
+  // is read (not usePathname) because a question the next page asks while
+  // mounting runs before this provider's route effect; the router has already
+  // written the new URL by then, so that question is stamped with the new page
+  // and kept.
+  const openQuestion = useCallback(
+    (options: ConfirmOptions, resolve: (answer: boolean) => void) => {
+      slot.open(resolve, window.location.pathname);
+      setQuestion(options);
+    },
+    [slot],
+  );
+
+  // Leaving the page (Back, a link) while a question is open answers it "no"
+  // and closes it, so it never sits over the next page and the old page's
+  // action (a delete) never runs from there. A change of the query string
+  // alone is the same page and keeps it.
+  useEffect(() => {
+    if (slot.routeChanged(window.location.pathname)) setQuestion(null);
+  }, [pathname, slot]);
+
   // Messages and questions sent from outside React (lib/client/notify.ts).
   useEffect(() => {
     const onNotify = (e: Event) => {
@@ -84,9 +109,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     };
     const onAsk = (e: Event) => {
       const { title, confirmText, danger, resolve } = (e as CustomEvent<AskDetail>).detail;
-      resolver.current?.(false);
-      resolver.current = resolve;
-      setQuestion({ title, confirmText, danger });
+      openQuestion({ title, confirmText, danger }, resolve);
     };
     window.addEventListener(NOTIFY_EVENT, onNotify);
     window.addEventListener(ASK_EVENT, onAsk);
@@ -94,7 +117,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
       window.removeEventListener(NOTIFY_EVENT, onNotify);
       window.removeEventListener(ASK_EVENT, onAsk);
     };
-  }, [push]);
+  }, [push, openQuestion]);
 
   useEffect(() => {
     const all = timers.current;
@@ -105,10 +128,9 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const answer = useCallback((value: boolean) => {
-    resolver.current?.(value);
-    resolver.current = null;
+    slot.answer(value);
     setQuestion(null);
-  }, []);
+  }, [slot]);
 
   const api = useMemo<FeedbackApi>(
     () => ({
@@ -117,14 +139,10 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
         error: (text) => push("error", text),
       },
       confirm: (options) =>
-        new Promise<boolean>((resolve) => {
-          // A second question while one is open: the first counts as "no".
-          resolver.current?.(false);
-          resolver.current = resolve;
-          setQuestion(options);
-        }),
+        // A second question while one is open: the first counts as "no".
+        new Promise<boolean>((resolve) => openQuestion(options, resolve)),
     }),
-    [push],
+    [push, openQuestion],
   );
 
   return (
