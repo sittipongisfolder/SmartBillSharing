@@ -10,6 +10,8 @@ import { DRAFT_EXPIRY_LINE, lineTotal, quantity, waitingGuests, type Problem, ty
 import { useCreateBill } from "@/lib/createBill/useCreateBill";
 import { MoneyField, QtyStepper, StepHeader, SummaryBar, TypeSwitch } from "./kit";
 import { PeopleSheet } from "./PeopleSheet";
+import { PercentRows } from "./PercentRows";
+import { percentView } from "@/lib/createBill/percentRows";
 import { ReceiptCard } from "./ReceiptCard";
 import { OcrReviewSheet } from "./OcrReviewSheet";
 import { ImageZoomModal } from "@/components/ImageZoomModal";
@@ -38,6 +40,7 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
   const openPicker = useRef<((mode: PickMode) => void) | null>(null);
   const { card, review, photoUrl } = receiptStep;
   const { total, computed, pill, contacts, meId } = derived;
+  const missingNote = "ใส่เปอร์เซ็นต์หรือจำนวนเงินให้ครบทุกคน";
 
   const changeType = (t: SplitType) => {
     dispatch({ type: "setSplitType", splitType: t });
@@ -269,6 +272,22 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
         />
       </section>
 
+      {state.splitType === "percentage" ? (
+        <section className="mt-6" id="field-percent" aria-label="แบ่งยอดตามสัดส่วน">
+          <StepHeader n={4} title={`แบ่งยอด ${formatAmount(total.total)} ฿`} />
+          <div id="field-shares">
+            <PercentRows
+              view={percentView(state)}
+              total={total.total}
+              invalid={problems.some((p) => p.field === "percent" || p.field === "shares")}
+              dispatch={dispatch}
+            />
+          </div>
+          <FieldErrors problems={problems} field="percent" />
+          <FieldErrors problems={problems} field="shares" />
+        </section>
+      ) : null}
+
       <section className="mt-6" aria-label="สรุปใครจ่ายเท่าไร">
         <Receipt className="px-1">
           <div className="space-y-2 px-4 pb-3 pt-4">
@@ -287,7 +306,13 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
       <SummaryBar
         total={formatAmount(total.total)}
         pill={pill}
-        note={waitingGuests(state.participants) > 0 ? "เปิดบิลได้เมื่อ Guest ทุกคนเข้าร่วม หรือนำช่องที่ไม่ใช้ออก" : undefined}
+        note={
+          waitingGuests(state.participants) > 0
+            ? "เปิดบิลได้เมื่อ Guest ทุกคนเข้าร่วม หรือนำช่องที่ไม่ใช้ออก"
+            : state.splitType === "percentage" && computed.percentMissing && pill.text !== missingNote
+              ? missingNote
+              : undefined
+        }
         saving={saving}
         busy={card.phase === "reading"}
         onSave={() => void actions.save()}

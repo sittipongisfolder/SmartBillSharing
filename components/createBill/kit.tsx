@@ -119,7 +119,7 @@ export function SummaryBar({
   onSave,
 }: {
   total: string;
-  pill: { tone: "ok" | "wait"; text: string };
+  pill: { tone: "ok" | "wait" | "bad"; text: string };
   /** One short line under the pill that says why, when it needs saying. */
   note?: string;
   saving: boolean;
@@ -137,7 +137,7 @@ export function SummaryBar({
           </p>
           <p
             className={`mt-0.5 inline-block max-w-full truncate rounded-full px-2.5 py-0.5 text-sm font-semibold ${
-              pill.tone === "ok" ? "bg-paid-wash text-paid" : "bg-saffron-wash text-saffron-deep"
+              pill.tone === "ok" ? "bg-paid-wash text-paid" : pill.tone === "bad" ? "bg-owe-wash text-owe" : "bg-saffron-wash text-saffron-deep"
             }`}
             role="status"
           >

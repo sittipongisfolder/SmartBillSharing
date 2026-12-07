@@ -96,8 +96,8 @@ describe("the order of problems", () => {
     expect(formProblems(fresh()).map((p) => p.field)).toEqual(["title", "participants", "items", "total"]);
   });
 
-  it("gives percent and shares problems way to the one refusal the page can show", () => {
-    const state = formReducer(fresh(), { type: "setSplitType", splitType: "percentage" });
+  it("gives percent and shares problems way to the one refusal the page can show (by item, until #54)", () => {
+    const state = formReducer(fresh(), { type: "setSplitType", splitType: "personal" });
     expect(formProblems(state).map((p) => p.field)).toEqual(["title", "participants", "items", "total", "split"]);
     const typed = run(
       state,
