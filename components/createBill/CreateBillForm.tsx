@@ -2,14 +2,14 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { PlusIcon, TrashIcon, XMarkIcon } from "@heroicons/react/24/outline";
+import { CheckIcon, LinkIcon, PlusIcon, TrashIcon, UserPlusIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { Avatar, EmptyState } from "@/components/ui/Bits";
 import { Leader, Receipt } from "@/components/ui/Receipt";
-import { Sheet } from "@/components/ui/Sheet";
 import { formatAmount, parseMoney } from "@/lib/money";
-import { lineTotal, quantity, type Problem, type SplitType } from "@/lib/createBill";
+import { DRAFT_EXPIRY_LINE, lineTotal, quantity, waitingGuests, type Problem, type SplitType } from "@/lib/createBill";
 import { useCreateBill } from "@/lib/createBill/useCreateBill";
 import { MoneyField, QtyStepper, StepHeader, SummaryBar, TypeSwitch } from "./kit";
+import { PeopleSheet } from "./PeopleSheet";
 
 function FieldErrors({ problems, field }: { problems: Problem[]; field: string }) {
   const mine = problems.filter((p) => p.field === field);
@@ -26,7 +26,8 @@ function FieldErrors({ problems, field }: { problems: Problem[]; field: string }
 }
 
 export default function CreateBillForm({ initialType }: { initialType: SplitType }) {
-  const { state, derived, problems, serverError, saving, contactsFailed, actions } = useCreateBill(initialType);
+  const { state, derived, problems, refusal, saving, contactsFailed, draftBillId, inviteLinks, copied, inviting, inviteNote, dismissRefusal, actions } =
+    useCreateBill(initialType);
   const { dispatch } = actions;
   const [adding, setAdding] = useState(false);
   const { total, computed, pill, contacts, meId } = derived;
@@ -40,7 +41,6 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
   };
 
   const usedIds = new Set(state.participants.filter((p) => p.userId).map((p) => p.userId as string));
-  const available = contacts.filter((c) => c._id !== meId && !usedIds.has(c._id));
   const named = state.participants.filter((p) => p.name.trim());
 
   return (
@@ -50,6 +50,9 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
           <XMarkIcon className="h-6 w-6" aria-hidden="true" />
         </Link>
         <h1 className="font-display text-xl font-bold">สร้างบิลใหม่</h1>
+        {draftBillId ? (
+          <span className="ml-auto rounded-full bg-saffron-wash px-3 py-1 text-sm font-semibold text-saffron-deep">ฉบับร่าง</span>
+        ) : null}
       </div>
 
       <TypeSwitch value={state.splitType} onChange={changeType} />
@@ -63,12 +66,22 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
         </div>
       ) : null}
 
-      {problems.length > 0 || serverError ? (
+      {problems.length > 0 || refusal ? (
         <div className="note note-error mt-4" role="alert" id="problem-summary">
           <p className="font-semibold">
-            {serverError ? serverError : `ยังบันทึกไม่ได้ มี ${problems.length} เรื่องที่ต้องแก้`}
+            {refusal ? refusal.text : `ยังบันทึกไม่ได้ มี ${problems.length} เรื่องที่ต้องแก้`}
           </p>
-          {problems.length > 0 && !serverError ? (
+          {refusal?.restartable ? (
+            <div className="mt-3 flex gap-2">
+              <button type="button" className="btn btn-primary min-h-12 flex-1" onClick={actions.restart}>
+                เริ่มใหม่ (เก็บรายการไว้)
+              </button>
+              <button type="button" className="btn btn-quiet min-h-12 flex-1" onClick={dismissRefusal}>
+                ปิด
+              </button>
+            </div>
+          ) : null}
+          {problems.length > 0 && !refusal ? (
             <ul className="mt-1 list-disc pl-5">
               {problems.map((p) => (
                 <li key={p.message}>{p.message}</li>
@@ -98,14 +111,32 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
 
       <section className="mt-6" id="field-participants">
         <StepHeader n={2} title="ใครอยู่ในบิลนี้" aside={`${named.length} คน`} />
+        {inviteNote && waitingGuests(state.participants) > 0 ? (
+          <p className="note note-ok mb-2 break-all text-sm" role="status">
+            {inviteNote}
+          </p>
+        ) : null}
         <ul className="panel divide-y divide-line-soft">
           {state.participants.map((p, index) => (
-            <li key={p.localId} className="flex min-h-[3.75rem] items-center gap-3 px-3">
+            <li key={p.localId} className="flex min-h-[3.75rem] items-center gap-2 px-3">
               <Avatar name={p.name || "?"} size="sm" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium">{p.name || "กำลังโหลด..."}</span>
                 {index === 0 ? <span className="text-xs text-saffron-deep">เจ้าของบิล</span> : null}
+                {p.kind === "guest_placeholder" ? <span className="text-xs text-saffron-deep">รอเชิญ</span> : null}
+                {p.kind === "guest" ? <span className="text-xs text-paid">เข้าร่วม</span> : null}
               </span>
+              {p.kind === "guest_placeholder" ? (
+                <button
+                  type="button"
+                  className="btn btn-quiet min-h-11 shrink-0 px-3 text-sm"
+                  disabled={inviting !== ""}
+                  onClick={() => void actions.invite(p.localId)}
+                >
+                  {copied === p.localId ? <CheckIcon className="h-5 w-5" aria-hidden="true" /> : <LinkIcon className="h-5 w-5" aria-hidden="true" />}
+                  {copied === p.localId ? "คัดลอกแล้ว" : inviteLinks[p.localId] ? "คัดลอกลิงก์" : inviting === p.localId ? "กำลังสร้าง..." : "เชิญ"}
+                </button>
+              ) : null}
               {index > 0 ? (
                 <button
                   type="button"
@@ -119,10 +150,17 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
             </li>
           ))}
         </ul>
-        <button type="button" className="btn btn-quiet mt-2" onClick={() => setAdding(true)}>
-          <PlusIcon className="h-5 w-5" aria-hidden="true" />
-          เพิ่มเพื่อน
-        </button>
+        {draftBillId ? <p className="mt-2 text-sm text-ink-soft">{DRAFT_EXPIRY_LINE}</p> : null}
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button type="button" className="btn btn-quiet" onClick={() => setAdding(true)}>
+            <PlusIcon className="h-5 w-5" aria-hidden="true" />
+            เพิ่มเพื่อน
+          </button>
+          <button type="button" className="btn btn-quiet" onClick={actions.addGuest}>
+            <UserPlusIcon className="h-5 w-5" aria-hidden="true" />
+            เพิ่ม Guest
+          </button>
+        </div>
         <FieldErrors problems={problems} field="participants" />
       </section>
 
@@ -231,31 +269,23 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
         </Receipt>
       </section>
 
-      <SummaryBar total={formatAmount(total.total)} pill={pill} saving={saving} onSave={() => void actions.save()} />
+      <SummaryBar
+        total={formatAmount(total.total)}
+        pill={pill}
+        note={waitingGuests(state.participants) > 0 ? "เปิดบิลได้เมื่อ Guest ทุกคนเข้าร่วม หรือนำช่องที่ไม่ใช้ออก" : undefined}
+        saving={saving}
+        onSave={() => void actions.save()}
+      />
 
-      <Sheet open={adding} onClose={() => setAdding(false)} title="เพิ่มเพื่อน" footer={<button type="button" className="btn btn-quiet btn-block" onClick={() => setAdding(false)}>เสร็จ</button>}>
-        <p className="mb-2 text-sm font-semibold">เพื่อนและคนที่เคยหารด้วย ({available.length})</p>
-        {available.length === 0 ? (
-          <p className="py-4 text-center text-ink-soft">
-            {contacts.length <= 1 ? "ยังไม่มีเพื่อน" : "เพิ่มเพื่อนทุกคนแล้ว"}
-          </p>
-        ) : (
-          <ul className="space-y-1">
-            {available.map((c) => (
-              <li key={c._id} className="flex min-h-[3.75rem] items-center gap-3 rounded-lg px-1">
-                <Avatar name={c.name} size="sm" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{c.name}</span>
-                  <span className="block truncate text-xs text-ink-soft">{c.email}</span>
-                </span>
-                <button type="button" className="btn btn-quiet min-h-11" onClick={() => actions.addFriend(c)}>
-                  เพิ่ม
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Sheet>
+      <PeopleSheet
+        open={adding}
+        onClose={() => setAdding(false)}
+        contacts={contacts}
+        contactsLoading={contacts.length === 0 && !contactsFailed}
+        usedUserIds={usedIds}
+        meId={meId}
+        onAdd={actions.addFriend}
+      />
     </div>
   );
 }

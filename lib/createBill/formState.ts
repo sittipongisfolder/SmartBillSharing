@@ -2,7 +2,8 @@
 // unsaved-changes guard (#14) and the sticky bar read from this same state, so
 // they cannot drift from what the person sees.
 import { createFormHasInput } from "@/lib/client/unsavedGuard";
-import { isSelectableParticipant } from "./draftRows";
+import { isSelectableParticipant, type DraftDbParticipant } from "./draftRows";
+import { applyDraftRows, nextGuestName, waitingGuests } from "./draft";
 import { computeBill } from "./shares";
 import { validateBill } from "./validate";
 import { typeTotal } from "./total";
@@ -25,6 +26,12 @@ export type FormAction =
   | { type: "useItemsTotal" }
   | { type: "addPerson"; person: Participant }
   | { type: "removePerson"; localId: string }
+  /** An empty "Guest N" seat, to be filled by whoever opens the invite link. */
+  | { type: "addGuest"; localId: string }
+  /** The draft's rows from the server (ids, and Guests who joined). */
+  | { type: "syncDraft"; rows: DraftDbParticipant[]; idsOnly?: boolean }
+  /** The draft is gone: keep what was typed, drop what belonged to the draft. */
+  | { type: "restartKeepingItems" }
   /** The signed-in owner became known: the first row is theirs. */
   | { type: "setOwner"; userId: string; name: string };
 
@@ -75,6 +82,25 @@ export function formReducer(state: FormState, action: FormAction): FormState {
       // The owner (first row) cannot be removed.
       if (state.participants[0]?.localId === action.localId) return state;
       return { ...state, participants: state.participants.filter((p) => p.localId !== action.localId) };
+    case "addGuest":
+      return {
+        ...state,
+        participants: [...state.participants, { localId: action.localId, kind: "guest_placeholder", name: nextGuestName(state.participants) }],
+      };
+    case "syncDraft": {
+      const participants = applyDraftRows(state.participants, action.rows, { idsOnly: action.idsOnly });
+      return participants === state.participants ? state : { ...state, participants };
+    }
+    case "restartKeepingItems":
+      return {
+        ...state,
+        // Friends stay; a Guest, joined or not, goes back to an empty seat of the new draft.
+        participants: state.participants.map((p): Participant => {
+          const kept: Participant = { localId: p.localId, kind: p.kind, name: p.name };
+          if (p.userId) kept.userId = p.userId;
+          return p.kind === "guest" ? { ...kept, kind: "guest_placeholder" } : kept;
+        }),
+      };
     case "setOwner": {
       const [head, ...tail] = state.participants;
       const rest = tail.filter((p) => !(p.kind === "user" && p.userId === action.userId));
@@ -130,5 +156,7 @@ export function statusPill(state: FormState): { tone: StatusTone; text: string }
   const people = state.participants.filter(isSelectableParticipant).length;
   if (computed.total.total <= 0) return { tone: "wait", text: "ใส่รายการและราคาก่อน" };
   if (people < 2) return { tone: "wait", text: "เพิ่มเพื่อนก่อน" };
+  const waiting = waitingGuests(state.participants);
+  if (waiting > 0) return { tone: "wait", text: `รอ Guest ${waiting} เข้าร่วม` };
   return { tone: "ok", text: `หารครบ ${people} คน` };
 }
