@@ -183,9 +183,9 @@ describe("percent split: the saved bill and the page", () => {
     expect(formProblems(forty()).some((p) => p.field === "split")).toBe(false);
   });
 
-  it("still holds back by-item until its own ticket", () => {
+  it("does not hold back by-item either: the percent rows are simply not part of it", () => {
     const s = formReducer(forty(), { type: "setSplitType", splitType: "personal" });
-    expect(formProblems(s).map((p) => p.field)).toEqual(["split"]);
+    expect(formProblems(s).map((p) => p.field)).toEqual([]);
   });
 
   it("keeps the typed percents when the type is switched away and back", () => {

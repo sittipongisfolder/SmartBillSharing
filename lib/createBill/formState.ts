@@ -5,7 +5,7 @@ import { createFormHasInput } from "@/lib/client/unsavedGuard";
 import { isSelectableParticipant, type DraftDbParticipant } from "./draftRows";
 import { applyDraftRows, nextGuestName, waitingGuests } from "./draft";
 import { clampPercent, formatAmount, parseMoney } from "@/lib/money";
-import { computeBill } from "./shares";
+import { computeBill, pickedIds } from "./shares";
 import { percentView } from "./percentRows";
 import { validateBill } from "./validate";
 import { typeTotal } from "./total";
@@ -34,6 +34,12 @@ export type FormAction =
   | { type: "fillRemainder"; localId: string }
   | { type: "addPerson"; person: Participant }
   | { type: "removePerson"; localId: string }
+  /** By item: a tap on a person's chip on an item (on = picked, off = taken away). */
+  | { type: "toggleAssign"; itemId: string; localId: string }
+  /** By item: "ทุกคน", every person on the bill is on the item. */
+  | { type: "assignAll"; itemId: string }
+  /** By item: "ล้าง", nobody is on the item (it counts as the owner's). */
+  | { type: "clearAssign"; itemId: string }
   /** An empty "Guest N" seat, to be filled by whoever opens the invite link. */
   | { type: "addGuest"; localId: string }
   /** The draft's rows from the server (ids, and Guests who joined). */
@@ -60,6 +66,12 @@ export function initialFormState(splitType: SplitType, ownerLocalId: string, fir
     percent: {},
     ownerKey: ownerLocalId,
   };
+}
+
+/** Change the people on one item; an item that is not there changes nothing. */
+function withAssignment(state: FormState, itemId: string, change: (picked: string[]) => string[]): FormState {
+  if (!state.items.some((row) => row.id === itemId)) return state;
+  return { ...state, items: state.items.map((row) => (row.id === itemId ? { ...row, assignedTo: change(row.assignedTo) } : row)) };
 }
 
 export function formReducer(state: FormState, action: FormAction): FormState {
@@ -104,7 +116,23 @@ export function formReducer(state: FormState, action: FormAction): FormState {
     case "removePerson":
       // The owner (first row) cannot be removed.
       if (state.participants[0]?.localId === action.localId) return state;
-      return { ...state, participants: state.participants.filter((p) => p.localId !== action.localId) };
+      // Their chips go from every item with them: nothing may point at a person who is not on the bill.
+      return {
+        ...state,
+        participants: state.participants.filter((p) => p.localId !== action.localId),
+        items: state.items.map((row) => (row.assignedTo.includes(action.localId) ? { ...row, assignedTo: row.assignedTo.filter((id) => id !== action.localId) } : row)),
+      };
+    case "toggleAssign": {
+      const known = state.participants.filter(isSelectableParticipant).map((p) => p.localId);
+      if (!known.includes(action.localId)) return state;
+      return withAssignment(state, action.itemId, (picked) =>
+        picked.includes(action.localId) ? picked.filter((id) => id !== action.localId) : [...picked, action.localId],
+      );
+    }
+    case "assignAll":
+      return withAssignment(state, action.itemId, () => state.participants.filter(isSelectableParticipant).map((p) => p.localId));
+    case "clearAssign":
+      return withAssignment(state, action.itemId, () => []);
     case "addGuest":
       return {
         ...state,
@@ -124,18 +152,27 @@ export function formReducer(state: FormState, action: FormAction): FormState {
           return p.kind === "guest" ? { ...kept, kind: "guest_placeholder" } : kept;
         }),
       };
-    case "applyRead":
+    case "applyRead": {
+      const people = state.participants.filter(isSelectableParticipant);
       return {
         ...state,
         title: state.title.trim() ? state.title : (action.title ?? state.title),
-        items: action.items,
+        // A read replaces every row, assignments included; a pick for someone not on the bill is dropped.
+        items: action.items.map((row) => ({ ...row, assignedTo: pickedIds(row, people.map((p) => p.localId)) })),
         // The total is the ticked items' (a total typed before is dropped, as on the old pages).
         typedTotal: null,
       };
+    }
     case "setOwner": {
       const [head, ...tail] = state.participants;
-      const rest = tail.filter((p) => !(p.kind === "user" && p.userId === action.userId));
-      return { ...state, participants: [{ ...head, kind: "user", userId: action.userId, name: action.name }, ...rest] };
+      const dropped = tail.filter((p) => p.kind === "user" && p.userId === action.userId).map((p) => p.localId);
+      const rest = tail.filter((p) => !dropped.includes(p.localId));
+      return {
+        ...state,
+        participants: [{ ...head, kind: "user", userId: action.userId, name: action.name }, ...rest],
+        // A friend who becomes the owner leaves the list: their chips go too, as with removePerson.
+        items: dropped.length ? state.items.map((row) => ({ ...row, assignedTo: row.assignedTo.filter((id) => !dropped.includes(id)) })) : state.items,
+      };
     }
   }
 }
@@ -155,23 +192,12 @@ export function isDirty(state: FormState, extra: { hasReceipt?: boolean } = {}):
   });
 }
 
-/** The split not yet drawn on this screen (item assignment arrives in #54: remove this refusal there). */
-export const NOT_YET: Problem = {
-  field: "split",
-  message: "วิธีหารนี้ยังเปิดใช้ในหน้านี้ไม่ได้ เลือก “หารเท่ากัน” เพื่อบันทึก",
-};
-
 /** Top to bottom on the page: the summary and the scroll follow this order. */
 const SCREEN_ORDER = ["title", "participants", "items", "total", "split", "percent", "shares"];
 
-/**
- * Every problem that stops a save, in the order the fields sit on the screen.
- * Problems of rows this page does not draw yet (by item) give way to the one
- * refusal that has a place on the page.
- */
+/** Every problem that stops a save, in the order the fields sit on the screen. */
 export function formProblems(state: FormState): Problem[] {
-  const list = validateBill(state).filter((p) => state.splitType !== "personal" || (p.field !== "percent" && p.field !== "shares"));
-  if (state.splitType === "personal") list.push(NOT_YET);
+  const list = validateBill(state);
   const rank = (p: Problem) => {
     const i = SCREEN_ORDER.indexOf(p.field);
     return i === -1 ? SCREEN_ORDER.length : i;
@@ -195,6 +221,11 @@ export function statusPill(state: FormState): { tone: StatusTone; text: string }
     if (gap < 0) return { tone: "bad", text: `แบ่งเกินยอดบิล ${formatAmount(-gap)} ฿` };
     if (computed.percentMissing) return { tone: "wait", text: "ใส่เปอร์เซ็นต์หรือจำนวนเงินให้ครบทุกคน" };
     return { tone: "ok", text: "แบ่งครบ 100%" };
+  }
+  if (state.splitType === "personal") {
+    const { count } = computed.unassigned;
+    // Saving stays allowed: an item nobody was picked for counts as the owner's.
+    return count > 0 ? { tone: "wait", text: `${count} รายการยังไม่ได้เลือกคน` } : { tone: "ok", text: "ทุกรายการมีเจ้าของ" };
   }
   return { tone: "ok", text: `หารครบ ${people} คน` };
 }
