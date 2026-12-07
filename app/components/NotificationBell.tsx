@@ -7,6 +7,7 @@ import { Sheet } from '@/components/ui/Sheet';
 import { Spinner } from '@/components/ui/Bits';
 import { useFeedback } from '@/components/ui/Feedback';
 import { api, errorText } from '@/lib/client/api';
+import { navigateGuarded } from '@/lib/client/unsavedGuard';
 import { timeAgo } from '@/lib/dates';
 
 type NotificationItem = {
@@ -77,8 +78,9 @@ export default function NotificationBell() {
       }
     }
     if (item.href) {
-      setOpen(false);
-      router.push(item.href);
+      // A page with unsaved changes asks first, as a link does; on "stay" the sheet stays open.
+      if (navigateGuarded(item.href, (url) => router.push(url))) setOpen(false);
+      else void load(filter, true); // "stay": the item was marked read, so show it so
     } else {
       void load(filter, true);
     }

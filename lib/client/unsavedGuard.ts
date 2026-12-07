@@ -120,9 +120,17 @@ export type Guard = {
   detach(): void;
   /** A save that navigates away on purpose: no prompt, and no spare entry left behind. */
   leave(url: string): void;
+  /**
+   * A move to another page made by code (the notification bell, the
+   * session-expired redirect): `push` is what opens it. Asks like a link
+   * unless `ask` is false; false when the person answered "stay".
+   */
+  visit(url: string, push: (url: string) => void, opts?: { ask?: boolean }): boolean;
   /** Call whenever the form turns dirty or clean, so the spare entry follows it. */
   sync(): void;
 };
+
+const attached: Guard[] = [];
 
 export function attachUnsavedGuard(env: GuardEnv, isDirtyNow: () => boolean): Guard {
   let allowed = false;
@@ -140,6 +148,18 @@ export function attachUnsavedGuard(env: GuardEnv, isDirtyNow: () => boolean): Gu
   const formPage = pageOf(env.href());
 
   const active = () => !allowed && isDirtyNow();
+
+  // "same": the page itself; "route": the same path with another query (the page stays mounted).
+  const staysOnPage = (url: string): "same" | "route" | "other" => {
+    try {
+      const to = new URL(url, env.href());
+      const from = new URL(env.href());
+      if (to.origin !== from.origin || to.pathname !== from.pathname) return "other";
+      return to.search === from.search ? "same" : "route";
+    } catch {
+      return "other";
+    }
+  };
 
   // Steps back off the spare entry, then runs `then` once the browser is there.
   const dropSentinel = (then: () => void) => {
@@ -273,8 +293,10 @@ export function attachUnsavedGuard(env: GuardEnv, isDirtyNow: () => boolean): Gu
   env.win.addEventListener("popstate", onPopState);
   ensureSentinel();
 
-  return {
+  const guard: Guard = {
     detach() {
+      const i = attached.indexOf(guard);
+      if (i >= 0) attached.splice(i, 1);
       env.win.removeEventListener("beforeunload", onBeforeUnload);
       env.doc.removeEventListener("click", onClick, true);
       env.win.removeEventListener("popstate", onPopState);
@@ -290,5 +312,45 @@ export function attachUnsavedGuard(env: GuardEnv, isDirtyNow: () => boolean): Gu
       }
     },
     sync: ensureSentinel,
+    visit(url, push, opts) {
+      // The same page (or the same route with another query) does not unmount
+      // the form: nothing is left, so the guard stays armed and the spare entry stays.
+      const stays = staysOnPage(url);
+      if (stays === "same") {
+        push(url);
+        return true;
+      }
+      if (stays === "route") {
+        if (active() && opts?.ask !== false && !env.confirm(UNSAVED_MESSAGE)) return false;
+        push(url);
+        return true;
+      }
+      if (active() && opts?.ask !== false && !env.confirm(UNSAVED_MESSAGE)) return false;
+      allowed = true; // leaving: nothing asks again (beforeunload, a Back that lands)
+      forgetBuriedSentinel();
+      if (onOwnBack) onOwnBack = () => push(url);
+      else if (sentinel) dropSentinel(() => push(url)); // the next page takes the spare entry's place
+      else push(url);
+      return true;
+    },
   };
+  attached.push(guard);
+  return guard;
+}
+
+/**
+ * Moves to `url` through whichever guard is on the page, so code that
+ * navigates (the notification bell, the session-expired redirect) asks, or
+ * under `ask: false` does not, exactly as a link would, and leaves no spare
+ * history entry behind. `push` is the router's push. True when it went.
+ */
+export function navigateGuarded(url: string, push: (url: string) => void, opts?: { ask?: boolean }): boolean {
+  // Each guarded page mounts one guard at a time (settings, the create pages,
+  // the history edit sheet), so the most recent one is the page's.
+  const guard = attached[attached.length - 1];
+  if (!guard) {
+    push(url);
+    return true;
+  }
+  return guard.visit(url, push, opts);
 }

@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SessionProvider, useSession } from "next-auth/react";
+import { navigateGuarded } from "@/lib/client/unsavedGuard";
 import { nextSessionEndCause, sessionEndRedirect, type SessionEndCause } from "@/lib/client/sessionEnd";
 
 /** A session lasts 30 minutes; it is looked at again this often. */
@@ -45,7 +46,8 @@ function SessionExpiryWatcher() {
         pathname,
         returnTo: `${window.location.pathname}${window.location.search}`,
       });
-      if (target) router.push(target);
+      // The session is gone: nothing to ask about, and no spare history entry left behind.
+      if (target) navigateGuarded(target, (url) => router.push(url), { ask: false });
     }
   }, [status, pathname, router]);
 
