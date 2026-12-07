@@ -70,6 +70,7 @@ export function PercentRows({
                   label={`เปอร์เซ็นต์ของ ${row.name}`}
                   suffix="%"
                   value={row.percentField}
+                  derived={row.percentDerived}
                   invalid={invalid}
                   onText={(text) => dispatch({ type: "typePercent", localId: row.localId, text })}
                 />
@@ -82,6 +83,7 @@ export function PercentRows({
                   id={`amt-${row.localId}`}
                   label={`จำนวนเงินของ ${row.name}`}
                   value={row.amountField}
+                  derived={row.amountDerived}
                   invalid={invalid}
                   onText={(text) => dispatch({ type: "typeAmount", localId: row.localId, text })}
                 />

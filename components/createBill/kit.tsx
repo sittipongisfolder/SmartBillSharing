@@ -17,6 +17,7 @@ export function MoneyField({
   invalid,
   suffix = "฿",
   describedBy,
+  derived,
 }: {
   id: string;
   label: string;
@@ -26,6 +27,8 @@ export function MoneyField({
   invalid?: boolean;
   suffix?: string;
   describedBy?: string;
+  /** The value shown was worked out, not typed: typing replaces it. */
+  derived?: boolean;
 }) {
   return (
     <div className="relative">
@@ -35,6 +38,7 @@ export function MoneyField({
         aria-invalid={invalid || undefined}
         aria-describedby={describedBy}
         value={value}
+        derived={derived}
         normalize={normalizeMoneyText}
         onChange={(e) => onText(normalizeMoneyText(e.target.value))}
         placeholder="0.00"
@@ -109,7 +113,7 @@ export function TypeSwitch({ value, onChange }: { value: SplitType; onChange: (t
   );
 }
 
-/** The bottom bar: the bill total, the one status pill and the save button, always in view. */
+/** The bottom bar: the bill total, the one status pill and the save button, always in view. From 1024 px it is a card in the pinned summary column. */
 export function SummaryBar({
   total,
   pill,
@@ -128,8 +132,11 @@ export function SummaryBar({
   onSave: () => void;
 }) {
   return (
-    <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-paper pb-[env(safe-area-inset-bottom,0px)]" data-testid="summary-bar">
-      <div className="mx-auto flex max-w-2xl items-center gap-3 px-4 py-2">
+    <div
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-paper pb-[env(safe-area-inset-bottom,0px)] lg:static lg:z-auto lg:mt-3 lg:rounded-[var(--radius-control)] lg:border lg:pb-0"
+      data-testid="summary-bar"
+    >
+      <div className="mx-auto flex max-w-2xl items-center gap-3 px-4 py-2 lg:max-w-none lg:py-3">
         <div className="min-w-0 flex-1">
           <p className="flex items-baseline justify-between gap-2 text-sm text-ink-soft">
             ยอดรวมบิล

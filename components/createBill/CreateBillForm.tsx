@@ -58,7 +58,8 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
   const ownerKey = state.ownerKey ?? state.participants[0]?.localId ?? "";
 
   return (
-    <div className="mx-auto max-w-2xl px-4 pb-44 pt-3 text-ink">
+    <div className="mx-auto max-w-2xl px-4 pb-44 pt-3 text-ink lg:grid lg:max-w-[1100px] lg:grid-cols-[minmax(0,660px)_380px] lg:items-start lg:gap-x-8 lg:px-6 lg:pb-10">
+      <div className="min-w-0">
       <div className="mb-3 flex items-center gap-2">
         <Link href="/open-bill" className="-ml-2 grid h-11 w-11 place-items-center rounded-lg text-ink-soft hover:bg-table" aria-label="ออกจากหน้านี้">
           <XMarkIcon className="h-6 w-6" aria-hidden="true" />
@@ -252,6 +253,7 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
             id="total-field"
             label="ยอดรวมบิล"
             value={total.total > 0 ? total.total : ""}
+            derived={!total.typed}
             invalid={problems.some((p) => p.field === "total")}
             onText={(text) => dispatch({ type: "typeTotal", value: parseMoney(text) || 0 })}
           />
@@ -298,7 +300,11 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
         </section>
       ) : null}
 
-      <section className="mt-6" aria-label="สรุปใครจ่ายเท่าไร">
+      </div>
+
+      {/* One element for both widths: after the form on a phone, a pinned column beside it from 1024 px. */}
+      <aside className="lg:sticky lg:top-20" aria-label="สรุปและบันทึก">
+      <section className="mt-6 lg:mt-3" aria-label="สรุปใครจ่ายเท่าไร">
         <Receipt className="px-1">
           <div className="space-y-2 px-4 pb-3 pt-4">
             <h2 className="text-center font-display font-bold">สรุป ใครจ่ายเท่าไร</h2>
@@ -332,6 +338,7 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
         busy={card.phase === "reading"}
         onSave={() => void actions.save()}
       />
+      </aside>
 
       {review ? (
         <OcrReviewSheet

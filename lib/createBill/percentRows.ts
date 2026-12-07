@@ -14,6 +14,9 @@ export type PercentRowView = {
   /** What each field shows: the typed one as typed, the other one derived; "" when nothing is there to show. */
   percentField: number | "";
   amountField: number | "";
+  /** Whether a field's value was worked out (not typed by the person): typing into it replaces it. */
+  percentDerived: boolean;
+  amountDerived: boolean;
   /** The remainder this row could take: its new amount and the part of the bill that is. */
   fill: { amount: number; percent: number } | null;
 };
@@ -42,13 +45,19 @@ export function percentView(input: BillInput): PercentView {
     const entry = input.percent[id];
     const percent = row.percent ?? 0;
     const derived = typedValue(entry) || !anyTyped;
+    const typedPercent = entry?.mode === "percent" && entry.percent !== "";
+    const typedAmount = entry?.mode === "amount" && entry.amount !== "";
+    const percentField = typedPercent ? entry.percent : derived ? percent : "";
+    const amountField = typedAmount ? entry.amount : derived ? row.amount : "";
     return {
       localId: id,
       name: row.participant.name,
       amount: row.amount,
       percent,
-      percentField: entry?.mode === "percent" && entry.percent !== "" ? entry.percent : derived ? percent : "",
-      amountField: entry?.mode === "amount" && entry.amount !== "" ? entry.amount : derived ? row.amount : "",
+      percentField,
+      amountField,
+      percentDerived: percentField !== "" && !typedPercent,
+      amountDerived: amountField !== "" && !typedAmount,
       fill:
         gap > 0
           ? {
