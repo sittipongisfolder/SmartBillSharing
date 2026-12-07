@@ -154,7 +154,7 @@ describe("typing a money field as a person does", () => {
 describe("the phone tab bar", () => {
   it("is hidden on the new create-bill route and shown on every other page", () => {
     expect(showsPhoneTabBar("/open-bill/new")).toBe(false);
-    for (const p of ["/open-bill", "/dashboard", "/history", "/friends", "/settings", "/open-bill/create-equal"]) {
+    for (const p of ["/open-bill", "/dashboard", "/history", "/friends", "/settings"]) {
       expect(showsPhoneTabBar(p)).toBe(true);
     }
   });

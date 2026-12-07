@@ -101,7 +101,7 @@ TEST-QUICK-004: Settings
 
 ```
 1. Click "Create Bill" / "Open Bills"
-2. Select "Equal Split" (/open-bill/create-equal)
+2. Select "Equal Split" (/open-bill/new?type=equal)
 3. Fill:
    - Bill Name: "Team Lunch"
    - Items:

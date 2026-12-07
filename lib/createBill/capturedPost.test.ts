@@ -4,8 +4,8 @@ import { buildPublishBody } from "./payload";
 import { item } from "./testData";
 import type { BillInput, Participant } from "./types";
 
-// Ticket #49 AC5. The fixture is the real POST body the current by-item page
-// (create-separated) sent to /api/bills on 7 Dec 2026, from a local dev server and
+// Ticket #49 AC5. The fixture is the real POST body the former by-item page
+// (removed in ticket 56) sent to /api/bills on 7 Dec 2026, from a local dev server and
 // the local database: one item for one person, one shared by all three, one
 // nobody was picked for, and a typed total of 341 over an items sum of 310.
 // The form state below is what was typed; only the picked people are the ids the

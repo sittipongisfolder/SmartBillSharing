@@ -11,7 +11,7 @@ const amountsOf = (body: { participants: Array<{ amount: number }> }) => body.pa
 
 const pct = (percent: number): PercentEntry => ({ mode: "percent", percent, amount: "" });
 
-describe("by-item payload equals today's items[] shape (create-separated page)", () => {
+describe("by-item payload equals today's items[] shape (the former by-item page)", () => {
   const input = bill({
     splitType: "personal",
     items: mockItems([]),
@@ -19,7 +19,7 @@ describe("by-item payload equals today's items[] shape (create-separated page)",
     description: "ร้านส้มตำ",
   });
 
-  // Written out from what create-separated/page.tsx sends for the same form.
+  // Written out from what the former by-item page sent for the same form.
   const todaysItems = [
     {
       items: "[นก] ข้าวผัด",

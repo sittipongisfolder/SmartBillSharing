@@ -192,8 +192,8 @@ describe("POST /api/ocr's text-model step", () => {
   });
 });
 
-// The create pages abort their request after 90 s (the OCR request's
-// AbortController in create-equal, create-percent and create-separated).
+// The create screen aborts its request after 90 s (the OCR request's
+// AbortController in the create-bill form).
 const PAGE_GIVES_UP_MS = 90_000;
 
 describe("POST /api/ocr's time budget", () => {

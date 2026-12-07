@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import type { Metadata } from 'next';
+import { splitTypeLabel } from '@/lib/labels';
 
 export const metadata: Metadata = { title: 'สร้างบิล' };
 
@@ -50,20 +51,20 @@ function ItemsDrawing() {
 
 const OPTIONS = [
   {
-    href: '/open-bill/create-equal?type=equal',
-    title: 'หารเท่ากัน',
+    href: '/open-bill/new?type=equal',
+    title: splitTypeLabel('equal'),
     body: 'ทุกคนจ่ายเท่ากัน เหมาะกับบุฟเฟต์ หมูกระทะ หรือค่าที่พัก',
     Drawing: EqualDrawing,
   },
   {
-    href: '/open-bill/create-separated?type=personal',
-    title: 'แยกตามรายการ',
+    href: '/open-bill/new?type=personal',
+    title: splitTypeLabel('personal'),
     body: 'แต่ละคนจ่ายเฉพาะที่ตัวเองสั่ง จานที่กินด้วยกันหารกันเอง ค่าบริการและ VAT แบ่งตามสัดส่วน',
     Drawing: ItemsDrawing,
   },
   {
-    href: '/open-bill/create-percent?type=percentage',
-    title: 'แบ่งตามสัดส่วน',
+    href: '/open-bill/new?type=percentage',
+    title: splitTypeLabel('percentage'),
     body: 'กำหนดเป็นเปอร์เซ็นต์หรือจำนวนเงินของแต่ละคนเอง เช่น 50 / 30 / 20',
     Drawing: PercentDrawing,
   },

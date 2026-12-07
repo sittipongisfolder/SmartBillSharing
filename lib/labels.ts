@@ -2,8 +2,8 @@
 
 const SPLIT_TYPE_LABELS: Record<string, string> = {
   equal: "หารเท่ากัน",
-  percentage: "แบ่งตามเปอร์เซ็นต์",
-  personal: "แบ่งตามรายการ",
+  percentage: "ตามสัดส่วน",
+  personal: "ตามรายการ",
 };
 
 const PAYMENT_STATUS_LABELS: Record<string, string> = {
