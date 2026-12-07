@@ -4,10 +4,12 @@
 import { createFormHasInput } from "@/lib/client/unsavedGuard";
 import { isSelectableParticipant, type DraftDbParticipant } from "./draftRows";
 import { applyDraftRows, nextGuestName, waitingGuests } from "./draft";
+import { clampPercent, formatAmount, parseMoney } from "@/lib/money";
 import { computeBill } from "./shares";
+import { percentView } from "./percentRows";
 import { validateBill } from "./validate";
 import { typeTotal } from "./total";
-import type { BillInput, ItemRow, Participant, Problem, SplitType } from "./types";
+import type { BillInput, ItemRow, Participant, PercentEntry, Problem, SplitType } from "./types";
 
 export type FormState = Pick<
   BillInput,
@@ -24,6 +26,12 @@ export type FormAction =
   /** The person typed a total (0 = emptied it: follow the items again). */
   | { type: "typeTotal"; value: number }
   | { type: "useItemsTotal" }
+  /** A percent was typed on a row (the text of the field; "" = emptied): that row now holds a percent. */
+  | { type: "typePercent"; localId: string; text: string }
+  /** A baht amount was typed on a row: that row now holds the amount. */
+  | { type: "typeAmount"; localId: string; text: string }
+  /** The row takes what is still to share on top of what it holds. */
+  | { type: "fillRemainder"; localId: string }
   | { type: "addPerson"; person: Participant }
   | { type: "removePerson"; localId: string }
   /** An empty "Guest N" seat, to be filled by whoever opens the invite link. */
@@ -75,6 +83,19 @@ export function formReducer(state: FormState, action: FormAction): FormState {
       return { ...state, typedTotal: typeTotal(action.value, state.items) };
     case "useItemsTotal":
       return { ...state, typedTotal: null };
+    case "typePercent": {
+      const entry: PercentEntry = { mode: "percent", percent: action.text === "" ? "" : clampPercent(parseMoney(action.text)), amount: "" };
+      return { ...state, percent: { ...state.percent, [action.localId]: entry } };
+    }
+    case "typeAmount": {
+      const entry: PercentEntry = { mode: "amount", percent: "", amount: action.text === "" ? "" : parseMoney(action.text) };
+      return { ...state, percent: { ...state.percent, [action.localId]: entry } };
+    }
+    case "fillRemainder": {
+      const fill = percentView(state).rows.find((row) => row.localId === action.localId)?.fill;
+      if (!fill) return state;
+      return { ...state, percent: { ...state.percent, [action.localId]: { mode: "amount", percent: "", amount: fill.amount } } };
+    }
     case "addPerson":
       if (action.person.userId && state.participants.some((p) => p.kind === "user" && p.userId === action.person.userId)) {
         return state;
@@ -134,7 +155,7 @@ export function isDirty(state: FormState, extra: { hasReceipt?: boolean } = {}):
   });
 }
 
-/** Splits not yet drawn on this screen (percent rows and item assignment arrive in #53 and #54: remove this refusal there). */
+/** The split not yet drawn on this screen (item assignment arrives in #54: remove this refusal there). */
 export const NOT_YET: Problem = {
   field: "split",
   message: "วิธีหารนี้ยังเปิดใช้ในหน้านี้ไม่ได้ เลือก “หารเท่ากัน” เพื่อบันทึก",
@@ -145,12 +166,12 @@ const SCREEN_ORDER = ["title", "participants", "items", "total", "split", "perce
 
 /**
  * Every problem that stops a save, in the order the fields sit on the screen.
- * Problems of rows this page does not draw yet (percent, shares) give way to
- * the one refusal that has a place on the page.
+ * Problems of rows this page does not draw yet (by item) give way to the one
+ * refusal that has a place on the page.
  */
 export function formProblems(state: FormState): Problem[] {
-  const list = validateBill(state).filter((p) => state.splitType === "equal" || (p.field !== "percent" && p.field !== "shares"));
-  if (state.splitType !== "equal") list.push(NOT_YET);
+  const list = validateBill(state).filter((p) => state.splitType !== "personal" || (p.field !== "percent" && p.field !== "shares"));
+  if (state.splitType === "personal") list.push(NOT_YET);
   const rank = (p: Problem) => {
     const i = SCREEN_ORDER.indexOf(p.field);
     return i === -1 ? SCREEN_ORDER.length : i;
@@ -158,7 +179,7 @@ export function formProblems(state: FormState): Problem[] {
   return list.map((p, i) => ({ p, i })).sort((a, b) => rank(a.p) - rank(b.p) || a.i - b.i).map((x) => x.p);
 }
 
-export type StatusTone = "ok" | "wait";
+export type StatusTone = "ok" | "wait" | "bad";
 
 /** The one pill in the bottom bar. */
 export function statusPill(state: FormState): { tone: StatusTone; text: string } {
@@ -168,5 +189,12 @@ export function statusPill(state: FormState): { tone: StatusTone; text: string }
   if (people < 2) return { tone: "wait", text: "เพิ่มเพื่อนก่อน" };
   const waiting = waitingGuests(state.participants);
   if (waiting > 0) return { tone: "wait", text: `รอ Guest ${waiting} เข้าร่วม` };
+  if (state.splitType === "percentage") {
+    const { gap } = percentView(state);
+    if (gap > 0) return { tone: "wait", text: `ยังไม่ได้แบ่ง ${formatAmount(gap)} ฿` };
+    if (gap < 0) return { tone: "bad", text: `แบ่งเกินยอดบิล ${formatAmount(-gap)} ฿` };
+    if (computed.percentMissing) return { tone: "wait", text: "ใส่เปอร์เซ็นต์หรือจำนวนเงินให้ครบทุกคน" };
+    return { tone: "ok", text: "แบ่งครบ 100%" };
+  }
   return { tone: "ok", text: `หารครบ ${people} คน` };
 }
