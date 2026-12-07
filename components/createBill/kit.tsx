@@ -110,11 +110,14 @@ export function TypeSwitch({ value, onChange }: { value: SplitType; onChange: (t
 export function SummaryBar({
   total,
   pill,
+  note,
   saving,
   onSave,
 }: {
   total: string;
   pill: { tone: "ok" | "wait"; text: string };
+  /** One short line under the pill that says why, when it needs saying. */
+  note?: string;
   saving: boolean;
   onSave: () => void;
 }) {
@@ -135,6 +138,7 @@ export function SummaryBar({
             {pill.tone === "ok" ? "✓ " : ""}
             {pill.text}
           </p>
+          {note ? <p className="mt-0.5 text-xs leading-snug text-ink-soft">{note}</p> : null}
         </div>
         <button type="button" className="btn btn-primary min-h-12 px-5" onClick={onSave} disabled={saving}>
           {saving ? "กำลังบันทึก..." : "บันทึกบิล"}

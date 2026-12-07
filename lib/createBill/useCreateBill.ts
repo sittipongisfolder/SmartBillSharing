@@ -7,7 +7,9 @@ import { notify } from "@/lib/client/notify";
 import { useUnsavedGuard } from "@/lib/client/useUnsavedGuard";
 import { computeBill } from "./shares";
 import { resolveTotal } from "./total";
-import { buildPublishBody } from "./payload";
+import { buildDraftBody, buildPublishBody } from "./payload";
+import { findDraftRowForLocalParticipant, type DraftDbParticipant } from "./draftRows";
+import { readRefusal, type Refusal } from "./draft";
 import { formProblems, formReducer, initialFormState, isDirty, statusPill } from "./formState";
 import type { SplitType } from "./types";
 
@@ -25,7 +27,13 @@ export function useCreateBill(initialType: SplitType) {
   const [contactsFailed, setContactsFailed] = useState(false);
   const [loadTick, setLoadTick] = useState(0);
   const [attempted, setAttempted] = useState(false);
-  const [serverError, setServerError] = useState("");
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const [draftBillId, setDraftBillId] = useState("");
+  const [inviteLinks, setInviteLinks] = useState<Record<string, string>>({});
+  const [copied, setCopied] = useState("");
+  const [inviting, setInviting] = useState("");
+  const [inviteNote, setInviteNote] = useState("");
+  const busyRef = useRef(false);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const leave = useUnsavedGuard(isDirty(state));
@@ -58,6 +66,61 @@ export function useCreateBill(initialType: SplitType) {
   }, [loadTick]);
   const retryContacts = useCallback(() => setLoadTick((n) => n + 1), []);
 
+  // While a draft exists a Guest may open the link at any time: ask the server
+  // for the draft's rows now, every 3 s while the tab is visible and when the
+  // person comes back to it. A failed read leaves the form as it is.
+  useEffect(() => {
+    if (!draftBillId) return;
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const res = await fetch(`/api/bills/${draftBillId}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json().catch(() => null)) as { bill?: { participants?: DraftDbParticipant[] } } | null;
+        const rows = data?.bill?.participants;
+        if (!cancelled && Array.isArray(rows)) dispatch({ type: "syncDraft", rows, idsOnly: true });
+      } catch {
+        // the next round tries again
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refresh();
+    }, 3000);
+    const onBack = () => void refresh();
+    window.addEventListener("focus", onBack);
+    document.addEventListener("visibilitychange", onBack);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onBack);
+      document.removeEventListener("visibilitychange", onBack);
+    };
+  }, [draftBillId]);
+
+  /** Saves the form as a draft (the first time) or updates it. Throws a Refusal the screen shows. */
+  const syncDraft = useCallback(async (): Promise<{ id: string; rows: DraftDbParticipant[] }> => {
+    const first = !draftBillId;
+    const res = await fetch(first ? "/api/bills/draft" : `/api/bills/${draftBillId}/draft`, {
+      method: first ? "POST" : "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(buildDraftBody(state)),
+    });
+    const raw = await res.text();
+    let data: { bill?: { _id?: string; participants?: DraftDbParticipant[] } } | null = null;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      data = null;
+    }
+    if (!res.ok || !data?.bill?._id) throw readRefusal(res.status, raw);
+    const id = String(data.bill._id);
+    const rows = Array.isArray(data.bill.participants) ? data.bill.participants : [];
+    setDraftBillId(id);
+    dispatch({ type: "syncDraft", rows });
+    return { id, rows };
+  }, [draftBillId, state]);
+
   const input = state;
   const total = useMemo(() => resolveTotal(state.items, state.typedTotal), [state.items, state.typedTotal]);
   const computed = useMemo(() => computeBill(input), [input]);
@@ -71,7 +134,7 @@ export function useCreateBill(initialType: SplitType) {
     if (savingRef.current) return;
     if (allProblems.length > 0) {
       setAttempted(true);
-      setServerError("");
+      setRefusal(null);
       const el = document.getElementById(`field-${allProblems[0].field}`);
       el?.scrollIntoView({ block: "center", behavior: "smooth" });
       (el?.querySelector("input,textarea,button") as HTMLElement | null)?.focus({ preventScroll: true });
@@ -79,47 +142,123 @@ export function useCreateBill(initialType: SplitType) {
     }
     savingRef.current = true;
     setSaving(true);
-    setServerError("");
+    setRefusal(null);
     try {
-      const res = await fetch("/api/bills", {
-        method: "POST",
+      // A form with a Guest on it always goes through a draft: the server alone
+      // decides whether it may open (the one-step route would drop the Guest).
+      const throughDraft = !!draftBillId || state.participants.some((p) => p.kind === "guest" || p.kind === "guest_placeholder");
+      const id = throughDraft ? (draftBillId || (await syncDraft()).id) : "";
+      const res = await fetch(id ? `/api/bills/${id}/publish` : "/api/bills", {
+        method: id ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(buildPublishBody(input)),
       });
       const raw = await res.text();
-      let data: { error?: string; message?: string; bill?: { _id?: string }; billId?: string; _id?: string } = {};
+      if (!res.ok) {
+        const r = readRefusal(res.status, raw);
+        setRefusal({ text: `บันทึกบิลไม่สำเร็จ: ${r.text}`, restartable: r.restartable && !!id });
+        return;
+      }
+      let data: { bill?: { _id?: string }; billId?: string; _id?: string } = {};
       try {
         data = JSON.parse(raw);
       } catch {
-        data = { error: raw };
+        data = {};
       }
-      if (!res.ok) {
-        setServerError(`บันทึกบิลไม่สำเร็จ: ${data.error || data.message || "Bad Request"}`);
-        return;
-      }
-      notify("สร้างบิลสำเร็จ!");
-      const id = String(data.bill?._id ?? data.billId ?? data._id ?? "").trim();
-      leave(id ? `/history?billId=${encodeURIComponent(id)}` : "/history");
+      notify(id ? "เปิดบิลสำเร็จ!" : "สร้างบิลสำเร็จ!");
+      const billId = String(data.bill?._id ?? data.billId ?? data._id ?? id).trim();
+      leave(billId ? `/history?billId=${encodeURIComponent(billId)}` : "/history");
     } catch (err) {
-      setServerError(err instanceof Error ? err.message : "เกิดข้อผิดพลาด");
+      const r = err as Partial<Refusal>;
+      if (typeof r?.text === "string") setRefusal({ text: `บันทึกบิลไม่สำเร็จ: ${r.text}`, restartable: !!r.restartable && !!draftBillId });
+      else setRefusal({ text: err instanceof Error ? err.message : "เกิดข้อผิดพลาด", restartable: false });
     } finally {
       savingRef.current = false;
       setSaving(false);
     }
-  }, [allProblems, input, leave]);
+  }, [allProblems, draftBillId, input, leave, state.participants, syncDraft]);
 
   const addFriend = useCallback((c: Contact) => {
     dispatch({ type: "addPerson", person: { localId: makeId(), kind: "user", userId: c._id, name: c.name } });
   }, []);
 
+  /** Saves the draft if needed, makes the slot's one-use link and copies it. */
+  const invite = useCallback(
+    async (localId: string) => {
+      if (busyRef.current || savingRef.current) return;
+      const target = state.participants.find((p) => p.localId === localId);
+      if (!target) return;
+      busyRef.current = true;
+      setInviting(localId);
+      setRefusal(null);
+      try {
+        let url = inviteLinks[localId];
+        if (!url) {
+          const { id, rows } = await syncDraft();
+          const participantId = String(findDraftRowForLocalParticipant(state.participants, target, rows)?._id ?? "");
+          if (!participantId) throw { text: "สร้างลิงก์เชิญไม่สำเร็จ ลองใหม่อีกครั้ง", restartable: false } satisfies Refusal;
+          const res = await fetch(`/api/bills/${id}/invite`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ participantId, maxUses: 1 }),
+          });
+          const raw = await res.text();
+          let data: { invitePath?: string } | null = null;
+          try {
+            data = JSON.parse(raw);
+          } catch {
+            data = null;
+          }
+          if (!res.ok || !data?.invitePath) throw readRefusal(res.status, raw);
+          url = `${window.location.origin}${data.invitePath}`;
+          setInviteLinks((prev) => ({ ...prev, [localId]: url as string }));
+        }
+        try {
+          await navigator.clipboard.writeText(url);
+          setInviteNote(`คัดลอกลิงก์ของ ${target.name} แล้ว ส่งให้เขาเปิดได้เลย`);
+        } catch {
+          setInviteNote(`คัดลอกอัตโนมัติไม่ได้ ลิงก์ของ ${target.name}: ${url}`);
+        }
+        setCopied(localId);
+        window.setTimeout(() => setCopied((prev) => (prev === localId ? "" : prev)), 1500);
+      } catch (err) {
+        const r = err as Partial<Refusal>;
+        if (typeof r?.text === "string") setRefusal({ text: r.text, restartable: !!r.restartable });
+        else setRefusal({ text: err instanceof Error ? err.message : "เกิดข้อผิดพลาด", restartable: false });
+      } finally {
+        busyRef.current = false;
+        setInviting("");
+      }
+    },
+    [inviteLinks, state.participants, syncDraft],
+  );
+
+  /** The draft is gone: a fresh form that still holds what was typed. */
+  const restart = useCallback(() => {
+    dispatch({ type: "restartKeepingItems" });
+    setDraftBillId("");
+    setInviteLinks({});
+    setCopied("");
+    setInviteNote("");
+    setRefusal(null);
+  }, []);
+
+  const addGuest = useCallback(() => dispatch({ type: "addGuest", localId: makeId() }), []);
+
   return {
+    draftBillId,
+    inviteLinks,
+    copied,
+    inviting,
+    inviteNote,
+    refusal,
+    dismissRefusal: () => setRefusal(null),
     state,
     derived: { total, computed, pill, contacts, meId },
     problems,
-    serverError,
     saving,
     contactsFailed,
     retryContacts,
-    actions: { dispatch, save, retryContacts, addFriend, newId: makeId },
+    actions: { dispatch, save, retryContacts, addFriend, addGuest, invite, restart, newId: makeId },
   };
 }
