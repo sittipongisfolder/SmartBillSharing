@@ -1,13 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
+  absSatang,
+  addSatang,
   allocateByWeights,
+  capSatang,
+  clampPercent,
   formatAmount,
   formatBaht,
+  multiplySatang,
   normalizeMoneyText,
   parseMoney,
+  percentOfSatang,
   sharesMatchTotal,
   splitByItems,
   splitEqually,
+  subtractSatang,
   toSatang,
 } from "@/lib/money";
 
@@ -240,5 +247,44 @@ describe("normalizeMoneyText", () => {
     expect(normalizeMoneyText("฿1a2")).toBe("12");
     expect(normalizeMoneyText(".5")).toBe("0.5");
     expect(normalizeMoneyText("12345678")).toBe("123456");
+  });
+});
+
+describe("satang helpers (ticket #49)", () => {
+  it("addSatang adds whole satang, and nothing adds to 0", () => {
+    expect(addSatang(1050, 25, 5)).toBe(1080);
+    expect(addSatang()).toBe(0);
+  });
+
+  it("subtractSatang may go below zero (a discount)", () => {
+    expect(subtractSatang(5000, 1250)).toBe(3750);
+    expect(subtractSatang(1000, 1500)).toBe(-500);
+  });
+
+  it("multiplySatang is a unit price times a quantity", () => {
+    expect(multiplySatang(4995, 3)).toBe(14985);
+    expect(multiplySatang(4995, 0)).toBe(0);
+  });
+
+  it("capSatang never goes above the cap", () => {
+    expect(capSatang(150, 100)).toBe(100);
+    expect(capSatang(50, 100)).toBe(50);
+  });
+
+  it("absSatang drops the sign", () => {
+    expect(absSatang(-7)).toBe(7);
+    expect(absSatang(7)).toBe(7);
+  });
+
+  it("percentOfSatang gives a share of a total to two decimals; 0 when the total is 0", () => {
+    expect(percentOfSatang(1000, 3000)).toBe(33.33);
+    expect(percentOfSatang(2500, 10000)).toBe(25);
+    expect(percentOfSatang(500, 0)).toBe(0);
+  });
+
+  it("clampPercent keeps a percent between 0 and 100", () => {
+    expect(clampPercent(-5)).toBe(0);
+    expect(clampPercent(130)).toBe(100);
+    expect(clampPercent(42.5)).toBe(42.5);
   });
 });
