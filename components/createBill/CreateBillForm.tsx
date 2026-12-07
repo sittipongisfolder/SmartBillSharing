@@ -6,11 +6,12 @@ import { CheckIcon, LinkIcon, PlusIcon, TrashIcon, UserPlusIcon, XMarkIcon } fro
 import { Avatar, EmptyState } from "@/components/ui/Bits";
 import { Leader, Receipt } from "@/components/ui/Receipt";
 import { formatAmount, parseMoney } from "@/lib/money";
-import { DRAFT_EXPIRY_LINE, lineTotal, quantity, waitingGuests, type Problem, type SplitType } from "@/lib/createBill";
+import { DRAFT_EXPIRY_LINE, isSelectableParticipant, lineTotal, quantity, waitingGuests, type Problem, type SplitType } from "@/lib/createBill";
 import { useCreateBill } from "@/lib/createBill/useCreateBill";
 import { MoneyField, QtyStepper, StepHeader, SummaryBar, TypeSwitch } from "./kit";
 import { PeopleSheet } from "./PeopleSheet";
 import { PercentRows } from "./PercentRows";
+import { AssignChips } from "./AssignChips";
 import { percentView } from "@/lib/createBill/percentRows";
 import { ReceiptCard } from "./ReceiptCard";
 import { OcrReviewSheet } from "./OcrReviewSheet";
@@ -52,6 +53,9 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
 
   const usedIds = new Set(state.participants.filter((p) => p.userId).map((p) => p.userId as string));
   const named = state.participants.filter((p) => p.name.trim());
+  const byItem = state.splitType === "personal";
+  const people = state.participants.filter(isSelectableParticipant);
+  const ownerKey = state.ownerKey ?? state.participants[0]?.localId ?? "";
 
   return (
     <div className="mx-auto max-w-2xl px-4 pb-44 pt-3 text-ink">
@@ -183,7 +187,7 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
       </section>
 
       <section className="mt-6" id="field-items">
-        <StepHeader n={3} title="รายการและยอดรวม" />
+        <StepHeader n={3} title={byItem ? "รายการ ใครกิน และยอดรวม" : "รายการและยอดรวม"} />
         <ul className="space-y-3">
           {state.items.map((row, index) => (
             <li key={row.id} className="panel p-3">
@@ -221,6 +225,7 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
                 รวมรายการนี้
                 <span className="amount font-semibold text-ink">{formatAmount(lineTotal(row))} ฿</span>
               </p>
+              {byItem ? <AssignChips row={row} index={index} people={people} ownerKey={ownerKey} dispatch={dispatch} /> : null}
             </li>
           ))}
         </ul>
@@ -229,6 +234,11 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
           เพิ่มรายการ
         </button>
         <FieldErrors problems={problems} field="items" />
+        {byItem && computed.unassigned.count > 0 ? (
+          <p className="note note-warn mt-3 text-sm" role="status" data-testid="unassigned-warning">
+            ยังมี {computed.unassigned.count} รายการที่ยังไม่ได้เลือกคน ({formatAmount(computed.unassigned.amount)} ฿) รายการเหล่านี้จะนับเป็นของคุณ (เจ้าของบิล)
+          </p>
+        ) : null}
 
         <div className="panel mt-4 p-3" id="field-total">
           <p className="flex justify-between text-sm text-ink-soft">
@@ -299,6 +309,11 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
             )}
             <hr className="perforation" />
             <Leader label="รวม" amount={computed.total.total} strong />
+            {byItem && computed.total.typed ? (
+              <p className="text-center text-sm text-ink-soft" data-testid="service-line">
+                ยอดข้างบนรวม{computed.total.difference > 0 ? "ค่าบริการ/VAT" : "ส่วนลด"} {formatAmount(Math.abs(computed.total.difference))} ฿ แล้ว (แบ่งตามสัดส่วนที่แต่ละคนสั่ง)
+              </p>
+            ) : null}
           </div>
         </Receipt>
       </section>
