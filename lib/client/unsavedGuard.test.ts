@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   attachUnsavedGuard,
   type GuardEnv,
   clickLeavesPage,
   createFormHasInput,
   isDirty,
+  navigateGuarded,
   UNSAVED_MESSAGE,
 } from "@/lib/client/unsavedGuard";
 
@@ -301,6 +302,16 @@ function browserTab(before: string, formPage: string) {
       anchor(second).click();
       run();
     },
+    /** Code moves to another page (the bell, the session-expired redirect): the router pushes. */
+    visit(url: string, opts?: { ask?: boolean }) {
+      navigateGuarded(url, (u) => goTo(u, false), opts);
+      run();
+    },
+    /** Code moves within the same route: the router pushes, the page stays mounted (its guard stays). */
+    visitStaying(url: string) {
+      navigateGuarded(url, (u) => history.pushState(null, "", u));
+      run();
+    },
     /** The person scrolls the page. */
     scrollTo(y: number) {
       scrollY = y;
@@ -478,5 +489,87 @@ describe("attachUnsavedGuard and the browser's history (#57)", () => {
     expect(tab.url()).toBe(HERE);
     expect(tab.pressBack()).toBe(HERE); // Back still asks first
     expect(tab.asked).toEqual([UNSAVED_MESSAGE, UNSAVED_MESSAGE]);
+  });
+});
+
+describe("navigating in code through the guard (#68)", () => {
+  const BEFORE = "http://localhost:3000/dashboard";
+  const ITEM = "http://localhost:3000/history?billId=7";
+
+  it("a dirty form: the bell asks the same question as a link; 'stay' keeps the page and the single spare entry", () => {
+    const tab = browserTab(BEFORE, HERE);
+    tab.attach(() => true);
+    tab.visit(ITEM); // answered "stay"
+    expect(tab.asked).toEqual([UNSAVED_MESSAGE]);
+    expect(tab.url()).toBe(HERE);
+    expect(tab.pressBack()).toBe(HERE); // Back still asks first
+    expect(tab.asked).toEqual([UNSAVED_MESSAGE, UNSAVED_MESSAGE]);
+  });
+
+  it("a dirty form: 'leave' opens the item, and Back returns to the form page once, then to the page before", () => {
+    const tab = browserTab(BEFORE, HERE);
+    const dirty = { v: false };
+    const guard = tab.attach(() => dirty.v);
+    dirty.v = true;
+    guard.sync();
+    tab.answer.v = true;
+    tab.visit(ITEM);
+    expect(tab.asked).toEqual([UNSAVED_MESSAGE]);
+    expect(tab.url()).toBe(ITEM);
+    expect([tab.pressBack(), tab.pressBack()]).toEqual([HERE, BEFORE]);
+  });
+
+  it("a clean form: opens the item without asking, and one Back returns to the form page", () => {
+    const tab = browserTab(BEFORE, HERE);
+    tab.attach(() => false);
+    tab.visit(ITEM);
+    expect(tab.asked).toEqual([]);
+    expect([tab.pressBack(), tab.pressBack()]).toEqual([HERE, BEFORE]);
+  });
+
+  it("the session-expired redirect never asks, and Back afterwards shows the form page once", () => {
+    const tab = browserTab(BEFORE, HERE);
+    const dirty = { v: false };
+    const guard = tab.attach(() => dirty.v);
+    dirty.v = true;
+    guard.sync();
+    tab.visit("http://localhost:3000/login?sessionExpired=1", { ask: false }); // the answer is "stay", yet it goes
+    expect(tab.asked).toEqual([]);
+    expect(tab.url()).toBe("http://localhost:3000/login?sessionExpired=1");
+    expect([tab.pressBack(), tab.pressBack()]).toEqual([HERE, BEFORE]);
+  });
+
+  it("an item on the page being edited (same route, another query): asks, and the guard stays armed after 'leave'", () => {
+    const tab = browserTab(BEFORE, "http://localhost:3000/history?billId=3");
+    const dirty = { v: false };
+    const guard = tab.attach(() => dirty.v);
+    dirty.v = true;
+    guard.sync();
+    tab.answer.v = true;
+    tab.visitStaying("http://localhost:3000/history?billId=7");
+    expect(tab.asked).toEqual([UNSAVED_MESSAGE]);
+    // the page stays mounted and dirty: Back must still ask, not slip through
+    tab.pressBack();
+    expect(tab.asked).toEqual([UNSAVED_MESSAGE, UNSAVED_MESSAGE]);
+  });
+
+  it("an item that is the page itself: no question, nothing changes", () => {
+    const tab = browserTab(BEFORE, HERE);
+    const dirty = { v: false };
+    const guard = tab.attach(() => dirty.v);
+    dirty.v = true;
+    guard.sync();
+    tab.visitStaying(HERE);
+    expect(tab.asked).toEqual([]);
+    tab.pressBack();
+    expect(tab.asked).toEqual([UNSAVED_MESSAGE]);
+  });
+
+  it("with no guard on the page, it just navigates", async () => {
+    vi.resetModules(); // earlier tests leave their guards attached
+    const fresh = await import("@/lib/client/unsavedGuard");
+    let went = "";
+    expect(fresh.navigateGuarded(ITEM, (u) => void (went = u))).toBe(true);
+    expect(went).toBe(ITEM);
   });
 });
