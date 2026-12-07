@@ -86,3 +86,30 @@ describe("the receipt a create-bill save sends (#58)", () => {
     expect(form.forSave()).toEqual(NO_RECEIPT);
   });
 });
+
+describe("a photo answer that arrives late (#52)", () => {
+  it("never becomes the form's photo once a newer photo was picked", () => {
+    const form = createFormReceipt();
+    const first = form.begin(); // photo A is uploading
+    const second = form.begin(); // the person picks photo B before A answers
+    form.set(EARLIER.url, EARLIER.publicId, first); // A answers late
+    expect(form.has()).toBe(false);
+    form.set(PICKED.url, PICKED.publicId, second);
+    expect(form.forSave().receiptImageUrl).toBe(PICKED.url);
+  });
+
+  it("never becomes the form's photo once the read was rejected or the form reset", () => {
+    const form = createFormReceipt();
+    const pick = form.begin();
+    form.clear(); // rejected while the upload runs
+    form.set(PICKED.url, PICKED.publicId, pick);
+    expect(form.forSave()).toEqual(NO_RECEIPT);
+  });
+
+  it("is stored when it is still the current pick", () => {
+    const form = createFormReceipt();
+    const pick = form.begin();
+    form.set(PICKED.url, PICKED.publicId, pick);
+    expect(form.forSave()).toEqual({ receiptImageUrl: PICKED.url, receiptImagePublicId: PICKED.publicId });
+  });
+});

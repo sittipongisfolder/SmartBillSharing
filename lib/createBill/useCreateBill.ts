@@ -4,7 +4,9 @@
 // People, saving and the leave guard live here so the components only draw.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { notify } from "@/lib/client/notify";
+import { useFormReceipt } from "@/lib/client/useFormReceipt";
 import { useUnsavedGuard } from "@/lib/client/useUnsavedGuard";
+import { useReceiptStep } from "./useReceiptStep";
 import { computeBill } from "./shares";
 import { resolveTotal } from "./total";
 import { buildDraftBody, buildPublishBody } from "./payload";
@@ -36,7 +38,13 @@ export function useCreateBill(initialType: SplitType) {
   const busyRef = useRef(false);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
-  const leave = useUnsavedGuard(isDirty(state));
+  const draftRef = useRef("");
+  draftRef.current = draftBillId;
+  const getDraftBillId = useCallback(() => draftRef.current, []);
+  // The photo belongs to this form only: one holder per mounted form (#58, #52).
+  const receipt = useFormReceipt();
+  const receiptStep = useReceiptStep({ receipt, getDraftBillId, dispatchForm: dispatch, newId: makeId });
+  const leave = useUnsavedGuard(isDirty(state, { hasReceipt: receiptStep.card.phase !== "empty" }));
 
   useEffect(() => {
     // The caller, their friends and people already on their bills.
@@ -104,7 +112,7 @@ export function useCreateBill(initialType: SplitType) {
     const res = await fetch(first ? "/api/bills/draft" : `/api/bills/${draftBillId}/draft`, {
       method: first ? "POST" : "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(buildDraftBody(state)),
+      body: JSON.stringify(buildDraftBody({ ...state, ...receipt.forSave() })),
     });
     const raw = await res.text();
     let data: { bill?: { _id?: string; participants?: DraftDbParticipant[] } } | null = null;
@@ -119,7 +127,7 @@ export function useCreateBill(initialType: SplitType) {
     setDraftBillId(id);
     dispatch({ type: "syncDraft", rows });
     return { id, rows };
-  }, [draftBillId, state]);
+  }, [draftBillId, receipt, state]);
 
   const input = state;
   const total = useMemo(() => resolveTotal(state.items, state.typedTotal), [state.items, state.typedTotal]);
@@ -144,6 +152,8 @@ export function useCreateBill(initialType: SplitType) {
     setSaving(true);
     setRefusal(null);
     try {
+      // A photo still on its way to the store: its address is part of what is saved.
+      await receiptStep.actions.settle();
       // A form with a Guest on it always goes through a draft: the server alone
       // decides whether it may open (the one-step route would drop the Guest).
       const throughDraft = !!draftBillId || state.participants.some((p) => p.kind === "guest" || p.kind === "guest_placeholder");
@@ -151,7 +161,7 @@ export function useCreateBill(initialType: SplitType) {
       const res = await fetch(id ? `/api/bills/${id}/publish` : "/api/bills", {
         method: id ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildPublishBody(input)),
+        body: JSON.stringify(buildPublishBody({ ...input, ...receipt.forSave() })),
       });
       const raw = await res.text();
       if (!res.ok) {
@@ -176,7 +186,7 @@ export function useCreateBill(initialType: SplitType) {
       savingRef.current = false;
       setSaving(false);
     }
-  }, [allProblems, draftBillId, input, leave, state.participants, syncDraft]);
+  }, [allProblems, draftBillId, input, leave, receipt, receiptStep.actions, state.participants, syncDraft]);
 
   const addFriend = useCallback((c: Contact) => {
     dispatch({ type: "addPerson", person: { localId: makeId(), kind: "user", userId: c._id, name: c.name } });
@@ -254,6 +264,7 @@ export function useCreateBill(initialType: SplitType) {
     refusal,
     dismissRefusal: () => setRefusal(null),
     state,
+    receiptStep,
     derived: { total, computed, pill, contacts, meId },
     problems,
     saving,

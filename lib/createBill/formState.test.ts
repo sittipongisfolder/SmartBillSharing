@@ -159,3 +159,10 @@ describe("the phone tab bar", () => {
     }
   });
 });
+
+describe("the leave guard and the receipt photo (#52)", () => {
+  it("counts a picked photo as typing", () => {
+    expect(isDirty(fresh())).toBe(false);
+    expect(isDirty(fresh(), { hasReceipt: true })).toBe(true);
+  });
+});

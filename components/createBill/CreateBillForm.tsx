@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { CheckIcon, LinkIcon, PlusIcon, TrashIcon, UserPlusIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { Avatar, EmptyState } from "@/components/ui/Bits";
@@ -10,6 +10,10 @@ import { DRAFT_EXPIRY_LINE, lineTotal, quantity, waitingGuests, type Problem, ty
 import { useCreateBill } from "@/lib/createBill/useCreateBill";
 import { MoneyField, QtyStepper, StepHeader, SummaryBar, TypeSwitch } from "./kit";
 import { PeopleSheet } from "./PeopleSheet";
+import { ReceiptCard } from "./ReceiptCard";
+import { OcrReviewSheet } from "./OcrReviewSheet";
+import { ImageZoomModal } from "@/components/ImageZoomModal";
+import type { PickMode } from "@/lib/createBill/receiptStep";
 
 function FieldErrors({ problems, field }: { problems: Problem[]; field: string }) {
   const mine = problems.filter((p) => p.field === field);
@@ -26,10 +30,13 @@ function FieldErrors({ problems, field }: { problems: Problem[]; field: string }
 }
 
 export default function CreateBillForm({ initialType }: { initialType: SplitType }) {
-  const { state, derived, problems, refusal, saving, contactsFailed, draftBillId, inviteLinks, copied, inviting, inviteNote, dismissRefusal, actions } =
+  const { state, receiptStep, derived, problems, refusal, saving, contactsFailed, draftBillId, inviteLinks, copied, inviting, inviteNote, dismissRefusal, actions } =
     useCreateBill(initialType);
   const { dispatch } = actions;
   const [adding, setAdding] = useState(false);
+  const [viewing, setViewing] = useState(false);
+  const openPicker = useRef<((mode: PickMode) => void) | null>(null);
+  const { card, review, photoUrl } = receiptStep;
   const { total, computed, pill, contacts, meId } = derived;
 
   const changeType = (t: SplitType) => {
@@ -92,9 +99,17 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
       ) : null}
 
       <section className="mt-6" aria-labelledby="s1">
-        <StepHeader n={1} title="ชื่อบิล" />
-        <div id="field-title">
-          <label htmlFor="bill-title" className="label sr-only">
+        <StepHeader n={1} title="ใบเสร็จและชื่อบิล" done={card.phase === "done"} />
+        <ReceiptCard
+          card={card}
+          photoUrl={photoUrl}
+          onChoose={(file, mode) => void receiptStep.actions.choose(file, mode)}
+          onManual={receiptStep.actions.manual}
+          onView={() => setViewing(true)}
+          openPicker={openPicker}
+        />
+        <div id="field-title" className="mt-3">
+          <label htmlFor="bill-title" className="label">
             ชื่อบิล
           </label>
           <input
@@ -274,8 +289,26 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
         pill={pill}
         note={waitingGuests(state.participants) > 0 ? "เปิดบิลได้เมื่อ Guest ทุกคนเข้าร่วม หรือนำช่องที่ไม่ใช้ออก" : undefined}
         saving={saving}
+        busy={card.phase === "reading"}
         onSave={() => void actions.save()}
       />
+
+      {review ? (
+        <OcrReviewSheet
+          key={review.pick}
+          read={review.read}
+          fileName={review.fileName}
+          imageUrl={photoUrl}
+          newId={actions.newId}
+          onAccept={receiptStep.actions.accept}
+          onReject={receiptStep.actions.reject}
+          onRetry={() => {
+            receiptStep.actions.reject();
+            openPicker.current?.("scan");
+          }}
+        />
+      ) : null}
+      <ImageZoomModal isOpen={viewing} imageUrl={photoUrl || null} title="รูปใบเสร็จ" onClose={() => setViewing(false)} />
 
       <PeopleSheet
         open={adding}

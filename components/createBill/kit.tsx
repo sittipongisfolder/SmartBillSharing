@@ -66,11 +66,14 @@ export function QtyStepper({ value, onChange, label }: { value: number; onChange
 }
 
 /** A numbered section heading. */
-export function StepHeader({ n, title, aside }: { n: number; title: string; aside?: ReactNode }) {
+export function StepHeader({ n, title, aside, done }: { n: number; title: string; aside?: ReactNode; done?: boolean }) {
   return (
     <div className="mb-3 flex items-center gap-2">
-      <span className="grid h-7 w-7 place-items-center rounded-full bg-ink font-display text-sm font-bold text-white" aria-hidden="true">
-        {n}
+      <span
+        className={`grid h-7 w-7 place-items-center rounded-full font-display text-sm font-bold text-white ${done ? "bg-paid" : "bg-ink"}`}
+        aria-hidden="true"
+      >
+        {done ? "✓" : n}
       </span>
       <h2 className="font-display text-lg font-bold text-ink">{title}</h2>
       {aside ? <span className="ml-auto text-sm text-ink-soft">{aside}</span> : null}
@@ -112,6 +115,7 @@ export function SummaryBar({
   pill,
   note,
   saving,
+  busy,
   onSave,
 }: {
   total: string;
@@ -119,6 +123,8 @@ export function SummaryBar({
   /** One short line under the pill that says why, when it needs saying. */
   note?: string;
   saving: boolean;
+  /** The receipt is being read: saving waits for it. */
+  busy?: boolean;
   onSave: () => void;
 }) {
   return (
@@ -140,7 +146,7 @@ export function SummaryBar({
           </p>
           {note ? <p className="mt-0.5 text-xs leading-snug text-ink-soft">{note}</p> : null}
         </div>
-        <button type="button" className="btn btn-primary min-h-12 px-5" onClick={onSave} disabled={saving}>
+        <button type="button" className="btn btn-primary min-h-12 px-5" onClick={onSave} disabled={saving || busy}>
           {saving ? "กำลังบันทึก..." : "บันทึกบิล"}
         </button>
       </div>

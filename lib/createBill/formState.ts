@@ -33,7 +33,9 @@ export type FormAction =
   /** The draft is gone: keep what was typed, drop what belonged to the draft. */
   | { type: "restartKeepingItems" }
   /** The signed-in owner became known: the first row is theirs. */
-  | { type: "setOwner"; userId: string; name: string };
+  | { type: "setOwner"; userId: string; name: string }
+  /** A read of the receipt was accepted: its title (if the form has none) and its items replace the rows; the total follows them. */
+  | { type: "applyRead"; title: string | null; items: ItemRow[] };
 
 export function newItem(id: string): ItemRow {
   return { id, name: "", qty: "1", price: "", assignedTo: [] };
@@ -101,6 +103,14 @@ export function formReducer(state: FormState, action: FormAction): FormState {
           return p.kind === "guest" ? { ...kept, kind: "guest_placeholder" } : kept;
         }),
       };
+    case "applyRead":
+      return {
+        ...state,
+        title: state.title.trim() ? state.title : (action.title ?? state.title),
+        items: action.items,
+        // The total is the ticked items' (a total typed before is dropped, as on the old pages).
+        typedTotal: null,
+      };
     case "setOwner": {
       const [head, ...tail] = state.participants;
       const rest = tail.filter((p) => !(p.kind === "user" && p.userId === action.userId));
@@ -113,14 +123,14 @@ export function formReducer(state: FormState, action: FormAction): FormState {
  * Whether the person typed anything beyond the owner row (what #14's guard
  * asks about), read from the form's one state.
  */
-export function isDirty(state: FormState): boolean {
+export function isDirty(state: FormState, extra: { hasReceipt?: boolean } = {}): boolean {
   return createFormHasInput({
     title: state.title,
     description: state.description,
     totalPrice: state.typedTotal ?? "",
     items: state.items.map((row) => ({ items: row.name, price: row.price })),
     participantCount: state.participants.length,
-    hasImage: false,
+    hasImage: !!extra.hasReceipt,
   });
 }
 
