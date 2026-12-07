@@ -1,0 +1,145 @@
+"use client";
+
+// The create-bill form's small parts: money field, quantity stepper, step
+// header, type switch and the bottom bar. Each tappable element is 44 px or more.
+import type { ReactNode } from "react";
+import { MinusIcon, PlusIcon } from "@heroicons/react/24/outline";
+import MoneyInput from "@/components/MoneyInput";
+import { normalizeMoneyText } from "@/lib/money";
+import type { SplitType } from "@/lib/createBill";
+
+/** A money field: 48 px, right-aligned, tabular figures, "฿" inside, decimal keypad. */
+export function MoneyField({
+  id,
+  label,
+  value,
+  onText,
+  invalid,
+  suffix = "฿",
+  describedBy,
+}: {
+  id: string;
+  label: string;
+  value: number | "";
+  /** The text the field now holds, kept to digits and two decimals. */
+  onText: (text: string) => void;
+  invalid?: boolean;
+  suffix?: string;
+  describedBy?: string;
+}) {
+  return (
+    <div className="relative">
+      <MoneyInput
+        id={id}
+        aria-label={label}
+        aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
+        value={value}
+        normalize={normalizeMoneyText}
+        onChange={(e) => onText(normalizeMoneyText(e.target.value))}
+        placeholder="0.00"
+        className="field amount min-h-12 pr-9 text-right text-lg"
+      />
+      <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-soft" aria-hidden="true">
+        {suffix}
+      </span>
+    </div>
+  );
+}
+
+/** − / + for a small whole number, never below 1. */
+export function QtyStepper({ value, onChange, label }: { value: number; onChange: (next: number) => void; label: string }) {
+  const btn = "grid h-12 w-11 place-items-center text-ink hover:bg-table disabled:opacity-40";
+  return (
+    <div className="inline-flex items-stretch overflow-hidden rounded-[var(--radius-control)] border-[1.5px] border-line" role="group" aria-label={label}>
+      <button type="button" className={btn} disabled={value <= 1} onClick={() => onChange(value - 1)} aria-label="ลดจำนวน">
+        <MinusIcon className="h-5 w-5" aria-hidden="true" />
+      </button>
+      <span className="amount grid min-w-10 place-items-center px-1 text-base font-semibold" aria-live="polite">
+        {value}
+      </span>
+      <button type="button" className={btn} disabled={value >= 9999} onClick={() => onChange(value + 1)} aria-label="เพิ่มจำนวน">
+        <PlusIcon className="h-5 w-5" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+/** A numbered section heading. */
+export function StepHeader({ n, title, aside }: { n: number; title: string; aside?: ReactNode }) {
+  return (
+    <div className="mb-3 flex items-center gap-2">
+      <span className="grid h-7 w-7 place-items-center rounded-full bg-ink font-display text-sm font-bold text-white" aria-hidden="true">
+        {n}
+      </span>
+      <h2 className="font-display text-lg font-bold text-ink">{title}</h2>
+      {aside ? <span className="ml-auto text-sm text-ink-soft">{aside}</span> : null}
+    </div>
+  );
+}
+
+const TYPES: Array<[SplitType, string]> = [
+  ["equal", "หารเท่ากัน"],
+  ["percentage", "ตามสัดส่วน"],
+  ["personal", "ตามรายการ"],
+];
+
+/** Changes the way of splitting; nothing typed is lost. */
+export function TypeSwitch({ value, onChange }: { value: SplitType; onChange: (t: SplitType) => void }) {
+  return (
+    <div className="grid grid-cols-3 gap-1 rounded-xl bg-table p-1" role="radiogroup" aria-label="วิธีหาร">
+      {TYPES.map(([type, label]) => (
+        <button
+          key={type}
+          type="button"
+          role="radio"
+          aria-checked={value === type}
+          onClick={() => onChange(type)}
+          className={`min-h-11 rounded-lg px-1 font-display text-[0.9375rem] font-semibold ${
+            value === type ? "bg-paper text-ink shadow-sm" : "text-ink-soft"
+          }`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The bottom bar: the bill total, the one status pill and the save button, always in view. */
+export function SummaryBar({
+  total,
+  pill,
+  saving,
+  onSave,
+}: {
+  total: string;
+  pill: { tone: "ok" | "wait"; text: string };
+  saving: boolean;
+  onSave: () => void;
+}) {
+  return (
+    <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-paper pb-[env(safe-area-inset-bottom,0px)]" data-testid="summary-bar">
+      <div className="mx-auto flex max-w-2xl items-center gap-3 px-4 py-2">
+        <div className="min-w-0 flex-1">
+          <p className="flex items-baseline justify-between gap-2 text-sm text-ink-soft">
+            ยอดรวมบิล
+            <span className="amount text-lg font-bold text-ink">{total} ฿</span>
+          </p>
+          <p
+            className={`mt-0.5 inline-block max-w-full truncate rounded-full px-2.5 py-0.5 text-sm font-semibold ${
+              pill.tone === "ok" ? "bg-paid-wash text-paid" : "bg-saffron-wash text-saffron-deep"
+            }`}
+            role="status"
+          >
+            {pill.tone === "ok" ? "✓ " : ""}
+            {pill.text}
+          </p>
+        </div>
+        <button type="button" className="btn btn-primary min-h-12 px-5" onClick={onSave} disabled={saving}>
+          {saving ? "กำลังบันทึก..." : "บันทึกบิล"}
+        </button>
+      </div>
+    </div>
+  );
+}
