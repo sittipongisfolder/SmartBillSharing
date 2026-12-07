@@ -139,7 +139,7 @@ export default function AdminOverviewPage() {
         />
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
         <section className="panel p-4" aria-labelledby="days-title">
           <h2 id="days-title" className="font-bold text-ink">
             บิลที่เปิด 14 วันล่าสุด
@@ -153,7 +153,7 @@ export default function AdminOverviewPage() {
             <h2 id="recent-title" className="font-bold text-ink">
               กิจกรรมล่าสุด
             </h2>
-            <Link href="/admin/activity" className="text-sm font-semibold text-ink-soft underline underline-offset-4">
+            <Link href="/admin/activity" className="touch-target text-sm font-semibold text-ink-soft underline underline-offset-4">
               ดูทั้งหมด
             </Link>
           </div>

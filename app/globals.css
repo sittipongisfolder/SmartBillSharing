@@ -294,6 +294,22 @@
     font-size: 0.875rem;
   }
 
+  /* A stand-alone text link or small button that a thumb must hit: the text keeps its size,
+     the box grows to the 44 px touch size on a phone. */
+  .touch-target {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  /* 44 px is the touch size the kit aims for (.btn, .field); on a phone a small button and a
+     touch target reach it too. Same breakpoint as Tailwind's max-sm. */
+  @media (width < 40rem) {
+    .btn-sm,
+    .touch-target {
+      min-height: 2.75rem;
+    }
+  }
+
   .btn-block {
     width: 100%;
   }

@@ -95,7 +95,7 @@ export default function Dashboard() {
 
   return (
     <main className="mx-auto max-w-5xl px-4 pt-6">
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:items-start">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:items-start">
         {/* The balance, printed as a receipt: the one thing to know on opening the app. */}
         <section aria-labelledby="balance-title">
           <Receipt>

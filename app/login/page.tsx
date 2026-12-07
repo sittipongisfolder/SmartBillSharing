@@ -121,7 +121,7 @@ function LoginContent() {
             }}
           />
           <p className="mt-2 text-right">
-            <Link href="/forgot-password" className="text-sm font-semibold text-ink-soft underline underline-offset-4">
+            <Link href="/forgot-password" className="touch-target text-sm font-semibold text-ink-soft underline underline-offset-4">
               ลืมรหัสผ่าน
             </Link>
           </p>

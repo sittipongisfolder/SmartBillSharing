@@ -323,12 +323,12 @@ export default function PaySlipClient({
   return (
     <main className="mx-auto max-w-5xl px-4 pt-6">
       {!isGuestMode ? (
-        <Link href={backHref} className="text-sm font-semibold text-ink-soft underline underline-offset-4">
+        <Link href={backHref} className="touch-target text-sm font-semibold text-ink-soft underline underline-offset-4">
           กลับไปที่บิล
         </Link>
       ) : null}
 
-      <div className="mt-3 grid gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] lg:items-start">
+      <div className="mt-3 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] lg:items-start">
         {/* What is owed, as the receipt it comes from. */}
         <Receipt>
           <div className="px-5 pb-3 pt-5">

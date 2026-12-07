@@ -134,7 +134,7 @@ export default function FriendsPage() {
             role="tab"
             aria-selected={tab === key}
             onClick={() => setTab(key)}
-            className={`min-h-10 flex-1 whitespace-nowrap rounded-lg px-3 font-display text-[0.9375rem] font-semibold ${
+            className={`min-h-11 flex-1 whitespace-nowrap rounded-lg px-3 sm:min-h-10 font-display text-[0.9375rem] font-semibold ${
               tab === key ? 'bg-ink text-white' : 'text-ink-soft hover:text-ink'
             }`}
           >

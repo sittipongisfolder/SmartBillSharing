@@ -37,7 +37,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   return (
     <div className="flex justify-between gap-3 py-1.5">
       <dt className="text-ink-soft">{label}</dt>
-      <dd className="text-right text-ink">{children}</dd>
+      <dd className="min-w-0 text-right text-ink wrap-anywhere">{children}</dd>
     </div>
   );
 }
@@ -91,15 +91,15 @@ export default function AdminUserPage({ params }: { params: Promise<{ userId: st
 
   return (
     <div className="space-y-5">
-      <Link href="/admin/users" className="text-sm font-semibold text-ink-soft underline underline-offset-4">
+      <Link href="/admin/users" className="touch-target text-sm font-semibold text-ink-soft underline underline-offset-4">
         ผู้ใช้ทั้งหมด
       </Link>
 
       <div className="flex flex-wrap items-center gap-4">
         <Avatar name={u.name} size="lg" />
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-2xl font-bold text-ink">{u.name}</h1>
-          <p className="truncate text-ink-soft">{u.email}</p>
+          <h1 className="text-2xl font-bold text-ink wrap-anywhere sm:truncate">{u.name}</h1>
+          <p className="text-ink-soft wrap-anywhere sm:truncate">{u.email}</p>
         </div>
         <div className="flex gap-2">
           {u.role === 'admin' ? <span className="rounded bg-ink px-2 py-1 text-sm font-semibold text-white">ผู้ดูแลระบบ</span> : null}
@@ -113,7 +113,7 @@ export default function AdminUserPage({ params }: { params: Promise<{ userId: st
         </p>
       ) : null}
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
         <div className="space-y-5">
           <section className="panel px-4 py-3" aria-labelledby="facts-title">
             <h2 id="facts-title" className="font-bold text-ink">
@@ -264,7 +264,7 @@ export default function AdminUserPage({ params }: { params: Promise<{ userId: st
               </h2>
               <Link
                 href={`/admin/activity?actor=${u.id}`}
-                className="text-sm font-semibold text-ink-soft underline underline-offset-4"
+                className="touch-target text-sm font-semibold text-ink-soft underline underline-offset-4"
               >
                 ดูทั้งหมด
               </Link>
