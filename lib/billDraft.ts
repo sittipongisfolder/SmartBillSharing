@@ -91,6 +91,11 @@ export function cleanMoney(value: unknown): number {
 
 export const clampName = (value: unknown) => String(value ?? "").trim().slice(0, 80);
 
+/** An item row's quantity (a whole number, at least 1) and unit price, as the create form sends them. */
+export function cleanQtyAndUnitPrice(it: Pick<DraftItemBody, "qty" | "unit_price"> | undefined) {
+  return { qty: Math.max(1, Math.trunc(Number(it?.qty) || 1)), unitPrice: cleanMoney(it?.unit_price) };
+}
+
 export function cleanItems(body: unknown): CleanItem[] {
   const rows = Array.isArray(body) ? (body as DraftItemBody[]).slice(0, MAX_ITEMS) : [];
   const out: CleanItem[] = [];
@@ -99,8 +104,7 @@ export function cleanItems(body: unknown): CleanItem[] {
     const name = clampName(it?.items);
     if (!name) continue;
 
-    const qty = Math.max(1, Math.trunc(Number(it?.qty) || 1));
-    const unitPrice = cleanMoney(it?.unit_price);
+    const { qty, unitPrice } = cleanQtyAndUnitPrice(it);
     const lineTotal = cleanMoney(it?.line_total);
     const price = lineTotal > 0 ? lineTotal : cleanMoney(it?.price) > 0 ? cleanMoney(it?.price) : round2(qty * unitPrice);
 

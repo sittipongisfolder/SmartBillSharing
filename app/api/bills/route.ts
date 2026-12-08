@@ -17,6 +17,7 @@ import {
 import { parseMoney, splitEqually, toSatang } from "@/lib/money";
 import { isObjectIdString, ownCloudinaryUrl } from "@/lib/validation";
 import { recordAudit } from "@/lib/audit";
+import { cleanQtyAndUnitPrice } from "@/lib/billDraft";
 
 type ParticipantPaymentStatus = "unpaid" | "paid";
 type ItemSplitMode = "equal" | "single" | "shared";
@@ -25,6 +26,8 @@ interface CreateBillBody {
   title?: unknown;
   items?: Array<{
     items?: unknown;
+    qty?: unknown;
+    unit_price?: unknown;
     price?: unknown;
     splitMode?: unknown;
     assignedParticipantKeys?: unknown;
@@ -177,7 +180,7 @@ export async function POST(req: NextRequest) {
           )
           .filter((id): id is string => id !== null);
 
-        return { items: name, price, splitMode, assignedParticipantIds };
+        return { items: name, ...cleanQtyAndUnitPrice(it), price, splitMode, assignedParticipantIds };
       })
       .filter((it): it is NonNullable<typeof it> => it !== null);
 
