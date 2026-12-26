@@ -16,12 +16,15 @@ const forbidden: Array<[RegExp, string]> = [
   [/atang\w*\]?\s*[-+*/]|[-+*/]\s*\w*atang/i, "arithmetic on satang"],
 ];
 
-const dir = __dirname;
-const sources = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && f !== "testData.ts");
+// lib/charges (ticket #87) keeps the same rule.
+describe.each([
+  { name: "lib/createBill", dir: __dirname, atLeast: 6 },
+  { name: "lib/charges", dir: path.join(__dirname, "..", "charges"), atLeast: 2 },
+])("$name holds no money arithmetic of its own", ({ dir, atLeast }) => {
+  const sources = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && f !== "testData.ts");
 
-describe("lib/createBill holds no money arithmetic of its own", () => {
   it("has source files to check", () => {
-    expect(sources.length).toBeGreaterThanOrEqual(6);
+    expect(sources.length).toBeGreaterThanOrEqual(atLeast);
   });
 
   for (const file of sources) {

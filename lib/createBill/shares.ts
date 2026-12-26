@@ -38,7 +38,8 @@ export type Computed = {
 
 type PercentRowInput = { key: string } & PercentEntry;
 
-function hasValue(entry: PercentEntry | undefined): boolean {
+/** True when the person typed something above zero in the field of the row's own mode. */
+export function hasValue(entry: PercentEntry | undefined): boolean {
   if (!entry) return false;
   // Only the field of the row's own mode counts: the other one may be stale.
   return entry.mode === "amount"
