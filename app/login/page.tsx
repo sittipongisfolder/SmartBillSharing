@@ -15,6 +15,7 @@ function LoginContent() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [refused, setRefused] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const router = useRouter();
@@ -37,16 +38,19 @@ function LoginContent() {
     if (loading) return;
     // The button stays usable: pressing it says what is missing.
     if (!email.trim() || !password) {
+      setRefused(false);
       setError(!email.trim() ? 'กรุณากรอกอีเมล' : 'กรุณากรอกรหัสผ่าน');
       return;
     }
     setLoading(true);
     setError('');
+    setRefused(false);
 
     try {
       const res = await signIn('credentials', { redirect: false, username: email, password });
 
       if (res?.error) {
+        setRefused(true);
         setError(
           res.error === TOO_MANY_LOGIN_ATTEMPTS
             ? 'ลองเข้าสู่ระบบผิดหลายครั้งเกินไป กรุณารอ 15 นาทีแล้วลองใหม่ หรือกด "ลืมรหัสผ่าน"'
@@ -134,6 +138,15 @@ function LoginContent() {
         {error ? (
           <p className="note note-error" role="alert">
             {error}
+          </p>
+        ) : null}
+        {/* After every refused sign-in, whatever the reason: a hint for some addresses only would tell which have an account. */}
+        {error && refused ? (
+          <p className="text-ink-soft">
+            เพิ่งสมัครใช่ไหม?{' '}
+            <Link href="/verify-email" className="touch-target font-semibold text-ink underline underline-offset-4">
+              ยืนยันอีเมลก่อน
+            </Link>
           </p>
         ) : null}
 

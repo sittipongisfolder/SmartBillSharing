@@ -1,4 +1,5 @@
 import { after } from "next/server";
+import { logErrorCodes } from "@/lib/errorCodes";
 
 /**
  * Runs `work` once the answer has been sent, so its time and its failure do not
@@ -11,9 +12,7 @@ export function afterResponse(what: string, work: () => Promise<unknown>): void 
     try {
       await work();
     } catch (error) {
-      // Codes only: a mail server's answer can quote the mail, its link and the address.
-      const { name, code, responseCode } = error as { name?: string; code?: unknown; responseCode?: unknown };
-      console.error(`${what} failed after the answer:`, { name, code, responseCode });
+      logErrorCodes(`${what} failed after the answer:`, error);
     }
   });
 }

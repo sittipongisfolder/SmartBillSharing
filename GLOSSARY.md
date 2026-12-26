@@ -21,7 +21,7 @@ The account of a person whose data was erased at their request. The row stays as
 _Avoid_: removed user, inactive user, ex-user
 
 **Pending registration**
-A filled-in sign-up form held (password already hashed) until its owner opens the link mailed to the address and confirms. It is not an account: it cannot sign in, is not found by search, and disappears after 24 hours or when the link is used.
+A filled-in sign-up form held (password already hashed) until its owner opens the link mailed to the address and confirms. It is not an account: it cannot sign in, is not found by search, and disappears when the link is used or 24 hours after the last link was made, at most 7 days after the registration.
 _Avoid_: unverified account, draft account
 
 **Verified email**

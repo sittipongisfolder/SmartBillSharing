@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import AuthFrame from '@/app/components/AuthFrame';
+import LinkRules from '@/components/account/LinkRules';
 import BankPicker from '@/components/BankPicker';
 import { PasswordField, TextField } from '@/components/ui/Bits';
 import { api, errorText } from '@/lib/client/api';
@@ -28,6 +29,8 @@ export default function RegisterPage() {
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [sentTo, setSentTo] = useState('');
+  const [resend, setResend] = useState<'idle' | 'sending' | 'asked'>('idle');
+  const [resendError, setResendError] = useState('');
 
   const clearError = (key: keyof Errors) => setErrors((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
 
@@ -66,11 +69,26 @@ export default function RegisterPage() {
         },
       });
       setSentTo(email.trim());
+      setResend('idle');
+      setResendError('');
       window.scrollTo(0, 0);
     } catch (error) {
       setFormError(errorText(error));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const sendAgain = async () => {
+    if (resend === 'sending') return;
+    setResend('sending');
+    setResendError('');
+    try {
+      await api('/api/auth/resend-verification', { method: 'POST', json: { email: sentTo } });
+      setResend('asked');
+    } catch (error) {
+      setResendError(errorText(error));
+      setResend('idle');
     }
   };
 
@@ -88,15 +106,27 @@ export default function RegisterPage() {
         }
       >
         <p className="text-ink" role="status">
-          อีกขั้นเดียว เราส่งลิงก์ยืนยันไปที่ <span className="font-semibold break-all">{sentTo}</span>{' '}
-          เปิดลิงก์แล้วกดยืนยัน บัญชีจึงจะถูกสร้าง
+          อีกขั้นเดียว เช็กอีเมลที่ <span className="font-semibold break-all">{sentTo}</span>{' '}
+          บัญชีจะถูกสร้างเมื่อเปิดลิงก์ในอีเมลแล้วกดยืนยัน
         </p>
         <ul className="mt-4 list-disc space-y-1 pl-5 text-ink-soft">
           <li>ลิงก์ใช้ได้ 24 ชั่วโมง และใช้ได้ครั้งเดียว</li>
-          <li>ไม่เห็นอีเมล ลองดูในโฟลเดอร์สแปม</li>
-          <li>ยังไม่ได้ภายในไม่กี่นาที ตรวจว่าอีเมลถูกต้องแล้วกดสมัครอีกครั้ง ลิงก์เก่าจะใช้ไม่ได้</li>
+          <LinkRules />
         </ul>
-        <button type="button" className="btn btn-quiet btn-block mt-6" onClick={() => setSentTo('')}>
+        {resend === 'asked' ? (
+          <p className="note note-ok mt-4" role="status">
+            รับคำขอแล้ว เช็กอีเมลอีกครั้ง
+          </p>
+        ) : null}
+        {resendError ? (
+          <p className="note note-error mt-4" role="alert">
+            {resendError}
+          </p>
+        ) : null}
+        <button type="button" className="btn btn-primary btn-block mt-6" onClick={sendAgain} disabled={resend === 'sending'}>
+          {resend === 'sending' ? 'กำลังส่ง…' : 'ส่งลิงก์อีกครั้ง'}
+        </button>
+        <button type="button" className="btn btn-quiet btn-block mt-3" onClick={() => setSentTo('')}>
           กลับไปตรวจข้อมูล
         </button>
       </AuthFrame>
@@ -140,7 +170,7 @@ export default function RegisterPage() {
             clearError('email');
           }}
           error={errors.email}
-          hint="เราจะส่งลิงก์ยืนยันไปที่นี่ กรุณาใช้อีเมลที่เปิดอ่านได้จริง"
+          hint="ใช้ยืนยันการสมัคร กรุณาใช้อีเมลที่เปิดอ่านได้จริง"
         />
         <PasswordField
           label="รหัสผ่าน"

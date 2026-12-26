@@ -123,10 +123,13 @@ export async function POST(request: NextRequest) {
     });
 
     // A send that fails is only logged and the row stays: the answer must not
-    // depend on the mail, and registering again sends a new link.
-    afterResponse("The registration mail", () =>
-      sendRegistrationConfirmEmail({ to: email, name: username, bankAccountNumber, confirmUrl: buildVerifyEmailUrl(token) }),
-    );
+    // depend on the mail, and "send again" sends a new link. No token: a limit
+    // stopped the mail. The form is stored, and the answer must not show it.
+    if (token) {
+      afterResponse("The registration mail", () =>
+        sendRegistrationConfirmEmail({ to: email, name: username, bankAccountNumber, confirmUrl: buildVerifyEmailUrl(token) }),
+      );
+    }
 
     return NextResponse.json({ ok: true, message: "ตรวจอีเมลของคุณเพื่อยืนยันการสมัคร" }, { status: 202 });
   } catch (error) {

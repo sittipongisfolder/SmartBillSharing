@@ -99,12 +99,15 @@ export const ERASE_MAP: Record<string, Record<string, string>> = {
   // Some keys hold an id or an email address as typed; MongoDB removes each row
   // when its window ends, a day at most (RATE_LIMITS in lib/rateLimit.ts).
   RateLimit: { key: "keep: gone within a day" },
-  // A sign-up form of somebody who has no account yet, so no erasure reaches it:
-  // it goes when its link is used, or 24 hours after it was sent. An account's
+  // An older account's request to prove its address goes with the account.
+  // A sign-up form is of somebody who has no account yet, so no erasure reaches it:
+  // it goes when its link is used, or 24 hours after its last link was made,
+  // 7 days after the registration at most (lib/emailVerification.ts). An account's
   // address can still have one: the row outlives a press that stopped half way,
   // and a registration sent while the link of an earlier one is pressed leaves its own.
   EmailVerification: {
     email: "delete the row for the account's address",
+    userId: "delete the row",
     accountId: "goes with the row; the account it names has the same address",
   },
   // Guests' own records: they hold no account id.
@@ -551,6 +554,7 @@ async function eraseRecords(person: Person): Promise<void> {
   await Notification.updateMany({ fromUserId: id }, { $unset: { fromUserId: 1 } });
   await NotificationSettings.deleteMany({ userId: id });
   await LineLinkCode.deleteMany({ userId: id });
+  await EmailVerification.deleteMany({ kind: "confirm", userId: id });
   await Invite.updateMany({ createdBy: id, revoked: { $ne: true } }, { $set: { revoked: true } });
   for (const { filter, change } of auditScrubs(person)) await AuditLog.updateMany(filter, change);
 }

@@ -155,3 +155,37 @@ export async function sendRegistrationConfirmEmail(args: { to: string; name: str
 
   return sendMail({ to: args.to, subject, html, text });
 }
+
+/**
+ * The link that marks an older account's address as verified. The address may be
+ * made up and belong to a stranger, so the mail says nothing about the account.
+ */
+export async function sendEmailConfirmEmail(args: { to: string; confirmUrl: string }) {
+  const subject = 'Verify your email for Smart Bill';
+  const intro = 'The owner of a Smart Bill account with this address asked for this email, to verify the address.';
+  const ignore = 'If this was not you, ignore this email and do not press the button.';
+  const text = [
+    'Hello,',
+    '',
+    intro,
+    `If it is your account, open this link within ${EMAIL_VERIFICATION_TTL_HOURS} hours and press the button on the page:`,
+    args.confirmUrl,
+    '',
+    ignore,
+  ].join('\n');
+
+  const html = `
+    <div style="font-family:Arial,sans-serif;line-height:1.6;color:#1f2937;max-width:560px;margin:0 auto;padding:24px;">
+      <h2 style="margin:0 0 16px;color:#ea580c;">Verify your email</h2>
+      <p style="margin:0 0 16px;">${intro}</p>
+      <p style="margin:0 0 24px;">If it is your account, open the link within ${EMAIL_VERIFICATION_TTL_HOURS} hours and press the button on the page.</p>
+      <p style="margin:0 0 24px;">
+        <a href="${args.confirmUrl}" style="display:inline-block;background:#fb8c00;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:12px;font-weight:700;">Verify my email</a>
+      </p>
+      <p style="margin:0 0 12px;word-break:break-all;">If the button does not work, open this link:<br />${args.confirmUrl}</p>
+      <p style="margin:0;">${ignore}</p>
+    </div>
+  `;
+
+  return sendMail({ to: args.to, subject, html, text });
+}

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { confirmRegistration } from "@/lib/emailVerification";
+import { confirmLink } from "@/lib/emailVerification";
+import { RATE_LIMITS, clientIp, consumeRateLimit, minutesText } from "@/lib/rateLimit";
 import { TAKEN_TEXT } from "@/lib/takenField";
 
 export const runtime = "nodejs";
@@ -11,17 +12,24 @@ const MESSAGES = {
 };
 
 /**
- * Creates the account of the mailed link. A POST only: programs that scan mail
- * open links, and opening one must not use it up.
+ * Creates the account of the mailed link, or marks an older account's address as
+ * verified. A POST only: programs that scan mail open links, and opening one must
+ * not use it up.
  */
 export async function POST(req: Request) {
   const body = ((await req.json().catch(() => null)) ?? {}) as { token?: unknown };
-  const result =
-    typeof body.token === "string" && body.token
-      ? await confirmRegistration(body.token)
-      : ({ ok: false, reason: "invalid" } as const);
+  const token = typeof body.token === "string" ? body.token : "";
+  if (token) {
+    // Past the limit the link is not looked at, so it still works after the wait.
+    const limit = await consumeRateLimit(`verify-email:${clientIp(req.headers)}`, RATE_LIMITS.verifyEmailPerIp);
+    if (!limit.allowed) {
+      const message = `กดยืนยันหลายครั้งเกินไป กรุณาลองใหม่ในอีก ${minutesText(limit.retryAfterSeconds)}`;
+      return NextResponse.json({ ok: false, message }, { status: 429 });
+    }
+  }
+  const result = token ? await confirmLink(token) : ({ ok: false, reason: "invalid" } as const);
 
-  if (result.ok) return NextResponse.json({ ok: true, message: "ยืนยันอีเมลแล้ว" });
+  if (result.ok) return NextResponse.json({ ok: true, kind: result.kind, message: "ยืนยันอีเมลแล้ว" });
   if (result.reason === "taken") {
     const { reason, field } = result;
     return NextResponse.json({ ok: false, reason, field, message: TAKEN_TEXT[field] }, { status: 400 });

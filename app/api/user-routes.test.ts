@@ -54,6 +54,7 @@ type Handler = (req: NextRequest, ctx: { params: Promise<Record<string, string>>
 // ---------------------------------------------------------------------------
 type Class = "user" | "admin" | "auth-security" | "public";
 const CLASSES: Record<string, Class> = {
+  "account/email-verification": "user",
   "account/profile": "user",
   "bills": "user",
   "bills/draft": "user",
@@ -94,6 +95,7 @@ const CLASSES: Record<string, Class> = {
   "auth/[...nextauth]": "auth-security",
 
   "auth/forgot-password": "public",
+  "auth/resend-verification": "public",
   "auth/reset-password": "public",
   "auth/verify-email": "public",
   "cron/daily-unpaid-summary": "public",
@@ -240,6 +242,8 @@ const imageForm = (extra: Record<string, string> = {}) => {
 };
 
 const SCENARIOS: Record<string, Partial<Record<Method, Scenario>>> = {
+  // The seeded account has no emailVerifiedAt, so a call that gets through writes a record.
+  "account/email-verification": { POST: { writes: true, build: () => ({}) } },
   "account/profile": {
     GET: { writes: false, build: () => ({}) },
     PATCH: { writes: true, build: () => ({ body: { name: "Changed" } }) },
@@ -346,8 +350,8 @@ describe("the route classification", () => {
     const calls = await userCalls();
     const scenarios = Object.entries(SCENARIOS).flatMap(([r, byMethod]) => Object.keys(byMethod).map((m) => `${m} /api/${r}`));
     expect(calls.map((c) => c.name).sort()).toEqual(scenarios.sort());
-    // 33 handlers today; fewer would mean the disk search is broken, not that routes went away.
-    expect(calls.length).toBeGreaterThanOrEqual(33);
+    // 34 handlers today; fewer would mean the disk search is broken, not that routes went away.
+    expect(calls.length).toBeGreaterThanOrEqual(34);
   });
 });
 
