@@ -8,6 +8,11 @@ describe.each(["ADMIN_USER_EXPORTED", "ADMIN_USER_DELETED", "ADMIN_USER_DELETE_S
   });
 });
 
+it("EMAIL_VERIFIED has a Thai label and is found under the account group", () => {
+  expect(auditActionLabel("EMAIL_VERIFIED")).toMatch(/^[฀-๿]+$/);
+  expect(AUDIT_GROUPS.find((g) => (g.actions as string[]).includes("EMAIL_VERIFIED"))?.key).toBe("account");
+});
+
 describe("auditReasonLabel", () => {
   it("shows the rate-limit refusal in Thai, not the stored English text", () => {
     const label = auditReasonLabel("too many tries");

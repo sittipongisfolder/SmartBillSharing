@@ -49,7 +49,7 @@ type Handler = (req: NextRequest, ctx: { params: Promise<Record<string, string>>
 //   user          : a signed-in User only; an Admin is refused (this ticket)
 //   admin         : an Admin only (tested in app/api/admin/non-admin.test.ts)
 //   auth-security : NextAuth and the account security actions, open to both roles
-//   public        : no session: register, password reset, guest pages, LINE webhook, cron
+//   public        : no session: register, the emailed link, password reset, guest pages, LINE webhook, cron
 // A route file added without a line here fails "classifies every route".
 // ---------------------------------------------------------------------------
 type Class = "user" | "admin" | "auth-security" | "public";
@@ -95,6 +95,7 @@ const CLASSES: Record<string, Class> = {
 
   "auth/forgot-password": "public",
   "auth/reset-password": "public",
+  "auth/verify-email": "public",
   "cron/daily-unpaid-summary": "public",
   "guest/access/[token]/bill": "public",
   "guest/join": "public",

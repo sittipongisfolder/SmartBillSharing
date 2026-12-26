@@ -12,7 +12,8 @@ const { getServerSession, destroy, sendMail } = vi.hoisted(() => {
 vi.mock("next-auth", () => ({ getServerSession }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("cloudinary", () => ({ v2: { config: vi.fn(), uploader: { destroy } } }));
-vi.mock("@/lib/mailer", () => ({ isEmailConfigured: () => true, sendPasswordResetEmail: sendMail }));
+vi.mock("@/lib/mailer", () => ({ isEmailConfigured: () => true, sendPasswordResetEmail: sendMail, sendRegistrationConfirmEmail: sendMail }));
+vi.mock("@/lib/afterResponse", () => ({ afterResponse: (_name: string, work: () => Promise<unknown>) => void work() }));
 
 import AdminGuard from "@/models/adminGuard";
 import AuditLog from "@/models/auditLog";
@@ -33,6 +34,7 @@ import { POST as createDraft } from "@/app/api/bills/draft/route";
 import { GET as contacts } from "@/app/api/users/route";
 import { GET as notices } from "@/app/api/notifications/route";
 import { POST as register } from "@/app/api/register/route";
+import { POST as verifyEmail } from "@/app/api/auth/verify-email/route";
 
 const DELETED_NAME = "ผู้ใช้ที่ถูกลบ";
 const ANN_EMAIL = "ann@example.com";
@@ -204,7 +206,10 @@ describe("DELETE /api/admin/users/[userId]: a correct request", () => {
         body: JSON.stringify({ username: "Ann", email: ANN_EMAIL, password: PASSWORD, bank: "กสิกรไทย", bankAccountNumber: "1234567890", promptPayPhone: "0812345678" }),
       }),
     );
-    expect([res.status, await res.json()]).toEqual([201, { message: "สมัครสมาชิกสำเร็จ" }]);
+    expect(res.status).toBe(202);
+    const token = new URL(sendMail.mock.lastCall![0].confirmUrl).searchParams.get("token");
+    const confirmed = await verifyEmail(new Request("http://localhost", { method: "POST", body: JSON.stringify({ token }) }));
+    expect(confirmed.status).toBe(200);
     const again = (await User.findOne({ email: ANN_EMAIL }).lean())!;
     expect(String(again._id)).not.toBe(ANN);
     expect(again.role).toBe("user");

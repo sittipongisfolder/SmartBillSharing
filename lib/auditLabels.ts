@@ -3,6 +3,7 @@ import type { AuditAction } from "@/models/auditLog";
 /** What each audit action means, in the words the admin pages show. */
 export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   USER_REGISTERED: "สมัครสมาชิก",
+  EMAIL_VERIFIED: "ยืนยันอีเมล",
   LOGIN: "เข้าสู่ระบบ",
   LOGIN_FAILED: "เข้าสู่ระบบไม่สำเร็จ",
   LOGIN_BLOCKED: "ถูกปฏิเสธการเข้าสู่ระบบ",
@@ -54,7 +55,7 @@ export const AUDIT_GROUPS: Array<{ key: string; label: string; actions: AuditAct
   {
     key: "account",
     label: "บัญชี",
-    actions: ["USER_REGISTERED", "LOGIN", "PROFILE_UPDATED", "LINE_LINKED", "LINE_UNLINKED"],
+    actions: ["USER_REGISTERED", "EMAIL_VERIFIED", "LOGIN", "PROFILE_UPDATED", "LINE_LINKED", "LINE_UNLINKED"],
   },
   {
     key: "bill",

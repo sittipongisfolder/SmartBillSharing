@@ -23,6 +23,8 @@ interface IUser extends Document {
   sessionsRevokedAt?: Date | null;
   /** Set when the person's data was erased: this row is a tombstone (lib/deletedUser.ts). */
   deletedAt?: Date | null;
+  /** When the owner proved the address by a mailed link. Missing or null on accounts from before; nothing at sign-in asks for it. */
+  emailVerifiedAt?: Date | null;
 
   bank: string;
   bankAccountNumber: string;
@@ -65,6 +67,8 @@ const userSchema: Schema<IUser> = new Schema(
   sessionsRevokedAt: { type: Date, default: null },
 
   deletedAt: { type: Date, default: null },
+
+  emailVerifiedAt: { type: Date }, // no default: an account from before has none
 
     bank: { type: String, required: true, trim: true },
 

@@ -32,6 +32,7 @@ import { connectMongoDB } from "@/lib/mongodb";
 import { escapeRegex, isObjectIdString } from "@/lib/validation";
 import AuditLog from "@/models/auditLog";
 import Bill from "@/models/bill";
+import EmailVerification from "@/models/emailVerification";
 import FriendRelation from "@/models/friendRelation";
 import Invite from "@/models/invite";
 import LineLinkCode from "@/models/lineLinkCode";
@@ -66,6 +67,7 @@ export const ERASE_MAP: Record<string, Record<string, string>> = {
     disabledAt: "replace: the time of the deletion; it ends every session",
     sessionsRevokedAt: "replace: the time of the deletion",
     deletedAt: "replace: the time of the deletion",
+    emailVerifiedAt: "remove: it was about the address that is gone",
     promptPayPhone: "remove",
     "line.userId": "remove",
     "line.linkedAt": "remove",
@@ -97,6 +99,14 @@ export const ERASE_MAP: Record<string, Record<string, string>> = {
   // Some keys hold an id or an email address as typed; MongoDB removes each row
   // when its window ends, a day at most (RATE_LIMITS in lib/rateLimit.ts).
   RateLimit: { key: "keep: gone within a day" },
+  // A sign-up form of somebody who has no account yet, so no erasure reaches it:
+  // it goes when its link is used, or 24 hours after it was sent. An account's
+  // address can still have one: the row outlives a press that stopped half way,
+  // and a registration sent while the link of an earlier one is pressed leaves its own.
+  EmailVerification: {
+    email: "delete the row for the account's address",
+    accountId: "goes with the row; the account it names has the same address",
+  },
   // Guests' own records: they hold no account id.
   Guest: {},
   GuestAccessLink: {},
@@ -600,6 +610,9 @@ export async function eraseAccount(
       }
       if (!result.refused) {
         await eraseRecords(person);
+        // Only before the tombstone: after it the address is free, and a row for
+        // it is somebody's new registration.
+        if (person.email) await EmailVerification.deleteMany({ email: person.email });
         // Not when another Admin restored the account in the meantime: it would
         // count as an active admin again.
         const { modifiedCount } = await User.replaceOne(

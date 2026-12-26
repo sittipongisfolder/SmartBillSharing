@@ -5,7 +5,7 @@ import { withAuth } from "next-auth/middleware";
 // back to the page they asked for. Only that: the role is decided by the
 // layouts (app/(user)/layout.tsx, app/admin/layout.tsx), because this reads
 // the cookie, whose role can be stale. The public pages (home, login,
-// register, password reset, a guest's invite and bill) are not listed.
+// register, the emailed link, password reset, a guest's invite and bill) are not listed.
 export default withAuth({ pages: { signIn: "/login" } });
 
 export const config = {

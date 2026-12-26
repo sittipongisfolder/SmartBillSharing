@@ -2,7 +2,8 @@ import crypto from 'crypto';
 
 const PASSWORD_RESET_TTL_MS = 1000 * 60 * 30;
 
-function resolveAppUrl() {
+/** The app's public address, for links in emails. */
+export function resolveAppUrl() {
   const baseUrl =
     process.env.NEXTAUTH_URL ??
     process.env.APP_URL ??

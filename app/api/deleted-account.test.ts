@@ -12,7 +12,8 @@ import { NextRequest } from "next/server";
 const { getServerSession, sendMail } = vi.hoisted(() => ({ getServerSession: vi.fn(), sendMail: vi.fn() }));
 vi.mock("next-auth", () => ({ getServerSession }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
-vi.mock("@/lib/mailer", () => ({ isEmailConfigured: () => true, sendPasswordResetEmail: sendMail }));
+vi.mock("@/lib/mailer", () => ({ isEmailConfigured: () => true, sendPasswordResetEmail: sendMail, sendRegistrationConfirmEmail: sendMail }));
+vi.mock("@/lib/afterResponse", () => ({ afterResponse: (_name: string, work: () => Promise<unknown>) => void work() }));
 
 import { authOptions } from "@/lib/authOptions";
 import { addableUserIds } from "@/lib/billParticipants";
@@ -309,7 +310,8 @@ describe("a deleted account cannot sign in", () => {
       register(request(undefined, { username: "New", email, password: PASSWORD, bank: "กสิกรไทย", bankAccountNumber: "1234567890" }));
     expect((await sign(`Deleted-${CAT}@Deleted.Invalid`)).status).toBe(400);
     expect(await User.countDocuments()).toBe(4);
-    expect((await sign("new@example.com")).status).toBe(201);
+    expect(await table("emailverifications").countDocuments()).toBe(0);
+    expect((await sign("new@example.com")).status).toBe(202);
   });
 });
 
