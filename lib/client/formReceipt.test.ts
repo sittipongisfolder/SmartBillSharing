@@ -55,11 +55,10 @@ describe("the receipt a create-bill save sends (#58)", () => {
     storage.setItem("ocrReceiptImagePublicId", EARLIER.publicId);
 
     const form = createFormReceipt();
-    expect(form.has()).toBe(false);
     expect(form.forSave()).toEqual(NO_RECEIPT);
   });
 
-  it("keeps returning the receipt picked on this form until it is cleared", () => {
+  it("keeps returning the receipt picked on this form", () => {
     const form = createFormReceipt();
     form.set(PICKED.url, PICKED.publicId);
 
@@ -77,31 +76,23 @@ describe("the receipt a create-bill save sends (#58)", () => {
     expect(tabA.forSave().receiptImageUrl).toBe(PICKED.url);
   });
 
-  it("sends nothing after the receipt is cleared (new photo, rejected read, reset)", () => {
-    const form = createFormReceipt();
-    form.set(PICKED.url, PICKED.publicId);
-    form.clear();
-
-    expect(form.has()).toBe(false);
-    expect(form.forSave()).toEqual(NO_RECEIPT);
-  });
 });
 
 describe("a photo answer that arrives late (#52)", () => {
-  it("never becomes the form's photo once a newer photo was picked", () => {
+  it("never becomes the form's photo once a newer photo was picked, when it was not in use", () => {
     const form = createFormReceipt();
     const first = form.begin(); // photo A is uploading
     const second = form.begin(); // the person picks photo B before A answers
     form.set(EARLIER.url, EARLIER.publicId, first); // A answers late
-    expect(form.has()).toBe(false);
+    expect(form.forSave()).toEqual(NO_RECEIPT);
     form.set(PICKED.url, PICKED.publicId, second);
     expect(form.forSave().receiptImageUrl).toBe(PICKED.url);
   });
 
-  it("never becomes the form's photo once the read was rejected or the form reset", () => {
+  it("never becomes the form's photo once the read was rejected", () => {
     const form = createFormReceipt();
     const pick = form.begin();
-    form.clear(); // rejected while the upload runs
+    form.drop(); // rejected while the upload runs
     form.set(PICKED.url, PICKED.publicId, pick);
     expect(form.forSave()).toEqual(NO_RECEIPT);
   });
@@ -111,5 +102,76 @@ describe("a photo answer that arrives late (#52)", () => {
     const pick = form.begin();
     form.set(PICKED.url, PICKED.publicId, pick);
     expect(form.forSave()).toEqual({ receiptImageUrl: PICKED.url, receiptImagePublicId: PICKED.publicId });
+  });
+});
+
+// Issue #69, decided by the owner: a bill keeps the latest photo picked, by
+// upload-only or by an accepted read; a failed read leaves the earlier photo.
+describe("which of two photos the bill keeps (#69)", () => {
+  const A = { receiptImageUrl: EARLIER.url, receiptImagePublicId: EARLIER.publicId };
+  const B = { receiptImageUrl: PICKED.url, receiptImagePublicId: PICKED.publicId };
+  /** A form that already holds photo A, stored by upload-only. */
+  function holdingA() {
+    const form = createFormReceipt();
+    form.set(A.receiptImageUrl, A.receiptImagePublicId, form.begin());
+    return form;
+  }
+
+  it("keeps B once B's read is accepted and stored", () => {
+    const form = holdingA();
+    const b = form.begin();
+    form.use(b);
+    form.set(B.receiptImageUrl, B.receiptImagePublicId, b);
+    expect(form.forSave()).toEqual(B);
+  });
+
+  it("keeps B when both were upload-only", () => {
+    const form = holdingA();
+    form.set(B.receiptImageUrl, B.receiptImagePublicId, form.begin());
+    expect(form.forSave()).toEqual(B);
+  });
+
+  it("still holds A while B is being read, and after B's read failed", () => {
+    const form = holdingA();
+    form.begin(); // B is read; the read fails, so nothing more is said about it
+    expect(form.forSave()).toEqual(A);
+  });
+
+  it("still holds A after B's read was rejected", () => {
+    const form = holdingA();
+    form.begin();
+    form.drop();
+    expect(form.forSave()).toEqual(A);
+  });
+
+  it("never sends A with the items read from B, even when B could not be stored", () => {
+    const form = holdingA();
+    form.use(form.begin()); // accepted; B's upload then fails
+    expect(form.forSave()).toEqual(NO_RECEIPT);
+  });
+
+  it("takes A's own late answer when A was accepted, B was picked meanwhile and B's read failed", () => {
+    const form = createFormReceipt();
+    const a = form.begin();
+    form.use(a); // accepted, its upload is still running
+    form.begin(); // B is picked and its read fails
+    form.set(A.receiptImageUrl, A.receiptImagePublicId, a);
+    expect(form.forSave()).toEqual(A);
+  });
+
+  it("drops A's late answer once B took its place (#70), in either way B can", () => {
+    for (const takeOver of [
+      (form: ReturnType<typeof createFormReceipt>, b: number) => form.use(b),
+      (form: ReturnType<typeof createFormReceipt>, b: number) => form.set(B.receiptImageUrl, B.receiptImagePublicId, b),
+    ]) {
+      const form = createFormReceipt();
+      const a = form.begin();
+      form.use(a);
+      const b = form.begin();
+      takeOver(form, b);
+      const before = form.forSave();
+      form.set(A.receiptImageUrl, A.receiptImagePublicId, a);
+      expect(form.forSave()).toEqual(before);
+    }
   });
 });

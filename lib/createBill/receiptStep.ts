@@ -13,12 +13,24 @@ export type ReceiptCard =
   | { phase: "review"; fileName: string }
   /** The reason stays until the person acts. */
   | { phase: "failed"; fileName: string; reason: string; mode: PickMode }
-  | { phase: "done"; fileName: string; outcome: { kind: "read"; count: number } | { kind: "kept" }; photo: "saving" | "saved" | "failed" };
+  | DoneCard;
 
-/** The card plus the number of the photo it is about: an answer for an earlier one is dropped. */
-export type ReceiptStep = { pick: number; card: ReceiptCard };
+export type DoneCard = {
+  phase: "done";
+  fileName: string;
+  outcome: { kind: "read"; count: number } | { kind: "kept" };
+  photo: "saving" | "saved" | "failed";
+};
 
-export const initialReceiptStep: ReceiptStep = { pick: 0, card: { phase: "empty" } };
+/**
+ * The card plus the number of the newest pick: a read's answer for an earlier
+ * one is dropped. `held` is the last photo that was used (its own upload may
+ * still run, or have failed: see `photo`); it stays while a newer one is read,
+ * and the card falls back to it when that one is not used (#69).
+ */
+export type ReceiptStep = { pick: number; card: ReceiptCard; held: DoneCard | null; heldPick: number };
+
+export const initialReceiptStep: ReceiptStep = { pick: 0, card: { phase: "empty" }, held: null, heldPick: 0 };
 
 export type StepAction =
   | { type: "pick"; fileName: string; mode: PickMode }
@@ -29,20 +41,32 @@ export type StepAction =
   | { type: "kept"; pick: number }
   | { type: "photoSaved"; pick: number }
   | { type: "photoFailed"; pick: number }
-  /** "ไม่ใช้ข้อมูลนี้": the read is dropped with its photo. */
+  /** "ไม่ใช้ข้อมูลนี้": the read is dropped with its photo; the earlier photo's card comes back. */
   | { type: "rejected" }
   /** "กรอกเอง" or "ไม่มีใบเสร็จ". */
   | { type: "manual" };
+
+/** This pick's photo is the bill's from now on. */
+function hold(state: ReceiptStep, held: DoneCard): ReceiptStep {
+  return { ...state, card: held, held, heldPick: state.pick };
+}
 
 export function receiptStepReducer(state: ReceiptStep, action: StepAction): ReceiptStep {
   const { card } = state;
   switch (action.type) {
     case "pick":
-      return { pick: state.pick + 1, card: { phase: "reading", fileName: action.fileName, mode: action.mode } };
+      return { ...state, pick: state.pick + 1, card: { phase: "reading", fileName: action.fileName, mode: action.mode } };
     case "rejected":
     case "manual":
       // Moving the number on makes any answer still on its way a stale one.
-      return { pick: state.pick + 1, card: { phase: "empty" } };
+      return { ...state, pick: state.pick + 1, card: state.held ?? { phase: "empty" } };
+    case "photoSaved":
+    case "photoFailed": {
+      // About the photo the bill has, which may be waiting behind a newer pick.
+      if (!state.held || action.pick !== state.heldPick) return state;
+      const held: DoneCard = { ...state.held, photo: action.type === "photoSaved" ? "saved" : "failed" };
+      return { ...state, held, card: card.phase === "done" ? held : card };
+    }
   }
   if (action.pick !== state.pick) return state;
   switch (action.type) {
@@ -52,14 +76,10 @@ export function receiptStepReducer(state: ReceiptStep, action: StepAction): Rece
       return card.phase === "reading" ? { ...state, card: { phase: "failed", fileName: card.fileName, reason: action.reason, mode: card.mode } } : state;
     case "accepted":
       return card.phase === "review"
-        ? { ...state, card: { phase: "done", fileName: card.fileName, outcome: { kind: "read", count: action.count }, photo: "saving" } }
+        ? hold(state, { phase: "done", fileName: card.fileName, outcome: { kind: "read", count: action.count }, photo: "saving" })
         : state;
     case "kept":
-      return card.phase === "reading" ? { ...state, card: { phase: "done", fileName: card.fileName, outcome: { kind: "kept" }, photo: "saved" } } : state;
-    case "photoSaved":
-      return card.phase === "done" ? { ...state, card: { ...card, photo: "saved" } } : state;
-    case "photoFailed":
-      return card.phase === "done" ? { ...state, card: { ...card, photo: "failed" } } : state;
+      return card.phase === "reading" ? hold(state, { phase: "done", fileName: card.fileName, outcome: { kind: "kept" }, photo: "saved" }) : state;
   }
 }
 

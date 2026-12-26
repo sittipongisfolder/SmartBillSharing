@@ -5,7 +5,7 @@
 // done). The reason of a failed read stays here until the person acts.
 import { useRef, type ReactNode } from "react";
 import { CameraIcon, CheckIcon } from "@heroicons/react/24/outline";
-import type { PickMode, ReceiptCard as Card } from "@/lib/createBill/receiptStep";
+import type { DoneCard, PickMode, ReceiptCard as Card } from "@/lib/createBill/receiptStep";
 
 function Thumb({ url, small }: { url: string; small?: boolean }) {
   const size = small ? "h-[4.75rem] w-14" : "h-24 w-[4.5rem]";
@@ -20,8 +20,16 @@ function Thumb({ url, small }: { url: string; small?: boolean }) {
   );
 }
 
+/** What is true of the earlier photo while a newer one's failure shows. */
+const HELD_TEXT: Record<DoneCard["photo"], string> = {
+  saved: "บิลนี้ยังเก็บรูปเดิมนี้ไว้",
+  saving: "กำลังเก็บรูปเดิมนี้ไว้กับบิล",
+  failed: "ยังเก็บรูปเดิมนี้ไว้กับบิลไม่ได้",
+};
+
 export function ReceiptCard({
   card,
+  held,
   photoUrl,
   onChoose,
   onManual,
@@ -29,6 +37,8 @@ export function ReceiptCard({
   openPicker,
 }: {
   card: Card;
+  /** The last photo that was used, shown under a newer photo's failure. */
+  held: DoneCard | null;
   photoUrl: string;
   onChoose: (file: File, mode: PickMode) => void;
   onManual: () => void;
@@ -103,6 +113,15 @@ export function ReceiptCard({
       <div className="rounded-[14px] border-[1.5px] border-[#eab9b4] bg-owe-wash p-4" role="alert">
         <p className="font-display text-base font-bold text-[#8c241d]">{card.mode === "keep" ? "เก็บรูปไม่สำเร็จ" : "อ่านใบเสร็จไม่สำเร็จ"}</p>
         <p className="mb-3 mt-0.5 text-sm text-[#8c241d]">{card.reason}</p>
+        {held ? (
+          <div className="mb-3 flex items-center gap-3 rounded-[10px] bg-paper p-2">
+            <Thumb url={photoUrl} small />
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-bold">{held.fileName}</p>
+              <p className={`text-sm ${held.photo === "failed" ? "text-saffron-deep" : "text-ink-soft"}`}>{HELD_TEXT[held.photo]}</p>
+            </div>
+          </div>
+        ) : null}
         <div className="flex gap-2">
           <button type="button" className="btn btn-primary flex-1" onClick={() => open(card.mode)}>
             ลองถ่ายใหม่

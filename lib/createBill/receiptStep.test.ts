@@ -137,3 +137,50 @@ describe("reading the OCR route's answer", () => {
     expect(parseReadResponse(200, { ok: true })).toMatchObject({ ok: false });
   });
 });
+
+// Issue #69: whatever happens to the newer pick, the card tells the truth about
+// the photo the bill will be saved with.
+describe("a photo picked after one the bill already holds (#69)", () => {
+  const holdingA = () => run(initialReceiptStep, { type: "pick", fileName: "photo-A.png", mode: "keep" }, { type: "kept", pick: 1 });
+  const scanB = () => receiptStepReducer(holdingA(), scan("photo-B.png"));
+
+  it("a failed read of B still holds A, under A's own name, beside the reason", () => {
+    const failed = receiptStepReducer(scanB(), { type: "readFailed", pick: 2, reason: "อ่านไม่ออก" });
+    expect(failed.card).toMatchObject({ phase: "failed", reason: "อ่านไม่ออก" });
+    expect(failed.held).toMatchObject({ fileName: "photo-A.png", photo: "saved" });
+  });
+
+  it("'กรอกเอง' after the failure, and a rejected read, go back to A's card", () => {
+    const failed = receiptStepReducer(scanB(), { type: "readFailed", pick: 2, reason: "x" });
+    expect(receiptStepReducer(failed, { type: "manual" }).card).toEqual(holdingA().card);
+    const review = receiptStepReducer(scanB(), { type: "readyForReview", pick: 2 });
+    expect(receiptStepReducer(review, { type: "rejected" }).card).toEqual(holdingA().card);
+  });
+
+  it("an accepted read of B replaces A, and a later failure falls back to B", () => {
+    const b = run(scanB(), { type: "readyForReview", pick: 2 }, { type: "accepted", pick: 2, count: 3 });
+    expect(b.held).toMatchObject({ fileName: "photo-B.png", outcome: { kind: "read", count: 3 } });
+    const c = run(b, scan("photo-C.png"), { type: "readFailed", pick: 3, reason: "x" }, { type: "manual" });
+    expect(c.card).toMatchObject({ phase: "done", fileName: "photo-B.png" });
+  });
+
+  it("A is remembered through a second failure", () => {
+    const twice = run(scanB(), { type: "readFailed", pick: 2, reason: "x" }, scan("photo-C.png"), { type: "readFailed", pick: 3, reason: "y" });
+    expect(twice.held).toMatchObject({ fileName: "photo-A.png" });
+  });
+
+  it("hears that A's own upload ended while B was being read, saved or not", () => {
+    const aSaving = run(initialReceiptStep, scan("photo-A.png"), { type: "readyForReview", pick: 1 }, { type: "accepted", pick: 1, count: 2 }, scan("photo-B.png"));
+    expect(aSaving.card).toMatchObject({ phase: "reading", fileName: "photo-B.png" });
+    const saved = run(aSaving, { type: "photoSaved", pick: 1 });
+    expect(saved.held).toMatchObject({ fileName: "photo-A.png", photo: "saved" });
+    expect(saved.card).toMatchObject({ phase: "reading", fileName: "photo-B.png" });
+    expect(run(aSaving, { type: "photoFailed", pick: 1 }, { type: "rejected" }).card).toMatchObject({ phase: "done", photo: "failed" });
+  });
+
+  it("the card itself still hears its upload after falling back to it", () => {
+    const back = run(initialReceiptStep, scan("photo-A.png"), { type: "readyForReview", pick: 1 }, { type: "accepted", pick: 1, count: 2 }, scan("photo-B.png"), { type: "rejected" });
+    expect(back.card).toMatchObject({ phase: "done", fileName: "photo-A.png", photo: "saving" });
+    expect(receiptStepReducer(back, { type: "photoSaved", pick: 1 }).card).toMatchObject({ phase: "done", photo: "saved" });
+  });
+});

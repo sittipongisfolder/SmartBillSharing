@@ -35,8 +35,9 @@ export function useReceiptStep({
   const [step, setStep] = useState<ReceiptStep>(initialReceiptStep);
   const stepRef = useRef<ReceiptStep>(initialReceiptStep);
   const [review, setReview] = useState<PendingReview | null>(null);
-  const [photoUrl, setPhotoUrl] = useState("");
-  const photoUrlRef = useRef("");
+  // The picture of the pick being read, and that of the photo the bill has (#69).
+  const [urls, setUrls] = useState({ picked: "", held: "" });
+  const urlsRef = useRef(urls);
   // The compressed file of the pick in hand, kept until the read is accepted or dropped.
   const fileRef = useRef<{ pick: number; file: File; receiptPick: number } | null>(null);
   const uploadRef = useRef<Promise<void> | null>(null);
@@ -49,15 +50,20 @@ export function useReceiptStep({
     return stepRef.current;
   }, []);
 
-  const showPhoto = useCallback((file: File | null) => {
-    if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
-    photoUrlRef.current = file ? URL.createObjectURL(file) : "";
-    setPhotoUrl(photoUrlRef.current);
+  const changeUrls = useCallback((next: { picked: string; held: string }) => {
+    for (const url of [urlsRef.current.picked, urlsRef.current.held]) {
+      if (url && url !== next.picked && url !== next.held) URL.revokeObjectURL(url);
+    }
+    urlsRef.current = next;
+    setUrls(next);
   }, []);
+  const showPicked = useCallback((file: File | null) => changeUrls({ ...urlsRef.current, picked: file ? URL.createObjectURL(file) : "" }), [changeUrls]);
+  /** The pick was used: its picture is the bill's now. */
+  const holdPicked = useCallback(() => changeUrls({ picked: "", held: urlsRef.current.picked }), [changeUrls]);
 
   useEffect(
     () => () => {
-      if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
+      for (const url of [urlsRef.current.picked, urlsRef.current.held]) if (url) URL.revokeObjectURL(url);
       readAbortRef.current?.abort();
     },
     [],
@@ -113,12 +119,12 @@ export function useReceiptStep({
       readAbortRef.current = null;
       fileRef.current = null;
       setReview(null);
-      showPhoto(null);
+      showPicked(null);
       const mine = () => stepRef.current.pick === pick;
       try {
         const file = await compressForOcr(picked);
         if (!mine()) return;
-        showPhoto(file);
+        showPicked(file);
         fileRef.current = { pick, file, receiptPick };
 
         if (mode === "keep") {
@@ -131,6 +137,7 @@ export function useReceiptStep({
           }
           if (!mine()) return;
           receipt.set(stored.url, stored.publicId, receiptPick);
+          holdPicked();
           send({ type: "kept", pick });
           return;
         }
@@ -154,7 +161,7 @@ export function useReceiptStep({
         send({ type: "readFailed", pick, reason: readFailureReason(timedOut ? { kind: "timeout" } : { kind: "network" }) });
       }
     },
-    [postPhoto, receipt, send, showPhoto],
+    [holdPicked, postPhoto, receipt, send, showPicked],
   );
 
   /** "ใช้ข้อมูลนี้": the form takes the title and items; the photo is stored in the background. */
@@ -167,23 +174,26 @@ export function useReceiptStep({
       const count = patch.items.filter((it) => it.name.trim()).length;
       send({ type: "accepted", pick: current.pick, count });
       setReview(null);
-      const held = fileRef.current;
-      if (held && held.pick === current.pick && !receipt.has()) void upload(held.file, current.pick, held.receiptPick);
+      const photo = fileRef.current;
+      if (!photo || photo.pick !== current.pick) return;
+      receipt.use(photo.receiptPick);
+      holdPicked();
+      void upload(photo.file, current.pick, photo.receiptPick);
     },
-    [dispatchForm, newId, receipt, review, send, upload],
+    [dispatchForm, holdPicked, newId, receipt, review, send, upload],
   );
 
-  /** "ไม่ใช้ข้อมูลนี้": the form stays as it was and the photo is forgotten. */
+  /** "ไม่ใช้ข้อมูลนี้": the form stays as it was, with the photo it had before this pick, if any. */
   const reject = useCallback(() => {
     readAbortRef.current?.abort();
     send({ type: "rejected" });
-    receipt.clear();
+    receipt.drop();
     fileRef.current = null;
     setReview(null);
-    showPhoto(null);
-  }, [receipt, send, showPhoto]);
+    showPicked(null);
+  }, [receipt, send, showPicked]);
 
-  /** "กรอกเอง" / "ไม่มีใบเสร็จ": nothing is read; any photo of this pick is forgotten. */
+  /** "กรอกเอง" / "ไม่มีใบเสร็จ": nothing is read; this pick is forgotten. */
   const manual = reject;
 
   /** Waits for a photo upload that is still on its way (the save needs its address). */
@@ -191,5 +201,8 @@ export function useReceiptStep({
     if (uploadRef.current) await uploadRef.current;
   }, []);
 
-  return { card: step.card, review, photoUrl, actions: { choose, accept, reject, manual, settle } };
+  // While a pick is read or checked its own picture shows; otherwise the bill's.
+  const photoUrl = step.card.phase === "reading" || step.card.phase === "review" ? urls.picked : urls.held;
+
+  return { card: step.card, held: step.held, review, photoUrl, actions: { choose, accept, reject, manual, settle } };
 }
