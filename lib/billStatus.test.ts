@@ -9,8 +9,11 @@ import {
   paidAmountOf,
   paidAndDue,
   reconcilePaid,
-  type ShareRow, isOwnerRow
+  isOwnerRow,
+  isZeroShare,
+  type ShareRow,
 } from "@/lib/billStatus";
+
 
 const OWNER = "507f1f77bcf86cd799439011";
 const ANN = "507f1f77bcf86cd799439012";
@@ -160,5 +163,17 @@ describe("isOwnerRow", () => {
     ["a user row, creator missing", { userId: ANN }, null, false],
   ])("%s", (_name, row, createdBy, is) => {
     expect(isOwnerRow(row, createdBy)).toBe(is);
+});
+
+describe("isZeroShare", () => {
+  // The same satang rule that settles a share when a bill is published.
+  it.each([
+    [0, true],
+    [0.004, true],
+    [0.01, false],
+    [120, false],
+    [Number.NaN, true],
+  ])("%s baht: %s", (amount, zero) => {
+    expect(isZeroShare(amount)).toBe(zero);
   });
 });

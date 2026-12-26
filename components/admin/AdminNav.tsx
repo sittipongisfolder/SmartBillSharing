@@ -23,7 +23,7 @@ export default function AdminNav() {
               <Link
                 href={item.href}
                 aria-current={active ? 'page' : undefined}
-                className={`flex min-h-10 items-center whitespace-nowrap rounded-lg px-3 font-display text-[0.9375rem] font-semibold ${
+                className={`flex min-h-11 items-center whitespace-nowrap rounded-lg px-3 font-display text-[0.9375rem] font-semibold sm:min-h-10 ${
                   active ? 'bg-paper text-ink shadow-sm ring-1 ring-line' : 'text-ink-soft hover:text-ink'
                 }`}
               >

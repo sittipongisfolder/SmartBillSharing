@@ -31,6 +31,11 @@ export const NOT_OWNER_ROW = {
   ],
 };
 
+/** A share of 0.00 asks nothing of the person: no "unpaid" stamp (#60), and a Guest gets no transfer (#71). */
+export function isZeroShare(amount: number): boolean {
+  return toSatang(amount) === 0;
+}
+
 export function computeBillStatus(
   participants: ReadonlyArray<ParticipantLike> | null | undefined,
   ownerId: unknown,

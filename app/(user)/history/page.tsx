@@ -22,7 +22,7 @@ import { api, errorText } from '@/lib/client/api';
 import { formatThaiDate, formatThaiDateTime } from '@/lib/dates';
 import { splitTypeLabel } from '@/lib/labels';
 import { formatAmount } from '@/lib/money';
-import { isParticipantPaid } from '@/lib/billStatus';
+import { isParticipantPaid, isZeroShare } from '@/lib/billStatus';
 import EditBillSheet, { type EditableBill } from './EditBillSheet';
 
 type IdRef = string | { _id: string; name?: string; email?: string } | undefined | null;
@@ -169,7 +169,7 @@ function BillDetail({
                       </p>
                       <p className="amount text-sm text-ink-soft">{formatAmount(p.amount)}</p>
                     </div>
-                    {rowIsOwner ? null : <ShareStamp paid={paid} />}
+                    {rowIsOwner ? null : <ShareStamp paid={paid} amount={p.amount} />}
                   </div>
 
                   {isOwner && !rowIsOwner ? (
@@ -323,7 +323,7 @@ function HistoryPageContent() {
             ? b.billStatus === 'paid'
             : (() => {
                 const me = b.participants.find((p) => idOf(p.userId) === myId);
-                return !me || isPaid(me) || me.amount === 0;
+                return !me || isPaid(me) || isZeroShare(me.amount);
               })();
           if (status === 'paid' ? !settled : settled) return false;
         }
@@ -534,7 +534,7 @@ function HistoryPageContent() {
                       {isOwner || !me ? (
                         <BillStamp status={bill.billStatus} />
                       ) : (
-                        <ShareStamp paid={isPaid(me) || me.amount === 0} />
+                        <ShareStamp paid={isPaid(me) || isZeroShare(me.amount)} />
                       )}
                     </div>
                     <ChevronDownIcon

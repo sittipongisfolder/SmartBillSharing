@@ -10,6 +10,7 @@ import { Leader, Receipt, ShareStamp } from '@/components/ui/Receipt';
 import { useFeedback } from '@/components/ui/Feedback';
 import { formatAmount, normalizeMoneyText } from '@/lib/money';
 import { shrinkImage } from '@/lib/client/shrinkImage';
+import { payStep } from './payStep';
 
 type Owner = {
   name?: string;
@@ -105,7 +106,10 @@ export default function PaySlipClient({
   const guestAccessToken = forcedGuestAccessToken?.trim() || String(searchParams.get('guestAccessToken') ?? '').trim();
   const inviteToken = String(searchParams.get('inviteToken') ?? '').trim();
   const isGuestMode = guestAccessToken.length > 0;
-  const backHref = isGuestMode ? `/guest/access/${encodeURIComponent(guestAccessToken)}` : `/history?billId=${billId}`;
+  // The invite token goes back too: the bill's page copies the lasting /i/ link from it.
+  const backHref = isGuestMode
+    ? `/guest/access/${encodeURIComponent(guestAccessToken)}${inviteToken ? `?inviteToken=${encodeURIComponent(inviteToken)}` : ''}`
+    : `/history?billId=${billId}`;
 
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [reloadKey, setReloadKey] = useState(0);
@@ -212,6 +216,7 @@ export default function PaySlipClient({
     };
   }, [owner?.promptPayPhone, total]);
 
+  const step = payStep({ isGuest: isGuestMode, paid, isDraft, notOnBill, share: myShare });
   const canSubmit = useMemo(() => Boolean(file) && !checking && !paid && !isDraft, [file, checking, paid, isDraft]);
 
   async function saveQr() {
@@ -338,7 +343,7 @@ export default function PaySlipClient({
 
             <div className="mt-4 space-y-2">
               <Leader label="ยอดของคุณ" amount={myShare} />
-              {!paid && !isDraft ? (
+              {!paid && !isDraft && step !== 'nothingOwed' ? (
                 <div className="leader">
                   <label htmlFor="tip" className="leader-label">
                     ทิปให้เจ้าของบิล
@@ -357,19 +362,18 @@ export default function PaySlipClient({
               ) : null}
             </div>
 
-            <hr className="perforation my-3" />
-            <div className="flex items-end justify-between gap-3">
-              <span className="font-semibold">ยอดโอน</span>
-              <span className="amount text-3xl font-bold text-ink">{formatAmount(total)}</span>
-            </div>
+            {step !== 'nothingOwed' ? (
+              <>
+                <hr className="perforation my-3" />
+                <div className="flex items-end justify-between gap-3">
+                  <span className="font-semibold">ยอดโอน</span>
+                  <span className="amount text-3xl font-bold text-ink">{formatAmount(total)}</span>
+                </div>
+              </>
+            ) : null}
             <div className="mt-3 flex justify-end">
-              {/* Issue #60: a guest sees "unpaid" only when something is owed. */}
-              <ShareStamp
-                paid={paid}
-                fresh={justPaid}
-                amount={isGuestMode ? myShare : undefined}
-                stage={isGuestMode ? (isDraft ? 'draft' : 'active') : undefined}
-              />
+              {/* Issues #60, #72: "unpaid" shows only when something is owed, to a Guest and a User alike. */}
+              <ShareStamp paid={paid} fresh={justPaid} amount={myShare} stage={isDraft ? 'draft' : 'active'} />
             </div>
           </div>
         </Receipt>
@@ -388,7 +392,7 @@ export default function PaySlipClient({
             <div className="note note-warn">คุณไม่ได้อยู่ในบิลนี้ จึงไม่มียอดที่ต้องจ่าย</div>
           ) : null}
 
-          {paid ? (
+          {step === 'paid' ? (
             <section className="panel p-5">
               <h2 className="text-lg font-bold text-ink">{justPaid ? 'จ่ายเรียบร้อย' : 'คุณจ่ายบิลนี้แล้ว'}</h2>
               <p className="mt-1 text-ink-soft">
@@ -400,7 +404,15 @@ export default function PaySlipClient({
                 {isGuestMode ? 'กลับไปที่บิล' : 'ดูบิล'}
               </Link>
             </section>
-          ) : !isDraft && !notOnBill ? (
+          ) : step === 'nothingOwed' ? (
+            <section className="panel p-5">
+              <h2 className="text-lg font-bold text-ink">คุณไม่มียอดที่ต้องจ่าย</h2>
+              <p className="mt-1 text-ink-soft">ส่วนของคุณในบิลนี้คือ 0.00 บาท ไม่ต้องโอนและไม่ต้องแนบสลิป</p>
+              <Link href={backHref} className="btn btn-quiet mt-4">
+                กลับไปที่บิล
+              </Link>
+            </section>
+          ) : step === 'transfer' ? (
             <>
               <section className="panel p-5" aria-labelledby="step-1">
                 <StepTitle n={1}>
