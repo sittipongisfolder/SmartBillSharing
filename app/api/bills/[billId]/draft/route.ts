@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
-import User from "@/models/user";
 import {
   DRAFT_LIFETIME_MS,
   applyEqualSplit,
@@ -17,7 +16,7 @@ import {
   type StoredParticipant,
 } from "@/lib/billDraft";
 import { idOf } from "@/lib/billAccess";
-import { MAX_BILL_TOTAL, addableUserIds,
+import { MAX_BILL_TOTAL, addableUserIds, keepDeletedName, openAccount, NO_ACCOUNT_TEXT,
   NOT_ADDABLE_TEXT, isSplitType, type SplitType } from "@/lib/billParticipants";
 import { isObjectIdString } from "@/lib/validation";
 
@@ -76,7 +75,8 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: "บิลนี้เปิดแล้ว แก้เป็นฉบับร่างไม่ได้" }, { status: 409 });
     }
 
-    const me = await User.findById(ownerId).select("_id name").lean<{ _id: unknown; name?: string } | null>();
+    const me = await openAccount(ownerId);
+    if (!me) return NextResponse.json({ error: NO_ACCOUNT_TEXT }, { status: 404 });
 
     const splitType: SplitType = isSplitType(body.splitType)
       ? body.splitType
@@ -90,7 +90,8 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       body: body.participants,
       existing,
       ownerId,
-      ownerName: me?.name ?? "",
+      ownerName: me.name ?? "",
+      keepsName: await keepDeletedName(existing),
     });
     if (!merged) {
       return NextResponse.json({ error: "ผู้ร่วมบิลมากเกินไป" }, { status: 400 });

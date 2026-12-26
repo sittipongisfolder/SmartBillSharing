@@ -10,7 +10,8 @@ import { ERASE_MAP } from "@/lib/eraseAccount";
 
 // A person's data must never sit in a model nobody decided about: each model has
 // an entry in ERASE_MAP, and so does each field that points at a User, holds an
-// id without saying of what, or holds a picture (by its name).
+// id without saying of what, or holds a picture (by its name). Every field of
+// the User model itself has one: a new one may be personal whatever its name.
 
 const MODELS_DIR = path.resolve(__dirname, "../models");
 const REF_USER_TEXT = /ref:\s*(?:\(\s*\)\s*=>\s*)?(["'`])User\1/g;
@@ -56,7 +57,7 @@ function undecided(model: string, schema: Schema, map: Record<string, Record<str
   const rules = map[model];
   if (!rules) return [model];
   return fieldsOf(schema)
-    .filter((f) => f.needsDecision && !rules[f.name])
+    .filter((f) => (model === "User" || f.needsDecision) && !rules[f.name])
     .map((f) => `${model}.${f.name}`);
 }
 
@@ -122,6 +123,12 @@ describe("ERASE_MAP: what an erasure does with every model", () => {
   it.each(loaded)("finds every User reference written in $file", ({ file, schema }) => {
     const written = readFileSync(path.join(MODELS_DIR, file), "utf8").match(REF_USER_TEXT) ?? [];
     expect(userPaths(schema)).toHaveLength(written.length);
+  });
+
+  it("asks for a decision about any new field of the User model, whatever its name", () => {
+    const user = loaded.find((m) => m.name === "User")!.schema.clone();
+    user.add({ nickname: String, address: { street: String } });
+    expect(undecided("User", user, ERASE_MAP)).toEqual(["User.nickname", "User.address.street"]);
   });
 
   it("names no model or field that is gone", () => {

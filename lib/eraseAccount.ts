@@ -8,36 +8,67 @@
 //   2. destroy the pictures: if one fails, stop, and no row has changed;
 //   3. only then change rows: picture addresses, then the audit trail (it is
 //      matched by the names still on the bills), then names, then drafts;
-//   4. read again: "ok" means nothing of this is left. What arrived during the
-//      run is removed by running 1-3 again, MAX_RUNS runs in all.
+//   4. read again: nothing of this is left. What arrived during the run is
+//      removed by running 1-3 again, MAX_RUNS runs in all;
+//   5. close the account, so that the person starts nothing new, and ask the
+//      caller once more whether it may go (`stillAllowed`). Then 1-4 again, for
+//      what they did until that moment;
+//   6. friends, notices, settings, link codes, invites, and the audit trail once
+//      more;
+//   7. last, the tombstone in place of the account: until then the account keeps
+//      its email, so an Admin can run the same deletion again;
+//   8. 6 once more, for what other people wrote during it. A run on a tombstone
+//      does this step too.
 //
-// This part covers bills, pictures and the audit trail, and no route calls it
-// yet. The account itself, friends, notices, settings, link codes and invites
-// are still to come: "ok" does not mean the account is gone.
+// A refusal or a failure after 5 opens the account again.
 
 import mongoose from "mongoose";
 import { idOf } from "@/lib/billAccess";
 import { computeBillStatus, isParticipantPaid, isZeroShare } from "@/lib/billStatus";
 import { destroyPicture, publicIdFromUrl } from "@/lib/cloudinary";
+import { DELETED_USER_NAME, tombstoneOf } from "@/lib/deletedUser";
+import { NO_ORIGIN, PERSONAL_META } from "@/lib/auditErasure";
 import { connectMongoDB } from "@/lib/mongodb";
 import { escapeRegex, isObjectIdString } from "@/lib/validation";
 import AuditLog from "@/models/auditLog";
 import Bill from "@/models/bill";
+import FriendRelation from "@/models/friendRelation";
+import Invite from "@/models/invite";
+import LineLinkCode from "@/models/lineLinkCode";
+import Notification from "@/models/notification";
+import NotificationSettings from "@/models/notificationSettings";
 import User from "@/models/user";
-
-/** What a bill shows in place of an erased person's name. */
-export const DELETED_USER_NAME = "ผู้ใช้ที่ถูกลบ";
 
 /**
  * What an erasure does with every model, by the field that ties a row to a
  * person. A model with no such field has an empty entry.
- * lib/eraseAccount.map.test.ts fails for a model, or a reference to a User,
- * that is not here: decide what happens to it, then add it.
+ * lib/eraseAccount.map.test.ts fails for a model, a reference to a User, or any
+ * field of the User model that is not here: decide what happens to it, then add
+ * it. The User entries say what tombstoneOf (lib/deletedUser.ts) stores.
  */
 export const ERASE_MAP: Record<string, Record<string, string>> = {
   User: {
-    _id: "anonymise: the row stays under the same id, without personal data",
-    "line.userId": "remove with the anonymised account (the account step, issue #42)",
+    _id: "keep: bills and audit rows point at it",
+    createdAt: "keep",
+    __v: "replace: 0",
+    updatedAt: "replace: the time of the deletion",
+    name: "replace: the name every deleted person has",
+    email: "replace: an address made of the id, so the real one can register again",
+    password: "replace: random text no password matches",
+    bank: "replace: empty",
+    bankAccountNumber: "replace: empty",
+    lineNotifyEnabled: "replace: false",
+    role: "replace: user",
+    resetPasswordToken: "replace: null",
+    resetPasswordExpiresAt: "replace: null",
+    passwordChangedAt: "replace: null",
+    passwordChangeKeyHash: "replace: null",
+    disabledAt: "replace: the time of the deletion; it ends every session",
+    sessionsRevokedAt: "replace: the time of the deletion",
+    deletedAt: "replace: the time of the deletion",
+    promptPayPhone: "remove",
+    "line.userId": "remove",
+    "line.linkedAt": "remove",
   },
   Bill: {
     createdBy: "keep on a published bill; delete the person's drafts",
@@ -110,7 +141,9 @@ export type EraseRefusal =
    * New data of the person kept arriving, and some is left after MAX_RUNS runs.
    * Trying again once the writes have stopped helps.
    */
-  | "changed-meanwhile";
+  | "changed-meanwhile"
+  /** `stillAllowed` said no when the account was about to go. */
+  | "not-allowed";
 
 export type EraseResult =
   /**
@@ -152,8 +185,11 @@ const MAX_RUNS = 3;
  */
 const UPLOAD_FOLDERS = ["smart-bill/", "smartbill/slips/"];
 
+/** Counts of what a call has removed for certain: `bills` had the name replaced. */
+export type EraseProgress = { bills: number; drafts: number; pictures: number };
+
 /** What this call has removed so far. */
-type Done = { pictures: Set<string>; drafts: number; changed: boolean };
+type Done = { pictures: Set<string>; drafts: number; changed: boolean; progress: EraseProgress };
 
 const refuse = (reason: EraseRefusal, bills: BillRow[], { changed }: Done): EraseResult => ({
   refused: true,
@@ -262,7 +298,7 @@ function auditScrubs({ hex, email, names }: Person) {
           { $or: [{ "meta.name": present }, { "meta.email": present }, { "meta.reason": present }] },
         ],
       },
-      change: { $unset: { "meta.name": 1, "meta.email": 1, "meta.reason": 1 } },
+      change: { $unset: PERSONAL_META },
     },
     // The name a payment or slip row was written with.
     {
@@ -289,7 +325,7 @@ function auditScrubs({ hex, email, names }: Person) {
           { $or: [{ actorEmail: { $ne: null } }, { ip: { $ne: null } }, { userAgent: { $ne: null } }] },
         ],
       },
-      change: { $set: { actorEmail: null, ip: null, userAgent: null } },
+      change: { $set: NO_ORIGIN },
     },
   ];
   // An export of the trail records what it was filtered by, as typed: the
@@ -372,6 +408,7 @@ async function run(
     const group = ids.slice(i, i + DESTROY_AT_ONCE);
     done.changed = true; // before the answers: one that never came may have worked
     const answers = await Promise.allSettled(group.map(destroyPicture));
+    done.progress.pictures += answers.filter((a) => a.status === "fulfilled").length;
     const failed = group.filter((_, n) => answers[n].status === "rejected");
     if (failed.length > 0) {
       console.error("Erasing an account stopped: pictures not removed:", answers.filter((a) => a.status === "rejected"));
@@ -397,6 +434,7 @@ async function run(
   const write = async (update: PromiseLike<{ modifiedCount: number }>) => {
     const { modifiedCount } = await update;
     if (modifiedCount > 0) done.changed = true;
+    return modifiedCount;
   };
   // A version stored as null cannot be raised.
   await write(
@@ -437,7 +475,7 @@ async function run(
   }
   for (const { filter, change } of auditScrubs(person)) await write(AuditLog.updateMany(filter, change));
 
-  await write(
+  done.progress.bills += await write(
     Bill.updateMany(
       { participants: { $elemMatch: { userId: id, name: { $ne: DELETED_USER_NAME } } } },
       { $set: { "participants.$[row].name": DELETED_USER_NAME }, ...newVersion },
@@ -466,6 +504,7 @@ async function run(
     ],
   });
   done.drafts += deletedCount;
+  done.progress.drafts += deletedCount;
   if (deletedCount > 0) done.changed = true;
 
   return { bills: bills.length - drafts.length };
@@ -481,21 +520,8 @@ async function whatIsLeft(person: Person) {
   return { open, holding, any: holding.length > 0 || audit };
 }
 
-/**
- * Erases the person's pictures, their name on every bill, their drafts, and
- * their personal fields in the audit trail. A refusal says why (EraseRefusal)
- * and which bills it is about. Throws when the database fails; run it again.
- */
-export async function eraseAccount(userId: string): Promise<EraseResult> {
-  if (!isObjectIdString(userId)) throw new TypeError("eraseAccount needs an account id");
-  const id = new mongoose.Types.ObjectId(userId);
-
-  await connectMongoDB();
-
-  const account = await User.findById(id).select("email").lean<{ email?: string }>();
-  const person: Person = { id, hex: id.toHexString(), email: account?.email ?? "", names: new Map() };
-  const done: Done = { pictures: new Set(), drafts: 0, changed: false };
-
+/** Runs steps 1 to 4 until nothing is left. */
+async function eraseBills(person: Person, done: Done): Promise<EraseResult> {
   for (let runs = 1; ; runs += 1) {
     const { refusal, bills } = await run(person, done);
     if (refusal) return refusal;
@@ -505,4 +531,95 @@ export async function eraseAccount(userId: string): Promise<EraseResult> {
     if (!left.any) return { ok: true, counts: { bills, drafts: done.drafts, pictures: done.pictures.size } };
     if (runs === MAX_RUNS) return refuse("changed-meanwhile", left.holding, done);
   }
+}
+
+/** Step 6: the rows nobody else depends on, and what the audit trail got since step 3. */
+async function eraseRecords(person: Person): Promise<void> {
+  const { id } = person;
+  await FriendRelation.deleteMany({ $or: [{ requesterId: id }, { addresseeId: id }] });
+  await Notification.deleteMany({ userId: id });
+  await Notification.updateMany({ fromUserId: id }, { $unset: { fromUserId: 1 } });
+  await NotificationSettings.deleteMany({ userId: id });
+  await LineLinkCode.deleteMany({ userId: id });
+  await Invite.updateMany({ createdBy: id, revoked: { $ne: true } }, { $set: { revoked: true } });
+  for (const { filter, change } of auditScrubs(person)) await AuditLog.updateMany(filter, change);
+}
+
+/**
+ * Erases a person: their pictures, their name on every bill, their drafts,
+ * friends, notices, settings, link codes and invites, their personal fields in
+ * the audit trail, and last the account, which stays as a tombstone. A refusal
+ * says why (EraseRefusal) and which bills it is about. Throws when the database
+ * fails; run it again.
+ *
+ * `stillAllowed` is asked when the account is already closed (it cannot sign in
+ * and counts as no active admin) and not yet erased. Another request that
+ * decides after this point sees it closed; one that decided before is seen by
+ * `stillAllowed`. So two Admins who delete each other cannot both go on.
+ *
+ * `progress` is kept up to date while the call works, so the caller still has it
+ * when the call refuses or throws.
+ */
+export async function eraseAccount(
+  userId: string,
+  {
+    stillAllowed = async () => true,
+    progress = { bills: 0, drafts: 0, pictures: 0 },
+  }: { stillAllowed?: () => Promise<boolean>; progress?: EraseProgress } = {},
+): Promise<EraseResult> {
+  if (!isObjectIdString(userId)) throw new TypeError("eraseAccount needs an account id");
+  const id = new mongoose.Types.ObjectId(userId);
+
+  await connectMongoDB();
+
+  const account = await User.findById(id)
+    .select("email createdAt deletedAt")
+    .lean<{ email?: string; createdAt?: Date; deletedAt?: Date | null }>();
+  const person: Person = { id, hex: id.toHexString(), email: account?.email ?? "", names: new Map() };
+  const done: Done = { pictures: new Set(), drafts: 0, changed: false, progress };
+
+  let result = await eraseBills(person, done);
+  if (result.refused) return result;
+
+  if (account && !account.deletedAt) {
+    // A suspended account stays suspended when this run is refused, so only
+    // this run's own mark is taken back. updatedAt is left out of both writes.
+    const closedAt = new Date();
+    const quietly = { timestamps: false };
+    await User.updateOne({ _id: id, disabledAt: null }, { $set: { disabledAt: closedAt } }, quietly);
+    const open = () => User.updateOne({ _id: id, disabledAt: closedAt, deletedAt: null }, { $set: { disabledAt: null } }, quietly);
+
+    try {
+      if (await stillAllowed()) {
+        // A page that read one of their bills before the account was closed can
+        // no longer save it with the old name (keepDeletedName, lib/billParticipants.ts).
+        await Bill.updateMany({ $or: [{ createdBy: id }, { "participants.userId": id }] }, { $inc: { __v: 1 } });
+        result = await eraseBills(person, done);
+      } else {
+        result = refuse("not-allowed", [], done);
+      }
+      if (!result.refused) {
+        await eraseRecords(person);
+        // Not when another Admin restored the account in the meantime: it would
+        // count as an active admin again.
+        const { modifiedCount } = await User.replaceOne(
+          { _id: id, deletedAt: null, disabledAt: { $ne: null } },
+          tombstoneOf(id, new Date(), account.createdAt),
+          quietly,
+        );
+        if (modifiedCount === 0) result = refuse("changed-meanwhile", [], { ...done, changed: true });
+      }
+    } catch (error) {
+      // Does nothing when the tombstone was stored after all.
+      await open().catch((again) => console.error("The account stays suspended:", again));
+      throw error;
+    }
+    if (result.refused) {
+      await open();
+      return result;
+    }
+  }
+
+  await eraseRecords(person);
+  return result;
 }

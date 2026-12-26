@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { NextResponse } from "next/server";
 
 import { requireUser, isSessionUser } from "@/lib/adminAuth";
+import { FINDABLE } from "@/lib/findableUser";
 import { connectMongoDB } from "@/lib/mongodb";
 import User from "@/models/user";
 import FriendRelation from "@/models/friendRelation";
@@ -39,13 +40,14 @@ export async function GET() {
       .map((id) => new mongoose.Types.ObjectId(id));
 
     // An Admin cannot be a friend, so a pending request whose other side is an Admin
-    // (stored before the promotion) is left out; a missing role is a User.
+    // (stored before the promotion) is left out; a missing role is a User. So is a
+    // deleted user.
     const [incomingUsers, outgoingUsers] = await Promise.all([
       incomingIds.length
-        ? User.find({ _id: { $in: incomingIds }, role: { $ne: "admin" } }).select("_id name email").lean()
+        ? User.find({ _id: { $in: incomingIds }, ...FINDABLE }).select("_id name email").lean()
         : [],
       outgoingIds.length
-        ? User.find({ _id: { $in: outgoingIds }, role: { $ne: "admin" } }).select("_id name email").lean()
+        ? User.find({ _id: { $in: outgoingIds }, ...FINDABLE }).select("_id name email").lean()
         : [],
     ]);
 

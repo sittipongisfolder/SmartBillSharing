@@ -6,6 +6,7 @@ import mongoose from "mongoose";
 import { idOf } from "@/lib/billAccess";
 import { isParticipantPaid } from "@/lib/billStatus";
 import { MAX_ITEMS, MAX_PARTICIPANTS } from "@/lib/billParticipants";
+import { DELETED_USER_NAME } from "@/lib/deletedUser";
 import { splitEqually, toSatang } from "@/lib/money";
 import { isObjectIdString } from "@/lib/validation";
 
@@ -153,6 +154,8 @@ export function mergeParticipants(args: {
   existing: StoredParticipant[];
   ownerId: string;
   ownerName: string;
+  /** From keepDeletedName(existing): the accounts whose row keeps the deleted user's name. */
+  keepsName?: Set<string>;
 }): CleanParticipant[] | null {
   const { existing, ownerId } = args;
   const rows = Array.isArray(args.body) ? (args.body as DraftParticipantBody[]) : [];
@@ -221,7 +224,7 @@ export function mergeParticipants(args: {
         _id: takeId(old),
         kind: "user",
         userId,
-        name,
+        name: args.keepsName?.has(userId) ? DELETED_USER_NAME : name,
         amount,
         paymentStatus: paid ? "paid" : "unpaid",
         slipInfo: copySlip(old?.slipInfo),

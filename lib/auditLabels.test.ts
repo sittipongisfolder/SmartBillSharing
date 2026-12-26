@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { AUDIT_GROUPS, auditActionLabel, auditReasonLabel } from "@/lib/auditLabels";
 
-describe("the data export action", () => {
+describe.each(["ADMIN_USER_EXPORTED", "ADMIN_USER_DELETED", "ADMIN_USER_DELETE_STOPPED"])("the action %s", (action) => {
   it("has a Thai label and is found under the admin group", () => {
-    expect(auditActionLabel("ADMIN_USER_EXPORTED")).toMatch(/^[฀-๿]+$/);
-    expect(AUDIT_GROUPS.find((g) => (g.actions as string[]).includes("ADMIN_USER_EXPORTED"))?.key).toBe("admin");
+    expect(auditActionLabel(action)).toMatch(/^[฀-๿]+$/);
+    expect(AUDIT_GROUPS.find((g) => (g.actions as string[]).includes(action))?.key).toBe("admin");
   });
 });
 
