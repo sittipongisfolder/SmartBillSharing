@@ -41,6 +41,8 @@ export type StepAction =
   | { type: "kept"; pick: number }
   | { type: "photoSaved"; pick: number }
   | { type: "photoFailed"; pick: number }
+  /** A draft was opened again: the photo stored with it. */
+  | { type: "restored"; fileName: string }
   /** "ไม่ใช้ข้อมูลนี้": the read is dropped with its photo; the earlier photo's card comes back. */
   | { type: "rejected" }
   /** "กรอกเอง" or "ไม่มีใบเสร็จ". */
@@ -56,6 +58,8 @@ export function receiptStepReducer(state: ReceiptStep, action: StepAction): Rece
   switch (action.type) {
     case "pick":
       return { ...state, pick: state.pick + 1, card: { phase: "reading", fileName: action.fileName, mode: action.mode } };
+    case "restored":
+      return hold(state, { phase: "done", fileName: action.fileName, outcome: { kind: "kept" }, photo: "saved" });
     case "rejected":
     case "manual":
       // Moving the number on makes any answer still on its way a stale one.

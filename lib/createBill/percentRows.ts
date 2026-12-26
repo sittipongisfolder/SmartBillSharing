@@ -37,7 +37,7 @@ function typedValue(entry: PercentEntry | undefined): boolean {
 export function percentView(input: BillInput): PercentView {
   const computed = computeBill(input);
   const totalSatang = toSatang(computed.total.total);
-  const anyTyped = computed.rows.some((row) => typedValue(input.percent[row.participant.localId]));
+  const anyTyped = computed.rows.some((row) => typedValue(input.percent[row.participant.localId]) || input.percent[row.participant.localId]?.required);
   const gap = computed.percentGap;
 
   const rows = computed.rows.map((row): PercentRowView => {

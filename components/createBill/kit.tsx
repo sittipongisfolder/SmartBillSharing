@@ -19,6 +19,7 @@ export function MoneyField({
   suffix = "฿",
   describedBy,
   derived,
+  normalize = normalizeMoneyText,
 }: {
   id: string;
   label: string;
@@ -30,6 +31,8 @@ export function MoneyField({
   describedBy?: string;
   /** The value shown was worked out, not typed: typing replaces it. */
   derived?: boolean;
+  /** What the field keeps of a typed text, when it is stricter than money. */
+  normalize?: (raw: string) => string;
 }) {
   return (
     <div className="relative">
@@ -40,8 +43,8 @@ export function MoneyField({
         aria-describedby={describedBy}
         value={value}
         derived={derived}
-        normalize={normalizeMoneyText}
-        onChange={(e) => onText(normalizeMoneyText(e.target.value))}
+        normalize={normalize}
+        onChange={(e) => onText(normalize(e.target.value))}
         placeholder="0.00"
         className="field amount min-h-12 pr-9 text-right text-lg"
       />
@@ -86,26 +89,43 @@ export function StepHeader({ n, title, aside, done }: { n: number; title: string
   );
 }
 
-/** Changes the way of splitting; nothing typed is lost. */
-export function TypeSwitch({ value, onChange }: { value: SplitType; onChange: (t: SplitType) => void }) {
+/** One choice out of a few, side by side. */
+export function Segmented<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: ReadonlyArray<{ value: T; label: string }>;
+  value: T;
+  onChange: (next: T) => void;
+}) {
   return (
-    <div className="grid grid-cols-3 gap-1 rounded-xl bg-table p-1" role="radiogroup" aria-label="วิธีหาร">
-      {SPLIT_TYPE_ORDER.map((type) => (
+    <div className="grid auto-cols-fr grid-flow-col gap-1 rounded-xl bg-table p-1" role="radiogroup" aria-label={label}>
+      {options.map((option) => (
         <button
-          key={type}
+          key={option.value}
           type="button"
           role="radio"
-          aria-checked={value === type}
-          onClick={() => onChange(type)}
+          aria-checked={value === option.value}
+          onClick={() => onChange(option.value)}
           className={`min-h-11 rounded-lg px-1 font-display text-[0.9375rem] font-semibold ${
-            value === type ? "bg-paper text-ink shadow-sm" : "text-ink-soft"
+            value === option.value ? "bg-paper text-ink shadow-sm" : "text-ink-soft"
           }`}
         >
-          {splitTypeLabel(type)}
+          {option.label}
         </button>
       ))}
     </div>
   );
+}
+
+const TYPE_OPTIONS = SPLIT_TYPE_ORDER.map((type) => ({ value: type, label: splitTypeLabel(type) }));
+
+/** Changes the way of splitting; nothing typed is lost. */
+export function TypeSwitch({ value, onChange }: { value: SplitType; onChange: (t: SplitType) => void }) {
+  return <Segmented label="วิธีหาร" options={TYPE_OPTIONS} value={value} onChange={onChange} />;
 }
 
 /** The bottom bar: the bill total, the one status pill and the save button, always in view. From 1024 px it is a card in the pinned summary column. */
@@ -122,7 +142,7 @@ export function SummaryBar({
   /** One short line under the pill that says why, when it needs saying. */
   note?: string;
   saving: boolean;
-  /** The receipt is being read: saving waits for it. */
+  /** The receipt is being read, or an invite is saving the draft: saving waits for it. */
   busy?: boolean;
   onSave: () => void;
 }) {
