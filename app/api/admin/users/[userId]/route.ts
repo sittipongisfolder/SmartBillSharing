@@ -279,6 +279,8 @@ export async function PATCH(req: Request, ctx: RouteContext) {
 }
 
 const DELETE_STOPPED = "ลบไม่เสร็จเพราะระบบขัดข้อง กรุณาสั่งลบอีกครั้ง";
+const LAST_STEP_STOPPED = "ลบบัญชีแล้ว แต่ขั้นตอนสุดท้ายไม่เสร็จเพราะระบบขัดข้อง กรุณาสั่งลบอีกครั้ง";
+const LATE_PICTURE_FAILED = "ลบรูปที่เข้ามาภายหลังไม่สำเร็จ กรุณาสั่งลบอีกครั้ง";
 const PARTLY_DELETED = "ข้อมูลบางส่วนถูกลบไปแล้ว";
 const MAYBE_DELETED = "ข้อมูลบางส่วนอาจถูกลบไปแล้ว";
 const SUSPENDED_NOW = "ขณะนี้บัญชีนี้ถูกระงับอยู่ หากจะไม่ลบต่อ ให้กด \"คืนสิทธิ์การใช้งาน\"";
@@ -342,13 +344,19 @@ export async function DELETE(req: Request, ctx: RouteContext) {
 
   /**
    * A refusal says when the account is suspended: a run that was killed after
-   * closing it leaves it so, and nothing else shows that.
+   * closing it leaves it so, and nothing else shows that. `deleted` says that the
+   * account itself is gone: the page then has no button to order this again.
    */
   const stopped = async ({ status, error }: Refused, more: { changed?: boolean; bills?: unknown[] } = {}) => {
-    const suspended = await User.exists({ _id: userId, deletedAt: null, disabledAt: { $ne: null } }).catch(() => null);
+    const now = await User.findById(userId).select("disabledAt deletedAt").lean<UserRow | null>().catch(() => null);
+    const deleted = Boolean(now?.deletedAt);
+    const suspended = !deleted && Boolean(now?.disabledAt);
+    if (deleted && error === DELETE_STOPPED) {
+      return NextResponse.json({ ok: false, error: LAST_STEP_STOPPED, ...more, deleted }, { status });
+    }
     const gone = partly() ? PARTLY_DELETED : more.changed ? MAYBE_DELETED : "";
     const text = [error, gone, suspended ? SUSPENDED_NOW : ""].filter(Boolean).join(" · ");
-    return NextResponse.json({ ok: false, error: text, ...more }, { status });
+    return NextResponse.json({ ok: false, error: text, ...more, ...(deleted ? { deleted } : {}) }, { status });
   };
 
   const remove = async (account: GuardedAccount, held: () => Promise<boolean>) => {
@@ -374,13 +382,16 @@ export async function DELETE(req: Request, ctx: RouteContext) {
       const { reason, changed, bills } = result;
       if (partly()) await record("ADMIN_USER_DELETE_STOPPED", progress);
       const why = reason === "not-allowed" ? late.refused! : REFUSALS[reason];
-      return stopped({ ...why, error: again ? `${ALREADY_DELETED} · ${why.error}` : why.error }, { changed, bills });
+      const lateWhy = reason === "picture-failed" ? LATE_PICTURE_FAILED : why.error;
+      return stopped({ ...why, error: again ? `${ALREADY_DELETED} · ${lateWhy}` : why.error }, { changed, bills });
     }
-    if (account.deletedAt && !(await deletionUnrecorded(userId, account.deletedAt))) return deletedRefusal();
+    if (account.deletedAt && !(await deletionUnrecorded(userId, account.deletedAt))) {
+      return NextResponse.json({ ok: false, error: ALREADY_DELETED, deleted: true }, { status: 409 });
+    }
 
     if (!(await record("ADMIN_USER_DELETED", result.counts))) {
       const error = "ลบบัญชีแล้ว แต่บันทึกประวัติไม่สำเร็จ กรุณาสั่งลบอีกครั้งเพื่อบันทึก";
-      return NextResponse.json({ ok: false, error, changed: true }, { status: 500 });
+      return NextResponse.json({ ok: false, error, changed: true, deleted: true }, { status: 500 });
     }
     return NextResponse.json({ ok: true });
   };

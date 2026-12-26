@@ -11,6 +11,7 @@ When a person asks for their data to be erased, an Admin deletes the account, an
 ## Consequences
 
 - The audit trail is no longer strictly add-only. An erasure blanks, on rows by or about the person, their email, address and browser, and the name, email and reason (`meta.name`, `meta.email`, `meta.reason`, the last typed by an Admin); their name on payment rows (`meta.participant`); and their email where an Admin filtered an export of the trail by it (`meta.filters.actor`). A row written after the erasure, by a request that was under way, is blanked as it is written.
+- The trail can still name the person: in bill titles, which are free text; and on payment rows of other people where the name cannot be tied to them, because the bill was deleted since, because another row of the bill has the same name, or because their name on the bill was changed later.
 - An account with money open on a published bill cannot be erased until an Admin has settled that bill.
 - It cannot be undone, and there is no transaction to roll it back: the steps are ordered so that a run which stopped half way is finished by running it again, and the tombstone is written last. A run that stopped after removing something leaves an audit row with counts.
 - Every query for a person someone can find, add or notify has to leave out rows with `deletedAt` set. A new field on the User model needs a rule in `ERASE_MAP` (`lib/eraseAccount.ts`); a test fails without one.

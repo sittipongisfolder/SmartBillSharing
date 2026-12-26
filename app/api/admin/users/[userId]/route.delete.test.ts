@@ -39,7 +39,7 @@ const ANN_EMAIL = "ann@example.com";
 const PASSWORD = "correct horse 1";
 
 type Row = Record<string, unknown>;
-type Answer = { status: number; body: { ok: boolean; error?: string; changed?: boolean; bills?: Array<{ id: string; title: string }> } };
+type Answer = { status: number; body: { ok: boolean; error?: string; changed?: boolean; deleted?: boolean; bills?: Array<{ id: string; title: string }> } };
 
 const oid = (n: number) => new mongoose.Types.ObjectId(n.toString(16).padStart(24, "c"));
 const admin = oid(0xa1);
@@ -410,7 +410,7 @@ describe("DELETE: a run that stops half way is finished by a second request", ()
     silent();
     failOnce(AuditLog, "create");
     const first = await remove();
-    expect([first.status, first.body.changed]).toEqual([500, true]);
+    expect([first.status, first.body.changed, first.body.deleted]).toEqual([500, true, true]);
     expect(await deletionRows()).toHaveLength(0);
 
     expect((await remove()).status).toBe(200);
@@ -484,6 +484,40 @@ describe("DELETE: a run that stops half way is finished by a second request", ()
     expect((await remove()).body.error).toMatch("ข้อมูลบางส่วนถูกลบไปแล้ว");
     const trace = await AuditLog.find({ action: "ADMIN_USER_DELETE_STOPPED" }).lean();
     expect(trace.map((row) => row.meta)).toEqual([{ bills: 2, drafts: 0, pictures: 2 }]);
+  });
+
+  it("a run that throws once the account is gone says that it is deleted, not that it failed; the next one finishes", async () => {
+    silent();
+    const invites = mongoose.models.Invite;
+    let calls = 0;
+    const real = invites.updateMany.bind(invites);
+    vi.spyOn(invites, "updateMany").mockImplementation(((...args: Parameters<typeof real>) => {
+      if (++calls === 2) throw new Error("gone");
+      return real(...args);
+    }) as never);
+    const { status, body } = await remove();
+    expect((await users().findOne({ _id: ann }))?.deletedAt).toBeTruthy();
+    expect([status, body.deleted]).toEqual([500, true]);
+    expect(body.error).toMatch(/^ลบบัญชีแล้ว/);
+    expect(body.error).not.toMatch(/ลบไม่เสร็จ|บางส่วน/);
+    expect((await remove()).status).toBe(200);
+  });
+
+  it("a run that throws before the account is gone does not say that it is deleted", async () => {
+    silent();
+    failOnce(User, "replaceOne");
+    expect((await remove()).body).not.toHaveProperty("deleted");
+  });
+
+  it("a picture that fails on a deleted account: does not say that the account is still there", async () => {
+    silent();
+    await remove();
+    await Bill.collection.insertOne(bill(oid(0xdd), "Late", bob, [participant(bob, "Bob"), participant(ann, "Ann", "paid", { slipInfo: slip("smartbill/slips/late") })]));
+    destroy.mockRejectedValue(new Error("down"));
+    const { status, body } = await remove();
+    expect([status, body.deleted]).toEqual([502, true]);
+    expect(body.error).toMatch("บัญชีนี้ถูกลบแล้ว");
+    expect(body.error).not.toMatch("ยังไม่ถูกลบ");
   });
 
   it("a suspended account stays suspended when the run throws", async () => {
