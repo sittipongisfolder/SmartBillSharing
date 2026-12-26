@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { NextRequest, NextResponse } from "next/server";
 
 import { requireUser, isSessionUser } from "@/lib/adminAuth";
+import { FINDABLE } from "@/lib/findableUser";
 import { connectMongoDB } from "@/lib/mongodb";
 import { notifyFriendRequest } from "@/lib/notify";
 import User from "@/models/user";
@@ -42,7 +43,7 @@ export async function POST(req: NextRequest) {
 
     await connectMongoDB();
 
-    const targetUser = await User.findOne({ _id: addresseeId, role: { $ne: "admin" } }).select("_id").lean();
+    const targetUser = await User.findOne({ _id: addresseeId, ...FINDABLE }).select("_id").lean();
     if (!targetUser) {
       return NextResponse.json({ error: "ไม่พบผู้ใช้ปลายทาง" }, { status: 404 });
     }

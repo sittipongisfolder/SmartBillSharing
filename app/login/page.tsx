@@ -15,11 +15,14 @@ function LoginContent() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [refused, setRefused] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const router = useRouter();
   const searchParams = useSearchParams();
   const sessionExpired = searchParams.get('sessionExpired') === '1';
+  // Only a register page opened before #6 went live still comes here with this.
+  // Once that is a few days ago, this and its line below can go.
   const justRegistered = searchParams.get('registered') === '1';
   const passwordReset = searchParams.get('reset') === '1';
   const signedOutAfter = searchParams.get('signedOut');
@@ -35,16 +38,19 @@ function LoginContent() {
     if (loading) return;
     // The button stays usable: pressing it says what is missing.
     if (!email.trim() || !password) {
+      setRefused(false);
       setError(!email.trim() ? 'กรุณากรอกอีเมล' : 'กรุณากรอกรหัสผ่าน');
       return;
     }
     setLoading(true);
     setError('');
+    setRefused(false);
 
     try {
       const res = await signIn('credentials', { redirect: false, username: email, password });
 
       if (res?.error) {
+        setRefused(true);
         setError(
           res.error === TOO_MANY_LOGIN_ATTEMPTS
             ? 'ลองเข้าสู่ระบบผิดหลายครั้งเกินไป กรุณารอ 15 นาทีแล้วลองใหม่ หรือกด "ลืมรหัสผ่าน"'
@@ -88,7 +94,9 @@ function LoginContent() {
       ) : signedOutAfter === 'sessions' ? (
         <p className="note note-warn mb-4">ออกจากระบบที่อุปกรณ์อื่นแล้ว แต่เครื่องนี้ถูกออกจากระบบด้วย กรุณาเข้าสู่ระบบอีกครั้ง</p>
       ) : null}
-      {justRegistered ? <p className="note note-ok mb-4">สมัครสมาชิกแล้ว เข้าสู่ระบบได้เลย</p> : null}
+      {justRegistered ? (
+        <p className="note note-warn mb-4">เช็กอีเมลของคุณ แล้วเปิดลิงก์เพื่อยืนยันก่อน จึงจะเข้าสู่ระบบได้</p>
+      ) : null}
       {passwordReset ? (
         <p className="note note-ok mb-4">ตั้งรหัสผ่านใหม่แล้ว เข้าสู่ระบบด้วยรหัสผ่านใหม่ได้เลย</p>
       ) : null}
@@ -130,6 +138,15 @@ function LoginContent() {
         {error ? (
           <p className="note note-error" role="alert">
             {error}
+          </p>
+        ) : null}
+        {/* After every refused sign-in, whatever the reason: a hint for some addresses only would tell which have an account. */}
+        {error && refused ? (
+          <p className="text-ink-soft">
+            เพิ่งสมัครใช่ไหม?{' '}
+            <Link href="/verify-email" className="touch-target font-semibold text-ink underline underline-offset-4">
+              ยืนยันอีเมลก่อน
+            </Link>
           </p>
         ) : null}
 

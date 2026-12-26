@@ -102,7 +102,7 @@ export const authOptions: NextAuthOptions = {
         try {
           await connectMongoDB();
 
-          const user = await User.findOne({ email });
+          const user = await User.findOne({ email, deletedAt: null });
           if (!user) return failed("no account");
 
           const isMatch = await bcrypt.compare(password, user.password);
@@ -192,13 +192,14 @@ export const authOptions: NextAuthOptions = {
         passwordChangedAt?: Date | null;
         passwordChangeKeyHash?: string | null;
         disabledAt?: Date | null;
+        deletedAt?: Date | null;
         sessionsRevokedAt?: Date | null;
       };
       let account: AccountRow | null;
       try {
         await connectMongoDB();
         account = await User.findById(customToken.id)
-          .select("name role bank bankAccountNumber promptPayPhone passwordChangedAt passwordChangeKeyHash disabledAt sessionsRevokedAt")
+          .select("name role bank bankAccountNumber promptPayPhone passwordChangedAt passwordChangeKeyHash disabledAt deletedAt sessionsRevokedAt")
           .lean<AccountRow | null>();
       } catch (error) {
         // The database is out of reach for a moment: keep the session as it
@@ -206,7 +207,7 @@ export const authOptions: NextAuthOptions = {
         console.error("Session check could not read the account:", error);
         return customToken;
       }
-      if (!account) throw new Error("Account no longer exists");
+      if (!account || account.deletedAt) throw new Error("Account no longer exists");
       if (account.disabledAt) throw new Error("Account suspended");
 
       const changedAt = account.passwordChangedAt ? new Date(account.passwordChangedAt).getTime() : 0;

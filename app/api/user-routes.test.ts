@@ -49,11 +49,12 @@ type Handler = (req: NextRequest, ctx: { params: Promise<Record<string, string>>
 //   user          : a signed-in User only; an Admin is refused (this ticket)
 //   admin         : an Admin only (tested in app/api/admin/non-admin.test.ts)
 //   auth-security : NextAuth and the account security actions, open to both roles
-//   public        : no session: register, password reset, guest pages, LINE webhook, cron
+//   public        : no session: register, the emailed link, password reset, guest pages, LINE webhook, cron
 // A route file added without a line here fails "classifies every route".
 // ---------------------------------------------------------------------------
 type Class = "user" | "admin" | "auth-security" | "public";
 const CLASSES: Record<string, Class> = {
+  "account/email-verification": "user",
   "account/profile": "user",
   "bills": "user",
   "bills/draft": "user",
@@ -87,13 +88,16 @@ const CLASSES: Record<string, Class> = {
   "admin/overview": "admin",
   "admin/users": "admin",
   "admin/users/[userId]": "admin",
+  "admin/users/[userId]/export": "admin",
 
   "account/change-password": "auth-security",
   "account/sessions": "auth-security",
   "auth/[...nextauth]": "auth-security",
 
   "auth/forgot-password": "public",
+  "auth/resend-verification": "public",
   "auth/reset-password": "public",
+  "auth/verify-email": "public",
   "cron/daily-unpaid-summary": "public",
   "guest/access/[token]/bill": "public",
   "guest/join": "public",
@@ -238,6 +242,8 @@ const imageForm = (extra: Record<string, string> = {}) => {
 };
 
 const SCENARIOS: Record<string, Partial<Record<Method, Scenario>>> = {
+  // The seeded account has no emailVerifiedAt, so a call that gets through writes a record.
+  "account/email-verification": { POST: { writes: true, build: () => ({}) } },
   "account/profile": {
     GET: { writes: false, build: () => ({}) },
     PATCH: { writes: true, build: () => ({ body: { name: "Changed" } }) },
@@ -344,8 +350,8 @@ describe("the route classification", () => {
     const calls = await userCalls();
     const scenarios = Object.entries(SCENARIOS).flatMap(([r, byMethod]) => Object.keys(byMethod).map((m) => `${m} /api/${r}`));
     expect(calls.map((c) => c.name).sort()).toEqual(scenarios.sort());
-    // 33 handlers today; fewer would mean the disk search is broken, not that routes went away.
-    expect(calls.length).toBeGreaterThanOrEqual(33);
+    // 34 handlers today; fewer would mean the disk search is broken, not that routes went away.
+    expect(calls.length).toBeGreaterThanOrEqual(34);
   });
 });
 

@@ -9,6 +9,7 @@ import { ClipboardDocumentIcon } from '@heroicons/react/24/outline';
 import BankPicker from '@/components/BankPicker';
 import { Avatar, Spinner, TextField } from '@/components/ui/Bits';
 import { PasswordSection, SessionsBlock } from '@/components/account/SecurityBlocks';
+import EmailVerificationBanner from '@/components/account/EmailVerificationBanner';
 import AccountChecklist, { announceAccountChanged } from '@/components/AccountChecklist';
 import { useFeedback } from '@/components/ui/Feedback';
 import { api, errorText } from '@/lib/client/api';
@@ -394,6 +395,7 @@ function SettingsPageInner() {
         <div className="min-w-0 space-y-5">
           <h1 className="text-2xl font-bold text-ink lg:hidden">ตั้งค่า</h1>
           <IdentityCard />
+          <EmailVerificationBanner />
           <AccountChecklist />
           <Section id="profile" title="บัญชีรับเงิน" lead="เพื่อนจะโอนเงินเข้าบัญชีนี้ และระบบใช้ข้อมูลนี้ตรวจสลิป">
             <ProfileSection />

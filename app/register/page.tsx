@@ -1,12 +1,13 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
-import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import AuthFrame from '@/app/components/AuthFrame';
+import LinkRules from '@/components/account/LinkRules';
 import BankPicker from '@/components/BankPicker';
 import { PasswordField, TextField } from '@/components/ui/Bits';
 import { api, errorText } from '@/lib/client/api';
+import { isEmailAddress } from '@/lib/emailAddress';
 
 const onlyDigits = (s: string) => s.replace(/\D/g, '');
 
@@ -17,7 +18,6 @@ const passwordOk = (s: string) => s.length >= 8 && /\p{L}/u.test(s) && /\d/.test
 type Errors = Partial<Record<'username' | 'email' | 'password' | 'confirm' | 'bank' | 'account' | 'promptPay', string>>;
 
 export default function RegisterPage() {
-  const router = useRouter();
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -28,13 +28,16 @@ export default function RegisterPage() {
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [sentTo, setSentTo] = useState('');
+  const [resend, setResend] = useState<'idle' | 'sending' | 'asked'>('idle');
+  const [resendError, setResendError] = useState('');
 
   const clearError = (key: keyof Errors) => setErrors((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
 
   const validate = (): Errors => {
     const e: Errors = {};
     if (!username.trim()) e.username = 'กรุณากรอกชื่อที่เพื่อนจะเห็น';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) e.email = 'กรุณากรอกอีเมลที่ใช้งานได้';
+    if (!isEmailAddress(email.trim())) e.email = 'กรุณากรอกอีเมลที่ใช้งานได้';
     if (!passwordOk(password)) e.password = 'อย่างน้อย 8 ตัว มีทั้งตัวอักษรและตัวเลข';
     if (confirm !== password) e.confirm = 'รหัสผ่านทั้งสองช่องไม่ตรงกัน';
     if (!bank) e.bank = 'กรุณาเลือกธนาคาร';
@@ -65,12 +68,70 @@ export default function RegisterPage() {
           promptPayPhone: promptPay || undefined,
         },
       });
-      router.push('/login?registered=1');
+      setSentTo(email.trim());
+      setResend('idle');
+      setResendError('');
+      window.scrollTo(0, 0);
     } catch (error) {
       setFormError(errorText(error));
+    } finally {
       setSubmitting(false);
     }
   };
+
+  const sendAgain = async () => {
+    if (resend === 'sending') return;
+    setResend('sending');
+    setResendError('');
+    try {
+      await api('/api/auth/resend-verification', { method: 'POST', json: { email: sentTo } });
+      setResend('asked');
+    } catch (error) {
+      setResendError(errorText(error));
+      setResend('idle');
+    }
+  };
+
+  if (sentTo) {
+    return (
+      <AuthFrame
+        title="เช็กอีเมลของคุณ"
+        footer={
+          <p>
+            ยืนยันแล้ว?{' '}
+            <Link href="/login" className="font-semibold text-ink underline underline-offset-4">
+              เข้าสู่ระบบ
+            </Link>
+          </p>
+        }
+      >
+        <p className="text-ink" role="status">
+          อีกขั้นเดียว เช็กอีเมลที่ <span className="font-semibold break-all">{sentTo}</span>{' '}
+          บัญชีจะถูกสร้างเมื่อเปิดลิงก์ในอีเมลแล้วกดยืนยัน
+        </p>
+        <ul className="mt-4 list-disc space-y-1 pl-5 text-ink-soft">
+          <li>ลิงก์ใช้ได้ 24 ชั่วโมง และใช้ได้ครั้งเดียว</li>
+          <LinkRules />
+        </ul>
+        {resend === 'asked' ? (
+          <p className="note note-ok mt-4" role="status">
+            รับคำขอแล้ว เช็กอีเมลอีกครั้ง
+          </p>
+        ) : null}
+        {resendError ? (
+          <p className="note note-error mt-4" role="alert">
+            {resendError}
+          </p>
+        ) : null}
+        <button type="button" className="btn btn-primary btn-block mt-6" onClick={sendAgain} disabled={resend === 'sending'}>
+          {resend === 'sending' ? 'กำลังส่ง…' : 'ส่งลิงก์อีกครั้ง'}
+        </button>
+        <button type="button" className="btn btn-quiet btn-block mt-3" onClick={() => setSentTo('')}>
+          กลับไปตรวจข้อมูล
+        </button>
+      </AuthFrame>
+    );
+  }
 
   return (
     <AuthFrame
@@ -109,7 +170,7 @@ export default function RegisterPage() {
             clearError('email');
           }}
           error={errors.email}
-          hint="ใช้รับลิงก์ตั้งรหัสผ่านใหม่ กรุณาใช้อีเมลที่เปิดอ่านได้จริง"
+          hint="ใช้ยืนยันการสมัคร กรุณาใช้อีเมลที่เปิดอ่านได้จริง"
         />
         <PasswordField
           label="รหัสผ่าน"

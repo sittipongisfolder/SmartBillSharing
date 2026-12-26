@@ -120,6 +120,26 @@ const billSchema = new Schema(
   { timestamps: false },
 );
 
+// Mongoose checks no version for a bill that was read without one (stored
+// without __v, or with null). Such a save writes the participants only while
+// there is still none, so it cannot undo a write made in the meantime
+// (lib/eraseAccount.ts).
+billSchema.pre("save", function () {
+  const unversioned = !this.isNew && this.isSelected("__v") && this.get("__v") == null && this.isModified("participants");
+  // null matches a missing version and a null one.
+  if (unversioned) this.$where = { __v: null };
+});
+
+// $where stays on the document: left there, a later doc.deleteOne() of a bill
+// that has a version by then would delete nothing.
+billSchema.post("save", function () {
+  this.$where = undefined as never;
+});
+billSchema.post("save", function (error: Error, _doc: unknown, next: (error: Error) => void) {
+  (this as unknown as { $where?: unknown }).$where = undefined;
+  next(error);
+});
+
 billSchema.index({ stage: 1, createdBy: 1 });
 billSchema.index({ createdBy: 1 });
 billSchema.index({ billStatus: 1, createdAt: -1 });

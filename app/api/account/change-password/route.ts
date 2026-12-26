@@ -44,7 +44,7 @@ export async function POST(req: Request) {
     // back the one-time key below (lib/authOptions.ts, settings page).
     const keepSessionKey = generateToken(24);
     await User.updateOne(
-      { _id: check.userId },
+      { _id: check.userId, deletedAt: null },
       { $set: { password: newHash, passwordChangedAt: new Date(), passwordChangeKeyHash: hashToken(keepSessionKey) } },
     );
 

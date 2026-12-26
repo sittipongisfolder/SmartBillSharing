@@ -45,14 +45,14 @@ export async function POST(req: Request) {
 
     await connectMongoDB();
 
-    const user = await User.findOne({ email }).select('_id email name');
+    const user = await User.findOne({ email, deletedAt: null }).select('_id email name');
     if (!user) {
       return NextResponse.json(GENERIC_RESPONSE);
     }
 
     const { rawToken, hashedToken, expiresAt } = createPasswordResetToken();
     await User.updateOne(
-      { _id: user._id },
+      { _id: user._id, deletedAt: null },
       {
         $set: {
           resetPasswordToken: hashedToken,
