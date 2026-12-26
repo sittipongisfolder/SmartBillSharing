@@ -33,7 +33,7 @@ const USED = "สลิปนี้ถูกใช้ไปแล้ว ใช�
 const ALREADY_PAID = "รายการนี้จ่ายแล้ว";
 const CHANGED_MEANWHILE = "บิลนี้เพิ่งถูกแก้ไขจากที่อื่น กรุณาส่งสลิปอีกครั้ง";
 const countedAndDue = (counted: string, due: string) =>
-  `รับสลิปแล้ว นับให้ ${counted} บาท แต่เจ้าของบิลเพิ่งแก้ยอดของคุณ จึงยังค้างอีก ${due} บาท กรุณาโหลดหน้านี้ใหม่`;
+  `รับสลิปแล้ว นับให้ ${counted} บาท แต่เจ้าของบิลเพิ่งแก้ยอดของคุณ จึงยังค้างอีก ${due} บาท กรุณาโอนส่วนที่ค้างแล้วแนบสลิปใหม่`;
 const tooShort = (due: string) => `สลิปไม่ผ่านการตรวจ: ยอดในสลิปน้อยกว่ายอดที่ต้องจ่าย (${due} บาท)`;
 
 type Who = "ann" | "guest";
@@ -83,7 +83,9 @@ async function send(who: Who, slip: Slip, form: Record<string, string> = {}) {
   // The guest path never reads a session.
   if (who === "ann") getServerSession.mockResolvedValueOnce(t.sessionOf(t.ann));
   const res = await slipCheck(t.slipRequest(who === "guest" ? { guestAccessToken: t.GUEST_TOKEN, ...form } : form), t.params);
-  return { status: res.status, message: ((await res.json()) as { message: string }).message };
+  // `counted` is there only when the money was counted and a part is still due.
+  const { message, counted } = (await res.json()) as { message: string; counted?: boolean };
+  return { status: res.status, message, ...(counted === undefined ? {} : { counted }) };
 }
 
 const ownerEdit = async (body: object) => {
@@ -295,9 +297,7 @@ describe("the bill changes while the slip is being checked (Q8c)", () => {
       whileChecking = async () => { status = (await raise()).status; };
       const res = await sendA();
       expect(status).toBe(200);
-      expect(res.status).toBe(409);
-      expect(res.message).toContain("50.00");
-      expect(res.message).toContain("โหลดหน้านี้ใหม่");
+      expect(res).toEqual({ status: 409, message: countedAndDue("100.00", "50.00"), counted: true });
       expect(await t.money("ann")).toEqual({ amount: 150, paymentStatus: "unpaid", paidAmount: 100 });
       expect((await t.storedRow("ann")).paidAt).toBeUndefined();
       const bill = await t.storedBill();
@@ -334,7 +334,7 @@ describe("the bill changes while the slip is being checked (Q8c)", () => {
 
     it("the owner marks the person paid and raises the share: the slip stays used, and is not asked for again", async () => {
       whileChecking = async () => { await mark("paid"); await raiseAnn(150); };
-      expect(await sendA()).toEqual({ status: 409, message: countedAndDue("100.00", "50.00") });
+      expect(await sendA()).toEqual({ status: 409, message: countedAndDue("100.00", "50.00"), counted: true });
       expect(await refs()).toEqual(["A"]);
       await expectRefused(sendA, { status: 409, message: USED });
       expect(await t.money("ann")).toEqual({ amount: 150, paymentStatus: "unpaid", paidAmount: 100 });
@@ -346,7 +346,7 @@ describe("the bill changes while the slip is being checked (Q8c)", () => {
         await mark("paid");
         await raiseAnn(150);
       };
-      expect(await sendA()).toEqual({ status: 409, message: countedAndDue("100.00", "50.00") });
+      expect(await sendA()).toEqual({ status: 409, message: countedAndDue("100.00", "50.00"), counted: true });
       await expectRefused(sendA, { status: 409, message: USED });
       expect(await t.money("ann")).toEqual({ amount: 150, paymentStatus: "unpaid", paidAmount: 100 });
     });
@@ -354,7 +354,7 @@ describe("the bill changes while the slip is being checked (Q8c)", () => {
     it("a slip one satang short, marked paid and raised meanwhile: it is not asked for again and pays nothing more", async () => {
       whileChecking = async () => { await mark("paid"); await raiseAnn(150); };
       const sendShort = () => send("ann", { ref: "S", amount: 99.99 });
-      expect(await sendShort()).toEqual({ status: 409, message: countedAndDue("100.00", "50.00") });
+      expect(await sendShort()).toEqual({ status: 409, message: countedAndDue("100.00", "50.00"), counted: true });
       await expectRefused(sendShort, { status: 409, message: USED });
       expect(await t.money("ann")).toEqual({ amount: 150, paymentStatus: "unpaid", paidAmount: 100 });
     });

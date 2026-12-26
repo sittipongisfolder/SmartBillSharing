@@ -94,7 +94,8 @@ type SlipCheckOk = {
   };
 };
 
-type SlipCheckErr = { ok: false; message: string };
+/** `counted`: the money was counted, and a part is still due. */
+type SlipCheckErr = { ok: false; message: string; counted?: true };
 type SlipCheckResponse = SlipCheckOk | SlipCheckErr;
 
 type GuestAccessLinkLean = {
@@ -233,8 +234,9 @@ function notWrittenText(write: Extract<RowWrite, { done: false }>, actorMode: "u
 const SEND_AGAIN_TEXT = "บิลนี้เพิ่งถูกแก้ไขจากที่อื่น กรุณาส่งสลิปอีกครั้ง";
 
 /** A payment was counted, and the share was changed meanwhile so that a part is still due. */
-function countedAndDueText(counted: number, due: number): string {
-  return `รับสลิปแล้ว นับให้ ${counted.toFixed(2)} บาท แต่เจ้าของบิลเพิ่งแก้ยอดของคุณ จึงยังค้างอีก ${due.toFixed(2)} บาท กรุณาโหลดหน้านี้ใหม่`;
+function countedAndDue(counted: number, due: number): SlipCheckErr {
+  const message = `รับสลิปแล้ว นับให้ ${counted.toFixed(2)} บาท แต่เจ้าของบิลเพิ่งแก้ยอดของคุณ จึงยังค้างอีก ${due.toFixed(2)} บาท กรุณาโอนส่วนที่ค้างแล้วแนบสลิปใหม่`;
+  return { ok: false, message, counted: true };
 }
 
 // ---------- SlipOK normalize ----------
@@ -906,13 +908,9 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
       // Counted by hand and raised as well: asking for the slip again would be wrong.
       const stillDue = countedByHand && write.row ? amountDue(write.row) : 0;
       return NextResponse.json<SlipCheckResponse>(
-        {
-          ok: false,
-          message:
-            stillDue > 0 && write.row
-              ? countedAndDueText(paidAmountOf(write.row), stillDue)
-              : notWrittenText(write, actorMode),
-        },
+        stillDue > 0 && write.row
+          ? countedAndDue(paidAmountOf(write.row), stillDue)
+          : { ok: false, message: notWrittenText(write, actorMode) },
         { status: write.gone ? 404 : 409 },
       );
     }
@@ -947,7 +945,7 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
         // What the hand "paid" stood for may be this slip: it stays used, as above.
         await claimSlipReference(transRef, billId, participantKey);
         return NextResponse.json<SlipCheckResponse>(
-          { ok: false, message: money.due > 0 ? countedAndDueText(money.paidAmount, money.due) : "รายการนี้จ่ายแล้ว" },
+          money.due > 0 ? countedAndDue(money.paidAmount, money.due) : { ok: false, message: "รายการนี้จ่ายแล้ว" },
           { status: 409 },
         );
       }
@@ -1021,13 +1019,7 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
     // The owner raised the share while the slip was checked. The page shows
     // `message` of a refusal, and it has to load the bill again.
     if (autoPaid && money.due > 0) {
-      return NextResponse.json<SlipCheckResponse>(
-        {
-          ok: false,
-          message: countedAndDueText(expectedAmount, money.due),
-        },
-        { status: 409 },
-      );
+      return NextResponse.json<SlipCheckResponse>(countedAndDue(expectedAmount, money.due), { status: 409 });
     }
 
     const updated = stored;

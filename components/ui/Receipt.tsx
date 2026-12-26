@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { isZeroShare } from "@/lib/billStatus";
 import { formatAmount } from "@/lib/money";
+import { paidSoFarParts, type ShareMoney } from "@/lib/shareMoney";
 
 /**
  * A bill, shown as the paper receipt it stands for: a sheet with a torn lower
@@ -46,6 +47,21 @@ export function Leader({
       </span>
       {children}
     </div>
+  );
+}
+
+/** What was paid so far and what is still due, or to hand back. A narrow row breaks between the two, not inside one. */
+export function PaidSoFar({ money, className = "" }: { money: ShareMoney; className?: string }) {
+  const parts = paidSoFarParts(money);
+  if (parts.length === 0) return null;
+  return (
+    <p className={`text-sm font-medium text-ink ${className}`}>
+      {parts.map((part, i) => (
+        <span key={part}>
+          <span className="whitespace-nowrap">{i < parts.length - 1 ? `${part} ·` : part}</span>{" "}
+        </span>
+      ))}
+    </p>
   );
 }
 
