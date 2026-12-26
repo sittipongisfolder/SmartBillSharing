@@ -20,7 +20,7 @@ function sumSatang(values: number[]): number {
 }
 
 function ToPayRow({ view }: { view: BillForViewer }) {
-  const { bill, mine } = view;
+  const { bill, myDue } = view;
   return (
     <li className="flex items-center gap-3 py-3">
       <Avatar name={ownerName(bill)} />
@@ -31,7 +31,7 @@ function ToPayRow({ view }: { view: BillForViewer }) {
         </p>
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
-        <span className="amount text-lg font-bold text-owe">{formatAmount(mine?.amount ?? 0)}</span>
+        <span className="amount text-lg font-bold text-owe">{formatAmount(myDue)}</span>
         <Link href={`/bills/${bill._id}/pay`} className="btn btn-primary btn-sm">
           จ่าย
         </Link>
@@ -83,12 +83,12 @@ export default function Dashboard() {
 
   const { toPay, waiting, iOwe, owedToMe } = useMemo(() => {
     const views = (bills ?? []).map((b) => viewBill(b, viewerId));
-    const toPay = views.filter((v) => !v.isOwner && v.mine && v.mine.paymentStatus !== 'paid' && (v.mine.amount ?? 0) > 0);
+    const toPay = views.filter((v) => v.myDue > 0);
     const waiting = views.filter((v) => v.isOwner && v.unpaid.length > 0);
     return {
       toPay,
       waiting,
-      iOwe: sumSatang(toPay.map((v) => v.mine?.amount ?? 0)),
+      iOwe: sumSatang(toPay.map((v) => v.myDue)),
       owedToMe: sumSatang(waiting.map((v) => v.owedToOwner)),
     };
   }, [bills, viewerId]);

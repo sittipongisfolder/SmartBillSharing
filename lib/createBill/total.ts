@@ -1,5 +1,6 @@
-// The bill total: it follows the sum of the items until a different total is
-// typed (a service charge, VAT or a discount), and then it stays.
+// The bill total of a bill without Charge lines: it follows the sum of the items
+// until a different total is typed, and then it stays. With lines the total comes
+// from lib/charges (charges.ts).
 import { addSatang, capSatang, fromSatang, multiplySatang, parseMoney, subtractSatang, toSatang } from "@/lib/money";
 import { MAX_AMOUNT, type ItemRow } from "./types";
 
@@ -61,9 +62,10 @@ export function resolveTotal(items: ItemRow[], typedTotal: number | null): Total
 
 /**
  * What the form keeps when a total is typed: null (follow the items) for an
- * empty or zero total or one equal to the items sum, else the typed amount.
+ * empty or zero total or one equal to the computed total (the items sum on a
+ * bill without Charge lines), else the typed amount.
  */
-export function typeTotal(value: number, items: ItemRow[]): number | null {
+export function typeTotal(value: number, items: ItemRow[], computed: number = itemsSum(items)): number | null {
   if (!(value > 0)) return null;
-  return toSatang(value) === sumSatang(items) ? null : value;
+  return toSatang(value) === toSatang(computed) ? null : value;
 }

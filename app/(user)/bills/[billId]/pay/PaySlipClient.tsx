@@ -1,16 +1,19 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { useSearchParams } from 'next/navigation';
 import { ArrowDownTrayIcon, CameraIcon, ClipboardDocumentIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { Spinner } from '@/components/ui/Bits';
-import { Leader, Receipt, ShareStamp } from '@/components/ui/Receipt';
+import { Leader, Receipt, ShareBreakdown, ShareStamp } from '@/components/ui/Receipt';
 import { useFeedback } from '@/components/ui/Feedback';
-import { formatAmount, normalizeMoneyText } from '@/lib/money';
+import { isParticipantPaid } from '@/lib/billStatus';
+import type { OwnShare, ShownChargeLine } from '@/lib/chargeView';
+import { addSatang, formatAmount, fromSatang, normalizeMoneyText, toSatang } from '@/lib/money';
+import { shareMoney } from '@/lib/shareMoney';
 import { shrinkImage } from '@/lib/client/shrinkImage';
-import { payStep } from './payStep';
+import { payStep, refusalNeedsReload } from './payStep';
 
 type Owner = {
   name?: string;
@@ -24,6 +27,9 @@ type Participant = {
   userId?: string | { _id: string };
   name?: string;
   amount?: number;
+  /** Read from the reader's own row only. The answer to the bill's Owner holds everyone's. */
+  parts?: OwnShare['parts'];
+  paidAmount?: number;
   paymentStatus?: string;
 };
 
@@ -33,15 +39,30 @@ type BillDoc = {
   stage?: string;
   createdBy: Owner | string;
   participants: Participant[];
+  chargeLines?: ShownChargeLine[];
 };
 
 type SlipResult =
   | { ok: true; message: string; updatedParticipant: { paymentStatus: 'unpaid' | 'paid' } }
-  | { ok: false; message: string };
+  // `counted`: the money was counted, and a part is still due.
+  | { ok: false; message: string; counted?: true };
 
 type GuestAccessBill =
-  | { ok: true; bill: BillDoc; guest: { name: string; amount: number; paymentStatus: 'unpaid' | 'paid' } }
+  | { ok: true; bill: BillDoc; guest: Participant }
   | { ok: false; error: string };
+
+/** The bill as the page shows it: the payer's own row and whom to pay. */
+type PayBill = {
+  title: string;
+  isDraft: boolean;
+  owner: Owner | null;
+  viewerName: string;
+  notOnBill: boolean;
+  mine: Participant;
+  chargeLines?: ShownChargeLine[];
+};
+
+const NOTHING_LOADED: PayBill = { title: '', isDraft: false, owner: null, viewerName: '', notOnBill: false, mine: {} };
 
 type GeneratePayloadFn = (target: string, opts?: { amount?: number }) => string;
 type ToDataURLFn = (text: string, options?: Record<string, unknown>) => Promise<string>;
@@ -113,20 +134,29 @@ export default function PaySlipClient({
 
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [reloadKey, setReloadKey] = useState(0);
-  const [billTitle, setBillTitle] = useState('');
-  const [isDraft, setIsDraft] = useState(false);
-  const [owner, setOwner] = useState<Owner | null>(null);
-  const [myShare, setMyShare] = useState(0);
-  const [viewerName, setViewerName] = useState('');
-  const [paid, setPaid] = useState(false);
+  const [bill, setBill] = useState<PayBill>(NOTHING_LOADED);
+  // This page's own slip closed the share.
   const [justPaid, setJustPaid] = useState(false);
-  const [notOnBill, setNotOnBill] = useState(false);
+  // The page has shown a part as paid, so what is paid in the end came in several transfers.
+  const [paidInParts, setPaidInParts] = useState(false);
+
+  const { title: billTitle, isDraft, owner, viewerName, notOnBill } = bill;
+  const myShare = Number(bill.mine.amount) || 0;
+  const paid = isParticipantPaid(bill.mine.paymentStatus);
+  const money = shareMoney(bill.mine);
+  // The slip was accepted, but the bill could not be read after it.
+  const amountsUnread = paid && bill.mine.amount === undefined;
 
   const [tipText, setTipText] = useState('');
-  const tip = Number(tipText) > 0 ? Math.round(Number(tipText) * 100) / 100 : 0;
-  const total = Math.round((myShare + tip) * 100) / 100;
+  // What to send now, with the tip; once paid, what was sent. A tip typed for a
+  // transfer that this page did not see accepted is not part of that, and
+  // "จ่ายแล้ว" is what was counted: a tip never is.
+  const base = toSatang(paid ? money.paidAmount : money.due);
+  const showsCounted = paid && (paidInParts || money.overpaid > 0);
+  const tip = !paid || (justPaid && !showsCounted) ? toSatang(Number(tipText)) : 0;
+  const total = fromSatang(addSatang(base, tip));
 
-  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [qr, setQr] = useState<{ url: string; carries: string } | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
 
   const [file, setFile] = useState<File | null>(null);
@@ -146,56 +176,71 @@ export default function PaySlipClient({
   }, [file]);
 
   // The bill, from the guest link or from the signed-in session.
+  const sessionName = session?.user?.name;
+  const readBill = useCallback(async (): Promise<PayBill> => {
+    if (isGuestMode) {
+      const res = await fetch(`/api/guest/access/${encodeURIComponent(guestAccessToken)}/bill`, { cache: 'no-store' });
+      const json = (await res.json()) as GuestAccessBill;
+      if (!res.ok || !json.ok) throw new Error('load');
+      return {
+        title: json.bill.title ?? '',
+        isDraft: json.bill.stage === 'draft',
+        owner: typeof json.bill.createdBy === 'object' ? json.bill.createdBy : null,
+        viewerName: json.guest.name ?? '',
+        notOnBill: false,
+        mine: json.guest,
+        chargeLines: json.bill.chargeLines,
+      };
+    }
+
+    const res = await fetch(`/api/bills/${billId}`, { cache: 'no-store' });
+    const json = (await res.json()) as { bill?: BillDoc };
+    if (!res.ok || !json.bill) throw new Error('load');
+    const b = json.bill;
+    const me = myUserId ? b.participants.find((p) => getUserId(p.userId) === myUserId) : undefined;
+    return {
+      title: b.title ?? '',
+      isDraft: b.stage === 'draft',
+      owner: typeof b.createdBy === 'object' ? b.createdBy : null,
+      viewerName: me?.name ?? sessionName ?? '',
+      notOnBill: !me,
+      mine: me ?? {},
+      chargeLines: b.chargeLines,
+    };
+  }, [billId, guestAccessToken, isGuestMode, myUserId, sessionName]);
+
+  const showBill = useCallback((loaded: PayBill) => {
+    setBill(loaded);
+    if (shareMoney(loaded.mine).partlyPaid) setPaidInParts(true);
+  }, []);
+
   useEffect(() => {
     let alive = true;
-    (async () => {
-      try {
-        if (isGuestMode) {
-          const res = await fetch(`/api/guest/access/${encodeURIComponent(guestAccessToken)}/bill`, { cache: 'no-store' });
-          const json = (await res.json()) as GuestAccessBill;
-          if (!alive) return;
-          if (!res.ok || !json.ok) throw new Error('load');
-          setBillTitle(json.bill.title ?? '');
-          setIsDraft(json.bill.stage === 'draft');
-          setOwner(typeof json.bill.createdBy === 'object' ? json.bill.createdBy : null);
-          setMyShare(Number(json.guest.amount) || 0);
-          setViewerName(json.guest.name ?? '');
-          setPaid(json.guest.paymentStatus === 'paid');
-          setLoadState('ready');
-          return;
-        }
-
-        const res = await fetch(`/api/bills/${billId}`, { cache: 'no-store' });
-        const json = (await res.json()) as { bill?: BillDoc };
+    readBill()
+      .then((loaded) => {
         if (!alive) return;
-        if (!res.ok || !json.bill) throw new Error('load');
-        const b = json.bill;
-        setBillTitle(b.title ?? '');
-        setIsDraft(b.stage === 'draft');
-        setOwner(typeof b.createdBy === 'object' ? b.createdBy : null);
-        const me = myUserId ? b.participants.find((p) => getUserId(p.userId) === myUserId) : undefined;
-        setNotOnBill(!me);
-        setMyShare(Number(me?.amount) || 0);
-        setViewerName(me?.name ?? session?.user?.name ?? '');
-        setPaid(me?.paymentStatus === 'paid' || me?.paymentStatus === 'pending');
+        showBill(loaded);
         setLoadState('ready');
-      } catch {
+      })
+      .catch(() => {
         if (alive) setLoadState('error');
-      }
-    })();
+      });
     return () => {
       alive = false;
     };
-  }, [billId, guestAccessToken, isGuestMode, myUserId, session?.user?.name, reloadKey]);
+  }, [readBill, showBill, reloadKey]);
 
-  // The PromptPay QR for the amount to send.
+  // The PromptPay QR for the amount to send. It is shown only while it carries
+  // the number and the amount on the page: drawing a new one takes a moment.
+  const phone = digitsOnly(owner?.promptPayPhone);
+  const qrShouldCarry = `${phone}:${total}`;
+  const qrDataUrl = qr?.carries === qrShouldCarry ? qr.url : null;
   useEffect(() => {
     let alive = true;
     (async () => {
       setQrError(null);
-      const phone = digitsOnly(owner?.promptPayPhone);
       if (phone.length !== 10) {
-        setQrDataUrl(null);
+        setQr(null);
         if (owner?.promptPayPhone) setQrError('เบอร์พร้อมเพย์ของเจ้าของบิลไม่ถูกต้อง โอนผ่านเลขบัญชีแทน');
         return;
       }
@@ -203,10 +248,10 @@ export default function PaySlipClient({
         const [ppMod, qrMod] = await Promise.all([import('promptpay-qr'), import('qrcode')]);
         const payload = pickGeneratePayload(ppMod)(phone, total > 0 ? { amount: total } : undefined);
         const url = await pickToDataURL(qrMod)(payload, { width: 360, margin: 1, color: { dark: '#16233b' } });
-        if (alive) setQrDataUrl(url);
+        if (alive) setQr({ url, carries: qrShouldCarry });
       } catch {
         if (alive) {
-          setQrDataUrl(null);
+          setQr(null);
           setQrError('สร้าง QR ไม่สำเร็จ โอนผ่านเลขบัญชีแทน');
         }
       }
@@ -214,7 +259,7 @@ export default function PaySlipClient({
     return () => {
       alive = false;
     };
-  }, [owner?.promptPayPhone, total]);
+  }, [owner?.promptPayPhone, phone, total, qrShouldCarry]);
 
   const step = payStep({ isGuest: isGuestMode, paid, isDraft, notOnBill, share: myShare });
   const canSubmit = useMemo(() => Boolean(file) && !checking && !paid && !isDraft, [file, checking, paid, isDraft]);
@@ -252,6 +297,11 @@ export default function PaySlipClient({
     }
   }
 
+  function clearFile() {
+    setFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }
+
   async function submitSlip() {
     if (!file || !canSubmit) return;
     setChecking(true);
@@ -272,14 +322,28 @@ export default function PaySlipClient({
               ? 'รูปสลิปใหญ่เกินไป กรุณาใช้ภาพหน้าจอสลิปจากแอปธนาคาร'
               : 'ตรวจสลิปไม่สำเร็จ กรุณาลองอีกครั้ง',
         });
-      } else {
-        setResult(json);
-        if (json.ok && json.updatedParticipant.paymentStatus === 'paid') {
-          setPaid(true);
-          setJustPaid(true);
-          setFile(null);
+        return;
+      }
+
+      const nowPaid = json.ok && json.updatedParticipant.paymentStatus === 'paid';
+      if (nowPaid || (!json.ok && refusalNeedsReload(res.status))) {
+        // The share may have changed while the page was open. The answer appears
+        // together with the bill as it is now, never beside an old amount.
+        const fresh = await readBill().catch(() => null);
+        const freshPaid = !!fresh && isParticipantPaid(fresh.mine.paymentStatus);
+        if (fresh) showBill(fresh);
+        else if (nowPaid) setBill((b) => ({ ...b, mine: { paymentStatus: 'paid' } }));
+        else setLoadState('error');
+
+        const closedByThisSlip = nowPaid && freshPaid;
+        setJustPaid(closedByThisSlip);
+        // Counted or paid: the slip is done with, and so is the tip, unless the page now shows it as sent.
+        if (freshPaid || nowPaid || (!json.ok && json.counted)) {
+          clearFile();
+          if (!closedByThisSlip) setTipText('');
         }
       }
+      setResult(json);
     } catch {
       setResult({ ok: false, message: 'เชื่อมต่อไม่ได้ กรุณาตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง' });
     } finally {
@@ -294,6 +358,15 @@ export default function PaySlipClient({
         : `${window.location.origin}/guest/access/${encodeURIComponent(guestAccessToken)}/pay`
       : '';
 
+  // Why a slip was refused, wherever the bill as it is now has taken the page.
+  const refusal =
+    result && !result.ok ? (
+      // Not an error when the money was counted, or once the page shows the share as paid.
+      <p className={`note ${paid || result.counted ? 'note-warn' : 'note-error'}`} role="alert">
+        {result.message}
+      </p>
+    ) : null;
+
   if (loadState === 'loading') {
     return (
       <main className="mx-auto max-w-lg px-4 py-16 text-center">
@@ -304,7 +377,8 @@ export default function PaySlipClient({
 
   if (loadState === 'error') {
     return (
-      <main className="mx-auto max-w-lg px-4 py-10">
+      <main className="mx-auto max-w-lg space-y-3 px-4 py-10">
+        {refusal}
         <div className="note note-error">
           <p className="font-semibold">เปิดบิลนี้ไม่ได้</p>
           <p className="mt-1">ลิงก์อาจหมดอายุ บิลอาจถูกลบ หรือคุณไม่ได้อยู่ในบิลนี้</p>
@@ -312,6 +386,7 @@ export default function PaySlipClient({
             type="button"
             className="btn btn-quiet btn-sm mt-3"
             onClick={() => {
+              setResult(null);
               setLoadState('loading');
               setReloadKey((k) => k + 1);
             }}
@@ -323,7 +398,7 @@ export default function PaySlipClient({
     );
   }
 
-  const hasPromptPay = digitsOnly(owner?.promptPayPhone).length === 10;
+  const hasPromptPay = phone.length === 10;
 
   return (
     <main className="mx-auto max-w-5xl px-4 pt-6">
@@ -342,7 +417,9 @@ export default function PaySlipClient({
             {viewerName ? <p className="text-sm text-ink-soft">ส่วนของ {viewerName}</p> : null}
 
             <div className="mt-4 space-y-2">
-              <Leader label="ยอดของคุณ" amount={myShare} />
+              {amountsUnread ? null : <Leader label="ยอดของคุณ" amount={myShare} />}
+              <ShareBreakdown lines={bill.chargeLines} row={bill.mine} />
+              {!paid && money.partlyPaid ? <Leader label="จ่ายแล้ว" amount={money.paidAmount} /> : null}
               {!paid && !isDraft && step !== 'nothingOwed' ? (
                 <div className="leader">
                   <label htmlFor="tip" className="leader-label">
@@ -362,11 +439,11 @@ export default function PaySlipClient({
               ) : null}
             </div>
 
-            {step !== 'nothingOwed' ? (
+            {step !== 'nothingOwed' && !amountsUnread ? (
               <>
                 <hr className="perforation my-3" />
                 <div className="flex items-end justify-between gap-3">
-                  <span className="font-semibold">ยอดโอน</span>
+                  <span className="font-semibold">{showsCounted ? 'จ่ายแล้ว' : 'ยอดโอน'}</span>
                   <span className="amount text-3xl font-bold text-ink">{formatAmount(total)}</span>
                 </div>
               </>
@@ -392,6 +469,8 @@ export default function PaySlipClient({
             <div className="note note-warn">คุณไม่ได้อยู่ในบิลนี้ จึงไม่มียอดที่ต้องจ่าย</div>
           ) : null}
 
+          {step !== 'transfer' ? refusal : null}
+
           {step === 'paid' ? (
             <section className="panel p-5">
               <h2 className="text-lg font-bold text-ink">{justPaid ? 'จ่ายเรียบร้อย' : 'คุณจ่ายบิลนี้แล้ว'}</h2>
@@ -400,6 +479,9 @@ export default function PaySlipClient({
                   ? `ระบบตรวจสลิปผ่านแล้ว และแจ้ง ${owner?.name || 'เจ้าของบิล'} ให้แล้ว`
                   : 'ไม่ต้องทำอะไรเพิ่ม'}
               </p>
+              {money.overpaid > 0 ? (
+                <p className="mt-2 font-medium text-ink">จ่ายเกิน {formatAmount(money.overpaid)} บาท เจ้าของบิลจะคืนให้</p>
+              ) : null}
               <Link href={backHref} className="btn btn-quiet mt-4">
                 {isGuestMode ? 'กลับไปที่บิล' : 'ดูบิล'}
               </Link>
@@ -419,20 +501,24 @@ export default function PaySlipClient({
                   <span id="step-1">โอน {formatAmount(total)} บาท</span>
                 </StepTitle>
 
-                {hasPromptPay && qrDataUrl ? (
+                {hasPromptPay && qr ? (
                   <div className="mt-4 grid items-center gap-5 sm:grid-cols-[auto_minmax(0,1fr)]">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={qrDataUrl}
-                      alt={`QR พร้อมเพย์ จ่าย ${formatAmount(total)} บาท ให้ ${owner?.name ?? 'เจ้าของบิล'}`}
-                      className="mx-auto h-56 w-56 rounded-lg border border-line bg-white p-2"
-                    />
+                    {qrDataUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={qrDataUrl}
+                        alt={`QR พร้อมเพย์ จ่าย ${formatAmount(total)} บาท ให้ ${owner?.name ?? 'เจ้าของบิล'}`}
+                        className="mx-auto h-56 w-56 rounded-lg border border-line bg-white p-2"
+                      />
+                    ) : (
+                      <div className="mx-auto h-56 w-56 rounded-lg border border-line bg-white" aria-hidden="true" />
+                    )}
                     <div>
                       <p className="text-ink-soft">สแกนด้วยแอปธนาคาร ยอดเงินใส่ไว้ให้แล้ว</p>
                       <p className="mt-2 text-sm text-ink-soft">
                         พร้อมเพย์ <span className="amount font-semibold text-ink">{formatPhone(owner?.promptPayPhone ?? '')}</span>
                       </p>
-                      <button type="button" className="btn btn-ink mt-4 w-full sm:w-auto" onClick={() => void saveQr()}>
+                      <button type="button" className="btn btn-ink mt-4 w-full sm:w-auto" disabled={!qrDataUrl} onClick={() => void saveQr()}>
                         <ArrowDownTrayIcon className="h-5 w-5" aria-hidden="true" />
                         บันทึก QR ไปจ่ายในแอป
                       </button>
@@ -447,7 +533,7 @@ export default function PaySlipClient({
                 {qrError ? <p className="note note-warn mt-4">{qrError}</p> : null}
 
                 {owner?.bankAccountNumber ? (
-                  <div className={hasPromptPay && qrDataUrl ? 'mt-5 border-t border-line-soft pt-4' : 'mt-4'}>
+                  <div className={hasPromptPay && qr ? 'mt-5 border-t border-line-soft pt-4' : 'mt-4'}>
                     <p className="text-sm text-ink-soft">{hasPromptPay ? 'หรือโอนเข้าบัญชี' : 'โอนเข้าบัญชี'}</p>
                     <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-2">
                       <div className="min-w-0">
@@ -493,9 +579,8 @@ export default function PaySlipClient({
                     <button
                       type="button"
                       onClick={() => {
-                        setFile(null);
+                        clearFile();
                         setResult(null);
-                        if (fileInputRef.current) fileInputRef.current.value = '';
                       }}
                       disabled={checking}
                       className="absolute right-2 top-2 grid h-11 w-11 place-items-center rounded-full bg-ink/70 text-white"
@@ -519,11 +604,7 @@ export default function PaySlipClient({
                   สลิปจากกรุงเทพรอประมาณ 7 นาที และไทยพาณิชย์ประมาณ 2 นาทีหลังโอน ก่อนแนบ ระบบธนาคารจึงจะยืนยันได้
                 </p>
 
-                {result && !result.ok ? (
-                  <p className="note note-error mt-3" role="alert">
-                    {result.message}
-                  </p>
-                ) : null}
+                {refusal ? <div className="mt-3">{refusal}</div> : null}
 
                 <button
                   type="button"

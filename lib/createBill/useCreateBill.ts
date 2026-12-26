@@ -8,10 +8,10 @@ import { useFormReceipt } from "@/lib/client/useFormReceipt";
 import { useUnsavedGuard } from "@/lib/client/useUnsavedGuard";
 import { useReceiptStep } from "./useReceiptStep";
 import { computeBill } from "./shares";
-import { resolveTotal } from "./total";
 import { buildDraftBody, buildPublishBody } from "./payload";
 import { findDraftRowForLocalParticipant, type DraftDbParticipant } from "./draftRows";
 import { readRefusal, type Refusal } from "./draft";
+import { stateFromDraft, type SavedDraft } from "./reopenDraft";
 import { formProblems, formReducer, initialFormState, isDirty, statusPill } from "./formState";
 import type { SplitType } from "./types";
 
@@ -22,7 +22,8 @@ const makeId = () =>
     ? crypto.randomUUID()
     : `${Date.now()}_${Math.random().toString(16).slice(2)}`;
 
-export function useCreateBill(initialType: SplitType) {
+/** `draftId`: a saved draft to open again; "" = a new bill. Read once: later the form itself writes the address, so that a reload opens its draft again. */
+export function useCreateBill(initialType: SplitType, draftId = "") {
   const [state, dispatch] = useReducer(formReducer, undefined, () => initialFormState(initialType, makeId(), makeId()));
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [meId, setMeId] = useState("");
@@ -31,6 +32,7 @@ export function useCreateBill(initialType: SplitType) {
   const [attempted, setAttempted] = useState(false);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [draftBillId, setDraftBillId] = useState("");
+  const [draftToOpen, setDraftToOpen] = useState(draftId);
   const [inviteLinks, setInviteLinks] = useState<Record<string, string>>({});
   const [copied, setCopied] = useState("");
   const [inviting, setInviting] = useState("");
@@ -44,7 +46,8 @@ export function useCreateBill(initialType: SplitType) {
   // The photo belongs to this form only: one holder per mounted form (#58, #52).
   const receipt = useFormReceipt();
   const receiptStep = useReceiptStep({ receipt, getDraftBillId, dispatchForm: dispatch, newId: makeId });
-  const leave = useUnsavedGuard(isDirty(state, { hasReceipt: receiptStep.card.phase !== "empty" }));
+  const { restore: restorePhoto, settle: settlePhoto } = receiptStep.actions;
+  const { leave, setParam } = useUnsavedGuard(isDirty(state, { hasReceipt: receiptStep.card.phase !== "empty" }));
 
   useEffect(() => {
     // The caller, their friends and people already on their bills.
@@ -73,6 +76,42 @@ export function useCreateBill(initialType: SplitType) {
     };
   }, [loadTick]);
   const retryContacts = useCallback(() => setLoadTick((n) => n + 1), []);
+
+  // The draft of the address, once the caller is known: only its Owner can go on with it.
+  useEffect(() => {
+    if (!draftToOpen || !meId) return;
+    let cancelled = false;
+    // Nothing to come back to: a reload then starts a new bill.
+    const gone = (text: string): Refusal => {
+      setParam("draft", "");
+      return { text, restartable: false };
+    };
+    const open = async (): Promise<Refusal | null> => {
+      const res = await fetch(`/api/bills/${encodeURIComponent(draftToOpen)}`, { cache: "no-store" });
+      const raw = await res.text();
+      if (cancelled) return null;
+      if (res.status === 404) return gone("ไม่พบฉบับร่างนี้ อาจหมดอายุแล้ว กรุณาเริ่มสร้างบิลใหม่");
+      if (res.status === 403) return gone("ไม่มีสิทธิ์แก้บิลนี้");
+      if (!res.ok) return readRefusal(res.status, raw);
+      const { bill } = JSON.parse(raw) as { bill: SavedDraft };
+      if (bill.createdBy?._id !== meId) return gone("ไม่มีสิทธิ์แก้บิลนี้");
+      if (bill.stage !== "draft") return gone("บิลนี้เปิดไปแล้ว");
+      dispatch({ type: "openDraft", state: stateFromDraft(bill, makeId) });
+      if (bill.receiptImageUrl) restorePhoto(bill.receiptImageUrl, bill.receiptImagePublicId ?? "");
+      setDraftBillId(bill._id);
+      return null;
+    };
+    open()
+      .catch((): Refusal => ({ text: "เปิดฉบับร่างไม่สำเร็จ กรุณาโหลดหน้านี้ใหม่แล้วลองอีกครั้ง", restartable: false }))
+      .then((refused) => {
+        if (cancelled) return;
+        if (refused) setRefusal(refused);
+        setDraftToOpen("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [draftToOpen, meId, restorePhoto, setParam]);
 
   // While a draft exists a Guest may open the link at any time: ask the server
   // for the draft's rows now, every 3 s while the tab is visible and when the
@@ -108,6 +147,8 @@ export function useCreateBill(initialType: SplitType) {
 
   /** Saves the form as a draft (the first time) or updates it. Throws a Refusal the screen shows. */
   const syncDraft = useCallback(async (): Promise<{ id: string; rows: DraftDbParticipant[] }> => {
+    // A photo still on its way to the store belongs to the draft too.
+    await settlePhoto();
     const first = !draftBillId;
     const res = await fetch(first ? "/api/bills/draft" : `/api/bills/${draftBillId}/draft`, {
       method: first ? "POST" : "PATCH",
@@ -125,21 +166,24 @@ export function useCreateBill(initialType: SplitType) {
     const id = String(data.bill._id);
     const rows = Array.isArray(data.bill.participants) ? data.bill.participants : [];
     setDraftBillId(id);
+    setParam("draft", id);
     dispatch({ type: "syncDraft", rows });
     return { id, rows };
-  }, [draftBillId, receipt, state]);
+  }, [draftBillId, receipt, setParam, settlePhoto, state]);
 
   const input = state;
-  const total = useMemo(() => resolveTotal(state.items, state.typedTotal), [state.items, state.typedTotal]);
   const computed = useMemo(() => computeBill(input), [input]);
   const pill = useMemo(() => statusPill(state), [state]);
 
   const allProblems = useMemo(() => formProblems(state), [state]);
   // Problems show once the person has tried to save, and follow edits after that.
   const problems = attempted ? allProblems : [];
+  // A discount that leaves no bill is said under the lines at once.
+  const chargeProblems = useMemo(() => allProblems.filter((p) => p.field === "charges"), [allProblems]);
 
   const save = useCallback(async () => {
-    if (savingRef.current) return;
+    // An invite saves the draft itself: a save beside it could make a second one.
+    if (savingRef.current || busyRef.current) return;
     if (allProblems.length > 0) {
       setAttempted(true);
       setRefusal(null);
@@ -153,7 +197,7 @@ export function useCreateBill(initialType: SplitType) {
     setRefusal(null);
     try {
       // A photo still on its way to the store: its address is part of what is saved.
-      await receiptStep.actions.settle();
+      await settlePhoto();
       // A form with a Guest on it always goes through a draft: the server alone
       // decides whether it may open (the one-step route would drop the Guest).
       const throughDraft = !!draftBillId || state.participants.some((p) => p.kind === "guest" || p.kind === "guest_placeholder");
@@ -177,6 +221,7 @@ export function useCreateBill(initialType: SplitType) {
       }
       notify(id ? "เปิดบิลสำเร็จ!" : "สร้างบิลสำเร็จ!");
       const billId = String(data.bill?._id ?? data.billId ?? data._id ?? id).trim();
+      setParam("draft", ""); // it is a bill now: Back must not ask for the draft
       leave(billId ? `/history?billId=${encodeURIComponent(billId)}` : "/history");
     } catch (err) {
       const r = err as Partial<Refusal>;
@@ -186,7 +231,7 @@ export function useCreateBill(initialType: SplitType) {
       savingRef.current = false;
       setSaving(false);
     }
-  }, [allProblems, draftBillId, input, leave, receipt, receiptStep.actions, state.participants, syncDraft]);
+  }, [allProblems, draftBillId, input, leave, receipt, setParam, settlePhoto, state.participants, syncDraft]);
 
   const addFriend = useCallback((c: Contact) => {
     dispatch({ type: "addPerson", person: { localId: makeId(), kind: "user", userId: c._id, name: c.name } });
@@ -247,15 +292,27 @@ export function useCreateBill(initialType: SplitType) {
   const restart = useCallback(() => {
     dispatch({ type: "restartKeepingItems" });
     setDraftBillId("");
+    setParam("draft", "");
     setInviteLinks({});
     setCopied("");
     setInviteNote("");
     setRefusal(null);
-  }, []);
+  }, [setParam]);
+
+  /** The address follows the choice, so that a reload keeps it. */
+  const changeType = useCallback(
+    (splitType: SplitType) => {
+      dispatch({ type: "setSplitType", splitType });
+      setParam("type", splitType);
+    },
+    [setParam],
+  );
 
   const addGuest = useCallback(() => dispatch({ type: "addGuest", localId: makeId() }), []);
 
   return {
+    /** A saved draft is on its way: there is nothing to type into yet. */
+    opening: draftToOpen !== "",
     draftBillId,
     inviteLinks,
     copied,
@@ -265,11 +322,11 @@ export function useCreateBill(initialType: SplitType) {
     dismissRefusal: () => setRefusal(null),
     state,
     receiptStep,
-    derived: { total, computed, pill, contacts, meId },
+    derived: { computed, pill, contacts, meId, chargeProblems },
     problems,
     saving,
     contactsFailed,
     retryContacts,
-    actions: { dispatch, save, retryContacts, addFriend, addGuest, invite, restart, newId: makeId },
+    actions: { dispatch, changeType, save, retryContacts, addFriend, addGuest, invite, restart, newId: makeId },
   };
 }

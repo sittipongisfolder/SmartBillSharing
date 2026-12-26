@@ -1,8 +1,10 @@
 // The bodies the create form sends: the draft (POST/PATCH /api/bills/draft) and
-// the publish (POST /api/bills, PATCH /api/bills/{id}/publish). The shapes are
-// today's, field for field.
+// the publish (POST /api/bills, PATCH /api/bills/{id}/publish). A bill with
+// Charge lines sends them and everyone's parts as computeBill shows them; any
+// other bill is sent as before there were lines, field for field.
 import { isSelectableParticipant } from "./draftRows";
-import { computeBill, pickedIds } from "./shares";
+import type { ChargeLine } from "@/lib/charges/types";
+import { computeBill, pickedIds, type ShareRow } from "./shares";
 import { lineTotal, quantity, unitPrice } from "./total";
 import type { BillInput, ItemRow, Participant, SplitType } from "./types";
 
@@ -25,7 +27,11 @@ export type BodyParticipant = {
   name: string;
   amount: number;
   percent?: number;
+  parts?: ShareRow["parts"];
 };
+
+/** A Charge line as the routes take it: `rule` on a by-item bill only. */
+export type BodyChargeLine = Omit<ChargeLine, "signedAmount" | "rule"> & { rule?: ChargeLine["rule"] };
 
 export type DraftBody = {
   title: string;
@@ -34,6 +40,8 @@ export type DraftBody = {
   participants: BodyParticipant[];
   description: string;
   items: BodyItem[];
+  /** Only on a bill with Charge lines. */
+  chargeLines?: BodyChargeLine[];
   receiptImageUrl?: string;
   receiptImagePublicId?: string;
 };
@@ -105,6 +113,7 @@ function buildDraft(input: BillInput): DraftBody {
       name: p.name.trim(),
       amount: row.amount,
       ...(input.splitType === "percentage" ? { percent: row.percent } : {}),
+      ...(computed.charged && row.parts ? { parts: row.parts } : {}),
     };
   });
 
@@ -115,6 +124,9 @@ function buildDraft(input: BillInput): DraftBody {
     participants,
     description: input.description,
     items,
+    ...(computed.charged
+      ? { chargeLines: computed.lines.map(({ kind, name, value, unit, rule, amount }) => ({ kind, name, value, unit, ...(rule ? { rule } : {}), amount })) }
+      : {}),
     ...(input.receiptImageUrl ? { receiptImageUrl: input.receiptImageUrl } : {}),
     ...(input.receiptImagePublicId ? { receiptImagePublicId: input.receiptImagePublicId } : {}),
   };

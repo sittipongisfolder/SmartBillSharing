@@ -7,7 +7,7 @@ import { idOf } from "@/lib/billAccess";
 import { isParticipantPaid } from "@/lib/billStatus";
 import { MAX_ITEMS, MAX_PARTICIPANTS } from "@/lib/billParticipants";
 import { splitEqually, toSatang } from "@/lib/money";
-import { isObjectIdString } from "@/lib/validation";
+import { isObjectIdString, ownCloudinaryUrl } from "@/lib/validation";
 
 export type ParticipantKind = "user" | "guest_placeholder" | "guest";
 export type ItemSplitMode = "equal" | "single" | "shared";
@@ -32,6 +32,7 @@ export type DraftParticipantBody = {
   guestId?: unknown;
   name?: unknown;
   amount?: unknown;
+  parts?: unknown;
 };
 
 export type SlipInfoValue = {
@@ -64,6 +65,8 @@ export type CleanParticipant = {
   guestId?: mongoose.Types.ObjectId;
   name: string;
   amount: number;
+  /** The parts of the Share as the page sent them, unchecked: settleBillMoney (lib/billCharges.ts) reads and removes them. */
+  sentParts?: unknown;
   paymentStatus: "unpaid" | "paid";
   slipInfo?: SlipInfoValue;
   paidAt?: Date;
@@ -89,7 +92,28 @@ export function cleanMoney(value: unknown): number {
   return round2(n);
 }
 
+/**
+ * The receipt photo a page sends, as a bill's fields to set: empty when it sent
+ * none, or an address that is not in our own store, so the stored photo stays.
+ */
+export function receiptPhoto(body: { receiptImageUrl?: unknown; receiptImagePublicId?: unknown }) {
+  const receiptImageUrl = ownCloudinaryUrl(body.receiptImageUrl);
+  if (!receiptImageUrl) return {};
+  const id = body.receiptImagePublicId;
+  return { receiptImageUrl, receiptImagePublicId: typeof id === "string" ? id.slice(0, 200) : undefined };
+}
+
 export const clampName = (value: unknown) => String(value ?? "").trim().slice(0, 80);
+
+/**
+ * An item's name. By item the create form puts the people before it ("[Ann] Rice"):
+ * that tag is not counted, or a dish shared by people with long names loses its own.
+ */
+function clampItemName(value: unknown): string {
+  const text = String(value ?? "").trim();
+  const tag = /^\[.{0,300}?\] /.exec(text)?.[0] ?? "";
+  return tag + clampName(text.slice(tag.length));
+}
 
 /** An item row's quantity (a whole number, at least 1) and unit price, as the create form sends them. */
 export function cleanQtyAndUnitPrice(it: Pick<DraftItemBody, "qty" | "unit_price"> | undefined) {
@@ -101,7 +125,7 @@ export function cleanItems(body: unknown): CleanItem[] {
   const out: CleanItem[] = [];
 
   for (const it of rows) {
-    const name = clampName(it?.items);
+    const name = clampItemName(it?.items);
     if (!name) continue;
 
     const { qty, unitPrice } = cleanQtyAndUnitPrice(it);
@@ -209,6 +233,7 @@ export function mergeParticipants(args: {
     const guestId = typeof p?.guestId === "string" ? p.guestId.trim() : "";
     const name = clampName(p?.name);
     const amount = cleanMoney(p?.amount);
+    const sentParts = p?.parts;
     if (!name) continue;
 
     const old = findExisting({ participantId, kind, userId, guestId, name });
@@ -223,6 +248,7 @@ export function mergeParticipants(args: {
         userId,
         name,
         amount,
+        sentParts,
         paymentStatus: paid ? "paid" : "unpaid",
         slipInfo: copySlip(old?.slipInfo),
         paidAt: old?.paidAt,
@@ -247,6 +273,7 @@ export function mergeParticipants(args: {
         guestId: new mongoose.Types.ObjectId(effectiveGuestId),
         name: clampName(old?.name) || name,
         amount,
+        sentParts,
         paymentStatus: isParticipantPaid(old?.paymentStatus) ? "paid" : "unpaid",
         slipInfo: copySlip(old?.slipInfo),
         paidAt: old?.paidAt,
@@ -264,6 +291,7 @@ export function mergeParticipants(args: {
         kind: "guest_placeholder",
         name,
         amount,
+        sentParts,
         paymentStatus: "unpaid",
         joinedAt: old?.joinedAt,
       });
@@ -289,7 +317,7 @@ export function mergeParticipants(args: {
 }
 
 /** An equal split is worked out here, never taken from the page. */
-export function applyEqualSplit(participants: CleanParticipant[], total: number): CleanParticipant[] {
+export function applyEqualSplit<P extends { amount: number }>(participants: P[], total: number): P[] {
   const shares = splitEqually(total, participants.length);
   return participants.map((p, index) => ({ ...p, amount: shares[index] ?? 0 }));
 }
