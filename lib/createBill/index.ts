@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./total";
+export * from "./percentShares";
 export * from "./shares";
 export * from "./validate";
 export * from "./payload";

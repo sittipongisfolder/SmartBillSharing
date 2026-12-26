@@ -2,16 +2,18 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
-import { CheckIcon, LinkIcon, PlusIcon, TrashIcon, UserPlusIcon, XMarkIcon } from "@heroicons/react/24/outline";
+import { CheckIcon, ChevronDownIcon, LinkIcon, PlusIcon, TrashIcon, UserPlusIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { Avatar, EmptyState } from "@/components/ui/Bits";
-import { Leader, Receipt } from "@/components/ui/Receipt";
+import { Leader, MoneyLines, Receipt } from "@/components/ui/Receipt";
+import { shareRows } from "@/lib/chargeView";
 import { formatAmount, parseMoney } from "@/lib/money";
-import { DRAFT_EXPIRY_LINE, isSelectableParticipant, lineTotal, quantity, waitingGuests, type Problem, type SplitType } from "@/lib/createBill";
+import { DRAFT_EXPIRY_LINE, isSelectableParticipant, lineTotal, quantity, waitingGuests, type Computed, type Problem, type ShareRow, type SplitType } from "@/lib/createBill";
 import { useCreateBill } from "@/lib/createBill/useCreateBill";
 import { MoneyField, QtyStepper, StepHeader, SummaryBar, TypeSwitch } from "./kit";
 import { PeopleSheet } from "./PeopleSheet";
 import { PercentRows } from "./PercentRows";
 import { AssignChips } from "./AssignChips";
+import { AdjustmentLine, ChargeLines } from "./ChargeLines";
 import { percentView } from "@/lib/createBill/percentRows";
 import { ReceiptCard } from "./ReceiptCard";
 import { OcrReviewSheet } from "./OcrReviewSheet";
@@ -24,7 +26,7 @@ function FieldErrors({ problems, field }: { problems: Problem[]; field: string }
   return (
     <div id={`err-${field}`}>
       {mine.map((p) => (
-        <p key={p.message} className="error-text">
+        <p key={p.message} className="error-text wrap-anywhere">
           {p.message}
         </p>
       ))}
@@ -32,30 +34,66 @@ function FieldErrors({ problems, field }: { problems: Problem[]; field: string }
   );
 }
 
-export default function CreateBillForm({ initialType }: { initialType: SplitType }) {
-  const { state, receiptStep, derived, problems, refusal, saving, contactsFailed, draftBillId, inviteLinks, copied, inviting, inviteNote, dismissRefusal, actions } =
-    useCreateBill(initialType);
+/** One person of the summary: their Share, which opens to its parts when the bill has lines or an adjustment. */
+function PersonShare({ row, lines }: { row: ShareRow; lines: Computed["lines"] }) {
+  const parts = lines.length > 0 ? shareRows(lines, row) : [];
+  const { name } = row.participant;
+  if (parts.length === 0) return <Leader label={name} amount={row.amount} />;
+  return (
+    <details className="group" data-testid={`parts-${row.participant.localId}`}>
+      <summary className="flex min-h-11 cursor-pointer list-none flex-col justify-center rounded-lg hover:bg-table [&::-webkit-details-marker]:hidden">
+        <Leader label={name} amount={row.amount}>
+          <ChevronDownIcon className="h-4 w-4 shrink-0 self-center text-ink-soft transition-transform group-open:rotate-180" aria-hidden="true" />
+        </Leader>
+      </summary>
+      <div role="group" aria-label={`ที่มาของยอดของ ${name}`} className="mb-2 space-y-1 border-l-2 border-line pl-3 text-sm">
+        <MoneyLines rows={parts} />
+      </div>
+    </details>
+  );
+}
+
+export default function CreateBillForm({ initialType, draftId = "" }: { initialType: SplitType; draftId?: string }) {
+  const { opening, state, receiptStep, derived, problems, refusal, saving, contactsFailed, draftBillId, inviteLinks, copied, inviting, inviteNote, dismissRefusal, actions } =
+    useCreateBill(initialType, draftId);
   const { dispatch } = actions;
   const [adding, setAdding] = useState(false);
   const [viewing, setViewing] = useState(false);
   const openPicker = useRef<((mode: PickMode) => void) | null>(null);
   const { card, held, review, photoUrl } = receiptStep;
-  const { total, computed, pill, contacts, meId } = derived;
+  const { computed, pill, contacts, meId, chargeProblems } = derived;
+  const { total } = computed;
+  const adjustment = computed.lines.find((line) => line.kind === "adjustment");
+  const totalBox = useRef<HTMLDivElement>(null);
   const missingNote = "ใส่เปอร์เซ็นต์หรือจำนวนเงินให้ครบทุกคน";
-
-  const changeType = (t: SplitType) => {
-    dispatch({ type: "setSplitType", splitType: t });
-    // The address follows the choice; replaceState adds no history entry.
-    const url = new URL(window.location.href);
-    url.searchParams.set("type", t);
-    window.history.replaceState(window.history.state, "", url);
-  };
 
   const usedIds = new Set(state.participants.filter((p) => p.userId).map((p) => p.userId as string));
   const named = state.participants.filter((p) => p.name.trim());
   const byItem = state.splitType === "personal";
   const people = state.participants.filter(isSelectableParticipant);
   const ownerKey = state.ownerKey ?? state.participants[0]?.localId ?? "";
+
+  const contactsNote = contactsFailed ? (
+    <div className="note note-error mt-4" role="alert">
+      <p className="font-semibold">โหลดรายชื่อของคุณไม่สำเร็จ จึงยังบันทึกบิลไม่ได้</p>
+      <button type="button" className="btn btn-quiet btn-sm mt-2" onClick={actions.retryContacts}>
+        ลองใหม่
+      </button>
+    </div>
+  ) : null;
+
+  if (opening) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 pt-6 text-ink">
+        <h1 className="font-display text-xl font-bold">สร้างบิลใหม่</h1>
+        {contactsNote ?? (
+          <p className="mt-4 text-ink-soft" role="status">
+            กำลังเปิดฉบับร่าง...
+          </p>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-2xl px-4 pb-44 pt-3 text-ink lg:grid lg:max-w-[1100px] lg:grid-cols-[minmax(0,660px)_380px] lg:items-start lg:gap-x-8 lg:px-6 lg:pb-10">
@@ -70,16 +108,9 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
         ) : null}
       </div>
 
-      <TypeSwitch value={state.splitType} onChange={changeType} />
+      <TypeSwitch value={state.splitType} onChange={actions.changeType} />
 
-      {contactsFailed ? (
-        <div className="note note-error mt-4" role="alert">
-          <p className="font-semibold">โหลดรายชื่อของคุณไม่สำเร็จ จึงยังบันทึกบิลไม่ได้</p>
-          <button type="button" className="btn btn-quiet btn-sm mt-2" onClick={actions.retryContacts}>
-            ลองใหม่
-          </button>
-        </div>
-      ) : null}
+      {contactsNote}
 
       {problems.length > 0 || refusal ? (
         <div className="note note-error mt-4" role="alert" id="problem-summary">
@@ -97,7 +128,7 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
             </div>
           ) : null}
           {problems.length > 0 && !refusal ? (
-            <ul className="mt-1 list-disc pl-5">
+            <ul className="mt-1 list-disc pl-5 wrap-anywhere">
               {problems.map((p) => (
                 <li key={p.message}>{p.message}</li>
               ))}
@@ -242,34 +273,39 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
           </p>
         ) : null}
 
-        <div className="panel mt-4 p-3" id="field-total">
+        <div className="panel mt-4 p-3">
           <p className="flex justify-between text-sm text-ink-soft">
             รวมจากรายการ
             <span className="amount">{formatAmount(total.itemsSum)} ฿</span>
           </p>
-          <label htmlFor="total-field" className="label mt-2">
-            ยอดรวมบิล
-          </label>
-          <MoneyField
-            id="total-field"
-            label="ยอดรวมบิล"
-            value={total.total > 0 ? total.total : ""}
-            derived={!total.typed}
-            invalid={problems.some((p) => p.field === "total")}
-            onText={(text) => dispatch({ type: "typeTotal", value: parseMoney(text) || 0 })}
-          />
-          {total.typed ? (
-            <p className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm text-saffron-deep">
-              <span>
-                ต่างจากรายการ {total.difference > 0 ? "+" : "−"}
-                {formatAmount(Math.abs(total.difference))} ฿ (ค่าบริการ/VAT)
-              </span>
-              <button type="button" className="btn btn-quiet btn-sm" onClick={() => dispatch({ type: "useItemsTotal" })}>
-                ใช้ยอดรวมรายการ
-              </button>
-            </p>
-          ) : null}
-          <FieldErrors problems={problems} field="total" />
+          <div id="field-charges">
+            <ChargeLines
+              lines={state.lines}
+              amounts={computed.lineAmounts}
+              byItem={byItem}
+              problem={computed.chargeProblem}
+              newId={actions.newId}
+              dispatch={dispatch}
+            />
+            <div role="status">
+              <FieldErrors problems={chargeProblems} field="charges" />
+            </div>
+          </div>
+          <div id="field-total" ref={totalBox} tabIndex={-1} className="outline-none">
+            <label htmlFor="total-field" className="label mt-3">
+              ยอดรวมบิล
+            </label>
+            <MoneyField
+              id="total-field"
+              label="ยอดรวมบิล"
+              value={total.total > 0 ? total.total : ""}
+              derived={!total.typed}
+              invalid={problems.some((p) => p.field === "total")}
+              onText={(text) => dispatch({ type: "typeTotal", value: parseMoney(text) || 0 })}
+            />
+            {adjustment ? <AdjustmentLine line={adjustment} byItem={byItem} onReset={() => totalBox.current?.focus({ preventScroll: true })} dispatch={dispatch} /> : null}
+            <FieldErrors problems={problems} field="total" />
+          </div>
         </div>
         <FieldErrors problems={problems} field="split" />
 
@@ -312,15 +348,10 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
             {computed.rows.length === 0 ? (
               <EmptyState title="ยังไม่มีผู้เข้าร่วม" />
             ) : (
-              computed.rows.map((row) => <Leader key={row.participant.localId} label={row.participant.name} amount={row.amount} />)
+              computed.rows.map((row) => <PersonShare key={row.participant.localId} row={row} lines={computed.lines} />)
             )}
             <hr className="perforation" />
             <Leader label="รวม" amount={computed.total.total} strong />
-            {byItem && computed.total.typed ? (
-              <p className="text-center text-sm text-ink-soft" data-testid="service-line">
-                ยอดข้างบนรวม{computed.total.difference > 0 ? "ค่าบริการ/VAT" : "ส่วนลด"} {formatAmount(Math.abs(computed.total.difference))} ฿ แล้ว (แบ่งตามสัดส่วนที่แต่ละคนสั่ง)
-              </p>
-            ) : null}
           </div>
         </Receipt>
       </section>
@@ -336,7 +367,7 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
               : undefined
         }
         saving={saving}
-        busy={card.phase === "reading"}
+        busy={card.phase === "reading" || inviting !== ""}
         onSave={() => void actions.save()}
       />
       </aside>

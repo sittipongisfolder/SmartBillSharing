@@ -193,6 +193,16 @@ export function useReceiptStep({
     showPicked(null);
   }, [receipt, send, showPicked]);
 
+  /** The photo of a draft that was opened again. The bill has it already; its file name was not kept. */
+  const restore = useCallback(
+    (url: string, publicId: string) => {
+      receipt.set(url, publicId);
+      changeUrls({ picked: "", held: url });
+      send({ type: "restored", fileName: "รูปใบเสร็จ" });
+    },
+    [changeUrls, receipt, send],
+  );
+
   /** "กรอกเอง" / "ไม่มีใบเสร็จ": nothing is read; this pick is forgotten. */
   const manual = reject;
 
@@ -204,5 +214,5 @@ export function useReceiptStep({
   // While a pick is read or checked its own picture shows; otherwise the bill's.
   const photoUrl = step.card.phase === "reading" || step.card.phase === "review" ? urls.picked : urls.held;
 
-  return { card: step.card, held: step.held, review, photoUrl, actions: { choose, accept, reject, manual, settle } };
+  return { card: step.card, held: step.held, review, photoUrl, actions: { choose, accept, reject, manual, settle, restore } };
 }

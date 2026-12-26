@@ -5,7 +5,8 @@ import { connectMongoDB } from '@/lib/mongodb';
 import Bill from '@/models/bill';
 import GuestAccessLink from '@/models/guestAccessLink';
 import User from '@/models/user';
-import { computeBillStatus } from '@/lib/billStatus';
+import type { StoredChargeLine, StoredParts } from '@/lib/billCharges';
+import { computeBillStatus, isOwnerRow, paidAndDue } from '@/lib/billStatus';
 import { hashToken } from '@/lib/tokens';
 
 export const runtime = 'nodejs';
@@ -40,6 +41,8 @@ type BillParticipant = {
   guestId?: ObjectIdLike;
   name: string;
   amount: number;
+  parts?: StoredParts;
+  paidAmount?: number;
   paymentStatus?: PaymentStatus;
   slipInfo?: SlipInfo;
 };
@@ -54,6 +57,7 @@ type BillLean = {
   stage?: 'draft' | 'active';
   totalPrice?: number;
   splitType?: string;
+  chargeLines?: StoredChargeLine[];
   participants: BillParticipant[];
 };
 
@@ -193,6 +197,7 @@ export async function GET(
         stage: bill.stage === 'draft' ? 'draft' : 'active',
         totalPrice: Number(bill.totalPrice ?? 0),
         splitType: bill.splitType ?? '',
+        chargeLines: bill.chargeLines,
         createdAt: bill.createdAt ?? null,
         updatedAt: bill.updatedAt ?? null,
         createdBy: owner,
@@ -204,6 +209,7 @@ export async function GET(
           name: participant.name,
           amount: Number(participant.amount ?? 0),
           paymentStatus: participant.paymentStatus ?? 'unpaid',
+          ...paidAndDue(participant, isOwnerRow(participant, bill.createdBy)),
           // A guest sees only their own slip, as a registered participant does.
           slipInfo: index === participantIndex ? participant.slipInfo ?? null : null,
           canUploadSlip: index === participantIndex && participant.paymentStatus !== 'paid',
@@ -214,7 +220,10 @@ export async function GET(
         guestId: toIdString(me.guestId || access.guestId),
         name: me.name,
         amount: Number(me.amount ?? 0),
+        // The parts of their own Share; everyone else on the bill is one amount.
+        parts: me.parts,
         paymentStatus: me.paymentStatus ?? 'unpaid',
+        ...paidAndDue(me, false),
         slipInfo: me.slipInfo ?? null,
       },
 
@@ -225,6 +234,7 @@ export async function GET(
         name: me.name,
         amount: Number(me.amount ?? 0),
         paymentStatus: me.paymentStatus ?? 'unpaid',
+        ...paidAndDue(me, false),
         slipInfo: me.slipInfo ?? null,
       },
 
