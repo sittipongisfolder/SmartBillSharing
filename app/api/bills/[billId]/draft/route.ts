@@ -5,11 +5,8 @@ import Bill from "@/models/bill";
 import User from "@/models/user";
 import {
   DRAFT_LIFETIME_MS,
-  applyEqualSplit,
   clampName,
   cleanItems,
-  cleanMoney,
-  itemsTotal,
   mergeParticipants,
   otherUserIds,
   notYetOnBill,
@@ -17,8 +14,9 @@ import {
   type StoredParticipant,
 } from "@/lib/billDraft";
 import { idOf } from "@/lib/billAccess";
-import { MAX_BILL_TOTAL, addableUserIds,
+import { addableUserIds,
   NOT_ADDABLE_TEXT, isSplitType, type SplitType } from "@/lib/billParticipants";
+import { settleBillMoney } from "@/lib/billCharges";
 import { isObjectIdString } from "@/lib/validation";
 
 type UpdateDraftBillBody = {
@@ -28,6 +26,8 @@ type UpdateDraftBillBody = {
   items?: unknown;
   participants?: unknown;
   totalPrice?: unknown;
+  chargeLines?: unknown;
+  wholeBaht?: unknown;
 };
 
 type RouteContext = { params: Promise<{ billId: string }> };
@@ -103,13 +103,16 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: NOT_ADDABLE_TEXT }, { status: 400 });
     }
 
-    const typedTotal = cleanMoney(body.totalPrice);
-    const totalPrice = typedTotal > 0 ? typedTotal : itemsTotal(items);
-    if (totalPrice > MAX_BILL_TOTAL) {
-      return NextResponse.json({ error: "ยอดรวมสูงเกินกว่าที่ระบบรองรับ" }, { status: 400 });
-    }
-
-    const participants = splitType === "equal" ? applyEqualSplit(merged, totalPrice) : merged;
+    const money = settleBillMoney({
+      body,
+      splitType,
+      items,
+      participants: merged,
+      ownerId,
+      draft: true,
+    });
+    if (!money.ok) return NextResponse.json({ error: money.message }, { status: 400 });
+    const { participants, totalPrice } = money;
 
     draftBill.set({
       title: clampName(body.title) || clampName(draftBill.title) || "บิลฉบับร่าง",
@@ -117,6 +120,9 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       items: resolveItems(items, participants),
       totalPrice,
       splitType,
+      // Undefined takes the stored ones away: the body is the whole draft.
+      chargeLines: money.chargeLines,
+      wholeBaht: money.wholeBaht,
       participants,
       // Nobody owes anything until the bill is opened.
       billStatus: "unpaid",

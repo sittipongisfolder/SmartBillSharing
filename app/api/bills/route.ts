@@ -4,20 +4,20 @@ import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import Bill from "@/models/bill";
 import { connectMongoDB } from "@/lib/mongodb";
 import { notifyBillAddedYou, notifyBillCreatedOwner } from "@/lib/notify";
-import { redactSlipsForViewer } from "@/lib/billAccess";
+import { redactForViewer } from "@/lib/billAccess";
 import { computeBillStatus, type BillStatus } from "@/lib/billStatus";
 import {
   MAX_ITEMS,
   MAX_PARTICIPANTS,
-  checkShares,
   addableUserIds,
   NOT_ADDABLE_TEXT,
   isSplitType,
 } from "@/lib/billParticipants";
-import { parseMoney, splitEqually, toSatang } from "@/lib/money";
+import { parseMoney, toSatang } from "@/lib/money";
 import { isObjectIdString, ownCloudinaryUrl } from "@/lib/validation";
 import { recordAudit } from "@/lib/audit";
 import { cleanQtyAndUnitPrice } from "@/lib/billDraft";
+import { settleBillMoney } from "@/lib/billCharges";
 
 type ParticipantPaymentStatus = "unpaid" | "paid";
 type ItemSplitMode = "equal" | "single" | "shared";
@@ -34,13 +34,13 @@ interface CreateBillBody {
   }>;
   totalPrice?: unknown;
   splitType?: unknown;
-  participants?: Array<{ userId?: unknown; name?: unknown; amount?: unknown }>;
+  chargeLines?: unknown;
+  wholeBaht?: unknown;
+  participants?: Array<{ userId?: unknown; name?: unknown; amount?: unknown; parts?: unknown }>;
   description?: unknown;
   receiptImageUrl?: unknown;
   receiptImagePublicId?: unknown;
 }
-
-const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 // The caller's own bills only: the ones they created or take part in.
 export async function GET() {
@@ -69,13 +69,13 @@ export async function GET() {
     const mapped = bills.map((b) => {
       const bill = b as unknown as {
         billStatus?: BillStatus;
-        participants?: Array<{ userId?: unknown; paymentStatus?: unknown; slipInfo?: unknown }>;
+        participants?: Array<{ userId?: unknown; paymentStatus?: unknown; slipInfo?: unknown; parts?: unknown }>;
         createdBy?: unknown;
       };
 
-      return redactSlipsForViewer(
+      return redactForViewer(
         {
-          ...(b as { createdBy?: unknown; participants?: Array<{ userId?: unknown; slipInfo?: unknown }> }),
+          ...(b as { createdBy?: unknown; participants?: Array<{ userId?: unknown; slipInfo?: unknown; parts?: unknown }> }),
           billStatus: bill.billStatus ?? computeBillStatus(bill.participants, bill.createdBy),
         },
         sessionUserId,
@@ -120,6 +120,7 @@ export async function POST(req: NextRequest) {
         userId: typeof p?.userId === "string" ? p.userId.trim() : "",
         name: typeof p?.name === "string" ? p.name.trim().slice(0, 80) : "",
         amount: parseMoney(p?.amount),
+        sentParts: p?.parts as unknown,
       }))
       .filter((p) => {
         if (!isObjectIdString(p.userId) || !p.name || seen.has(p.userId)) return false;
@@ -133,6 +134,7 @@ export async function POST(req: NextRequest) {
         userId,
         name: (sessionUser.name ?? "").trim().slice(0, 80) || "เจ้าของบิล",
         amount: 0,
+        sentParts: undefined,
       });
     }
 
@@ -150,17 +152,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: NOT_ADDABLE_TEXT }, { status: 400 });
     }
 
-    const participants = rawParticipants.map((p) => ({
+    const rows = rawParticipants.map((p) => ({
       _id: new mongoose.Types.ObjectId(),
       kind: "user" as const,
       userId: p.userId,
       name: p.name,
       amount: p.amount,
+      sentParts: p.sentParts,
       paymentStatus: "unpaid" as ParticipantPaymentStatus,
       paidAt: undefined as Date | undefined,
     }));
 
-    const participantIdByUserId = new Map(participants.map((p) => [p.userId, String(p._id)]));
+    const participantIdByUserId = new Map(rows.map((p) => [p.userId, String(p._id)]));
 
     const rawItems = Array.isArray(body.items) ? body.items.slice(0, MAX_ITEMS) : [];
     const items = rawItems
@@ -188,23 +191,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "กรุณาเพิ่มรายการอย่างน้อย 1 รายการ" }, { status: 400 });
     }
 
-    const itemsTotal = round2(items.reduce((sum, it) => sum + it.price, 0));
-    const givenTotal = parseMoney(body.totalPrice);
-    const total = givenTotal > 0 ? givenTotal : itemsTotal;
-
-    if (splitType === "equal") {
-      // The server works an equal split out itself, so it always adds up.
-      const shares = splitEqually(total, participants.length);
-      participants.forEach((p, index) => {
-        p.amount = shares[index] ?? 0;
-      });
-    }
-
-    const check = checkShares(
-      participants.map((p) => p.amount),
-      total,
-    );
-    if (!check.ok) return NextResponse.json({ error: check.message }, { status: 400 });
+    const money = settleBillMoney({
+      body,
+      splitType,
+      items,
+      participants: rows,
+      ownerId: userId,
+      draft: false,
+    });
+    if (!money.ok) return NextResponse.json({ error: money.message }, { status: 400 });
+    const { participants, totalPrice: total } = money;
 
     // The owner paid the shop, and a share of 0 owes nothing: both start paid.
     const now = new Date();
@@ -220,6 +216,8 @@ export async function POST(req: NextRequest) {
       items,
       totalPrice: total,
       splitType,
+      chargeLines: money.chargeLines,
+      wholeBaht: money.wholeBaht,
       participants,
       description: typeof body.description === "string" ? body.description.trim().slice(0, 500) : "",
       receiptImageUrl: ownCloudinaryUrl(body.receiptImageUrl),
