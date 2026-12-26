@@ -10,9 +10,14 @@ export type ShownChargeLine = Pick<StoredChargeLine, "kind" | "name" | "value" |
 /** One printed line: what it is and what it adds, or takes off when negative. */
 type MoneyLine = { label: string; amount: number };
 
+/** True for a bill that stores at least one Charge line. Whole-baht rounding alone is not one. */
+export function hasLines(bill: { chargeLines?: unknown }): boolean {
+  return Array.isArray(bill.chargeLines) && bill.chargeLines.length > 0;
+}
+
 /** True for a bill that stores Charge lines, whole-baht rounding, or both. */
 export function hasCharges(bill: { chargeLines?: unknown; wholeBaht?: unknown }): boolean {
-  return bill.wholeBaht === true || (Array.isArray(bill.chargeLines) && bill.chargeLines.length > 0);
+  return bill.wholeBaht === true || hasLines(bill);
 }
 
 /** One row per line, in the stored order. The amount is what the line adds to the Bill total: a discount is negative. */
@@ -62,7 +67,7 @@ export function receiptLines(bill: ReceiptBill): { itemsTotal: number; lines: re
   const lines = bill.chargeLines ?? [];
   const itemsSatang = itemsInSatang(bill);
   const adds = addSatang(itemsSatang, sumOf(chargeRows(lines).map((row) => row.amount))) === moneyInSatang(bill.totalPrice);
-  return lines.length > 0 && adds ? { itemsTotal: fromSatang(itemsSatang), lines } : null;
+  return hasLines(bill) && adds ? { itemsTotal: fromSatang(itemsSatang), lines } : null;
 }
 
 /**
