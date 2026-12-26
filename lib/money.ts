@@ -71,28 +71,48 @@ export function formatBaht(amount: number): string {
  * When no weight is positive nothing can be shared out and every share is 0.
  */
 export function allocateByWeights(total: number, weights: number[]): number[] {
+  return splitWithinCaps(toSatang(total), weights).map(fromSatang);
+}
+
+/**
+ * allocateByWeights in whole satang, where nobody takes more than their cap:
+ * what a person cannot carry goes one satang at a time to the next in the usual
+ * order (largest fraction, then earlier row). When all caps together are too
+ * small, the rest is handed out over them, so the sum always holds.
+ */
+export function splitWithinCaps(
+  totalSatang: number,
+  weights: number[],
+  caps: number[] = weights.map(() => Infinity),
+): number[] {
   const clean = weights.map((w) => (Number.isFinite(w) && w > 0 ? w : 0));
   const weightSum = clean.reduce((s, w) => s + w, 0);
-  if (clean.length === 0) return [];
   if (!(weightSum > 0)) return clean.map(() => 0);
 
-  const totalSatang = toSatang(total);
   const exact = clean.map((w) => (totalSatang * w) / weightSum);
   const floors = exact.map((x) => Math.floor(x + 1e-9));
-  let left = totalSatang - floors.reduce((s, x) => s + x, 0);
-
   const order = exact
     .map((x, index) => ({ index, fraction: x - floors[index] }))
-    .sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+    .sort((a, b) => b.fraction - a.fraction || a.index - b.index)
+    .map(({ index }) => index)
+    .filter((index) => clean[index] > 0);
 
-  for (const { index } of order) {
-    if (left <= 0) break;
-    if (clean[index] <= 0) continue;
-    floors[index] += 1;
-    left -= 1;
+  const parts = floors.map((x, index) => Math.min(x, Math.max(0, caps[index])));
+  let left = totalSatang - parts.reduce((s, x) => s + x, 0);
+  while (left > 0) {
+    const roomy = order.filter((index) => parts[index] < caps[index]);
+    for (const index of roomy.length > 0 ? roomy : order) {
+      if (left <= 0) break;
+      parts[index] += 1;
+      left -= 1;
+    }
   }
+  return parts;
+}
 
-  return floors.map(fromSatang);
+/** The part of an amount that a weight stands for, not rounded: only to compare with, never to store. */
+export function proRataSatang(satang: number, weight: number, weights: number[]): number {
+  return (satang * weight) / weights.reduce((s, w) => s + w, 0);
 }
 
 export type ItemShareInput = {
@@ -181,6 +201,13 @@ export function sharesMatchTotal(amounts: unknown[], total: number): boolean {
 // Satang arithmetic. Whole satang in, whole satang out, so a caller outside this
 // file never adds, multiplies or caps money with its own operators.
 
+/** A signed amount of money in whole satang; NaN when it is not a number, or has more than two decimals. */
+export function moneyInSatang(baht: unknown): number {
+  if (typeof baht !== "number" || !Number.isFinite(baht)) return NaN;
+  const satang = Math.round(baht * 100);
+  return Math.abs(baht * 100 - satang) > 1e-6 ? NaN : satang;
+}
+
 /** The sum of whole satang amounts (0 for none). */
 export function addSatang(...values: number[]): number {
   return values.reduce((sum, value) => sum + value, 0);
@@ -214,4 +241,15 @@ export function percentOfSatang(part: number, total: number): number {
 /** A percent kept between 0 and 100. */
 export function clampPercent(percent: number): number {
   return Math.min(Math.max(percent, 0), 100);
+}
+
+/** `percent` (at most two decimals) of an amount in satang, half a satang rounded up: 7% of 1050 is 74. */
+export function percentPartOfSatang(satang: number, percent: number): number {
+  // Hundredths of a percent are whole, so the product is exact.
+  return Math.round((satang * Math.round(percent * 100)) / 10_000);
+}
+
+/** The amount rounded to whole baht, in satang; half a baht goes up. */
+export function nearestBahtSatang(satang: number): number {
+  return Math.round(satang / 100) * 100;
 }

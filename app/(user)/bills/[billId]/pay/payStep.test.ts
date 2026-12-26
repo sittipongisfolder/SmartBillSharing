@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { payStep } from "./payStep";
+import { payStep, refusalNeedsReload } from "./payStep";
 
 // Issue #71, decided on 7 Dec 2026: a Guest with a 0.00 share on an open bill
 // owes nothing, so the pay page offers no transfer. Everyone else as before.
@@ -32,4 +32,24 @@ describe("what the pay page offers", () => {
     expect(payStep({ ...member, notOnBill: true })).toBe("none");
     expect(payStep({ ...member, paid: true })).toBe("paid");
   });
+});
+
+// Issue #39 (spec #13, Q8): the page loads the bill again after a refusal that
+// may say the amount or the state changed.
+describe("a refused slip after which the bill is loaded again", () => {
+  it.each([
+    [403, "the guest link ended"],
+    [404, "the bill or the person is gone"],
+    [409, "already paid, slip used, or the share changed meanwhile"],
+    [422, "the slip is short of what is due now"],
+  ])("%i: %s", (status) => expect(refusalNeedsReload(status)).toBe(true));
+
+  it.each([
+    [400, "an unreadable picture"],
+    [401, "signed out"],
+    [413, "too large"],
+    [429, "too many tries"],
+    [500, "our error"],
+    [502, "the slip service is down"],
+  ])("%i: %s changes nothing on the bill", (status) => expect(refusalNeedsReload(status)).toBe(false));
 });

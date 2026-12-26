@@ -32,6 +32,7 @@ export type DraftParticipantBody = {
   guestId?: unknown;
   name?: unknown;
   amount?: unknown;
+  parts?: unknown;
 };
 
 export type SlipInfoValue = {
@@ -64,6 +65,8 @@ export type CleanParticipant = {
   guestId?: mongoose.Types.ObjectId;
   name: string;
   amount: number;
+  /** The parts of the Share as the page sent them, unchecked: settleBillMoney (lib/billCharges.ts) reads and removes them. */
+  sentParts?: unknown;
   paymentStatus: "unpaid" | "paid";
   slipInfo?: SlipInfoValue;
   paidAt?: Date;
@@ -209,6 +212,7 @@ export function mergeParticipants(args: {
     const guestId = typeof p?.guestId === "string" ? p.guestId.trim() : "";
     const name = clampName(p?.name);
     const amount = cleanMoney(p?.amount);
+    const sentParts = p?.parts;
     if (!name) continue;
 
     const old = findExisting({ participantId, kind, userId, guestId, name });
@@ -223,6 +227,7 @@ export function mergeParticipants(args: {
         userId,
         name,
         amount,
+        sentParts,
         paymentStatus: paid ? "paid" : "unpaid",
         slipInfo: copySlip(old?.slipInfo),
         paidAt: old?.paidAt,
@@ -247,6 +252,7 @@ export function mergeParticipants(args: {
         guestId: new mongoose.Types.ObjectId(effectiveGuestId),
         name: clampName(old?.name) || name,
         amount,
+        sentParts,
         paymentStatus: isParticipantPaid(old?.paymentStatus) ? "paid" : "unpaid",
         slipInfo: copySlip(old?.slipInfo),
         paidAt: old?.paidAt,
@@ -264,6 +270,7 @@ export function mergeParticipants(args: {
         kind: "guest_placeholder",
         name,
         amount,
+        sentParts,
         paymentStatus: "unpaid",
         joinedAt: old?.joinedAt,
       });
@@ -289,7 +296,7 @@ export function mergeParticipants(args: {
 }
 
 /** An equal split is worked out here, never taken from the page. */
-export function applyEqualSplit(participants: CleanParticipant[], total: number): CleanParticipant[] {
+export function applyEqualSplit<P extends { amount: number }>(participants: P[], total: number): P[] {
   const shares = splitEqually(total, participants.length);
   return participants.map((p, index) => ({ ...p, amount: shares[index] ?? 0 }));
 }

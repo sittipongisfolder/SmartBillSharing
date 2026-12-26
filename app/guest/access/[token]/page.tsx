@@ -3,8 +3,10 @@ import GuestAccessLink from '@/models/guestAccessLink';
 import Bill from '@/models/bill';
 import { hashToken } from '@/lib/tokens';
 import GuestFrame from '@/app/components/GuestFrame';
-import { Leader, Receipt, ShareStamp } from '@/components/ui/Receipt';
+import { Leader, PaidSoFar, Receipt, ShareStamp } from '@/components/ui/Receipt';
+import { isParticipantPaid } from '@/lib/billStatus';
 import { splitTypeLabel } from '@/lib/labels';
+import { shareMoney } from '@/lib/shareMoney';
 import GuestAccessClient from './GuestAccessClient';
 
 export const runtime = 'nodejs';
@@ -15,6 +17,7 @@ type ParticipantLike = {
   guestId?: unknown;
   name?: string;
   amount?: number;
+  paidAmount?: number;
   paymentStatus?: string;
 };
 
@@ -80,7 +83,7 @@ export default async function GuestAccessPage({
   }
 
   const billStage = bill.stage === 'draft' ? 'draft' : 'active';
-  const paid = me.paymentStatus === 'paid';
+  const paid = isParticipantPaid(me.paymentStatus);
   const share = Number(me.amount) || 0;
 
   return (
@@ -97,6 +100,7 @@ export default async function GuestAccessPage({
               amount={billStage === 'draft' ? <span className="text-ink-soft">รอเจ้าของบิล</span> : share}
               strong
             />
+            {billStage === 'active' ? <PaidSoFar money={shareMoney(me)} className="text-right" /> : null}
           </div>
           {billStage === 'active' ? (
             <div className="mt-3 flex justify-end">
