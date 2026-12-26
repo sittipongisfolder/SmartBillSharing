@@ -6,6 +6,7 @@ import {
   pushTextAndImageWithButtons,
   pushTextWithButtons,
 } from "@/lib/line";
+import { FINDABLE_FIELDS, isFindable } from "@/lib/findableUser";
 import { connectMongoDB } from "@/lib/mongodb";
 import { ownCloudinaryUrl } from "@/lib/validation";
 
@@ -58,9 +59,9 @@ function getButtonLabel(url: string) {
 export async function pushToUserLine(userObjectId: string, text: string) {
   await connectMongoDB();
 
-  const u = await User.findById(userObjectId).select("line lineNotifyEnabled role");
-  // An Admin is never a recipient, linked or not (a missing role is a User).
-  if ((u as { role?: string } | null)?.role === "admin") return { ok: false, reason: "not_recipient" as const };
+  const u = await User.findById(userObjectId).select(`line lineNotifyEnabled ${FINDABLE_FIELDS}`);
+  // An Admin or a deleted user is never a recipient, linked or not (a missing role is a User).
+  if (!isFindable(u)) return { ok: false, reason: "not_recipient" as const };
   const lineUserId = u?.line?.userId as string | undefined;
   const lineNotifyEnabled = u?.lineNotifyEnabled ?? true;
 
@@ -93,9 +94,9 @@ function canUseLineImageUrl(imageUrl: string) {
 export async function pushToUserLineWithImage(userObjectId: string, text: string, imageUrl: string) {
   await connectMongoDB();
 
-  const u = await User.findById(userObjectId).select("line lineNotifyEnabled role");
-  // An Admin is never a recipient, linked or not (a missing role is a User).
-  if ((u as { role?: string } | null)?.role === "admin") return { ok: false, reason: "not_recipient" as const };
+  const u = await User.findById(userObjectId).select(`line lineNotifyEnabled ${FINDABLE_FIELDS}`);
+  // An Admin or a deleted user is never a recipient, linked or not (a missing role is a User).
+  if (!isFindable(u)) return { ok: false, reason: "not_recipient" as const };
   const lineUserId = u?.line?.userId as string | undefined;
   const lineNotifyEnabled = u?.lineNotifyEnabled ?? true;
 

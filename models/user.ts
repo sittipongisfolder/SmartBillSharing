@@ -21,6 +21,8 @@ interface IUser extends Document {
   disabledAt?: Date | null;
   /** Sessions that signed in before this end (an admin's "sign out everywhere"). */
   sessionsRevokedAt?: Date | null;
+  /** Set when the person's data was erased: this row is a tombstone (lib/deletedUser.ts). */
+  deletedAt?: Date | null;
 
   bank: string;
   bankAccountNumber: string;
@@ -61,6 +63,8 @@ const userSchema: Schema<IUser> = new Schema(
   disabledAt: { type: Date, default: null },
 
   sessionsRevokedAt: { type: Date, default: null },
+
+  deletedAt: { type: Date, default: null },
 
     bank: { type: String, required: true, trim: true },
 
