@@ -147,6 +147,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     if (!check.ok) return NextResponse.json({ error: check.message }, { status: 400 });
 
     // A payment recorded while the bill was a draft was for another amount.
+    // Its paidAmount goes too: mergeParticipants does not carry it over.
     const unpaidAgain = shared.map((p) => ({ ...p, paymentStatus: "unpaid" as const, paidAt: undefined }));
     const participants = settleStatuses(unpaidAgain, ownerId);
 

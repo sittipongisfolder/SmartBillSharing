@@ -8,6 +8,8 @@ import Notification from '@/models/notification';
 import NotificationSettings from '@/models/notificationSettings';
 import { pushToUserLine } from '@/lib/lineNotify';
 import { canReceiveNotices } from '@/lib/noticeRecipient';
+import { amountDue } from '@/lib/billStatus';
+import { addSatang, fromSatang, toSatang } from '@/lib/money';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -126,21 +128,24 @@ export async function GET(req: Request) {
       .lean();
 
     let unpaidCount = 0;
-    let totalOwed = 0;
+    let owedSatang = 0;
     let maxOverdueDays = 0;
 
     for (const b of bills) {
-      const participants = (b as unknown as { participants?: Array<{ userId?: unknown; paymentStatus?: string; amount?: number }> }).participants ?? [];
+      const participants = (b as unknown as { participants?: Array<{ userId?: unknown; paymentStatus?: string; amount?: number; paidAmount?: number }> }).participants ?? [];
       const me = participants.find((p) => String(p.userId ?? '') === String(userId) && p.paymentStatus === 'unpaid');
       if (!me) continue;
 
       unpaidCount += 1;
-      totalOwed += typeof me.amount === 'number' ? me.amount : 0;
+      // Someone who paid before their share was raised owes the rest, not the whole share.
+      owedSatang = addSatang(owedSatang, toSatang(amountDue(me)));
 
       const createdAt = (b as unknown as { createdAt?: Date }).createdAt ?? now;
       const overdue = daysBetween(new Date(createdAt), now);
       if (overdue > maxOverdueDays) maxOverdueDays = overdue;
     }
+
+    const totalOwed = fromSatang(owedSatang);
 
     // Marked as done for today only once the work for this user is finished:
     // marking first would skip a user whose message failed to send.
