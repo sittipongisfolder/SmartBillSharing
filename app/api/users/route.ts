@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireUser, isSessionUser } from '@/lib/adminAuth';
+import { FINDABLE } from '@/lib/findableUser';
 import { connectMongoDB } from '@/lib/mongodb';
 import { RATE_LIMITS, consumeRateLimit } from '@/lib/rateLimit';
 import { escapeRegex, isObjectIdString } from '@/lib/validation';
@@ -54,10 +55,10 @@ export async function GET(req: NextRequest) {
       const coIds = (await Bill.distinct('participants.userId', { createdBy: me })).map((id) => String(id));
 
       const ids = Array.from(new Set([meId, ...friendIds, ...coIds])).filter(isObjectIdString);
-      // An Admin is never offered, even from an older bill or friendship.
+      // An Admin or a deleted user is never offered, even from an older bill or friendship.
       const people = await User.find({
         _id: { $in: ids.map((id) => new mongoose.Types.ObjectId(id)) },
-        role: { $ne: 'admin' },
+        ...FINDABLE,
       })
         .select('_id name email')
         .lean();
@@ -100,7 +101,7 @@ export async function GET(req: NextRequest) {
 
     const found = await User.find({
       _id: { $ne: me },
-      role: { $ne: 'admin' },
+      ...FINDABLE,
       $or: [{ name: pattern }, { email: emailPattern }],
     })
       .select('_id name email')

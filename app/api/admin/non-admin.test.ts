@@ -66,12 +66,12 @@ async function wholeDatabase() {
 /**
  * Calls a handler with a body that writes if the call gets through: PATCH on a
  * user ends that user's sessions (an action with no second admin check behind
- * the guard), PUT on a bill renames it, DELETE removes it.
+ * the guard), PUT on a bill renames it, DELETE removes it or the user.
  */
 async function callWithWritingBody(handler: Handler) {
   const req = new Request(`http://localhost/api/admin?userId=${userId}`, {
     method: "POST",
-    body: JSON.stringify({ action: "revoke-sessions", title: "Changed" }),
+    body: JSON.stringify({ action: "revoke-sessions", title: "Changed", confirmEmail: "u@example.com" }),
   });
   const res = await handler(req, { params: Promise.resolve({ userId: String(userId), billId: String(billId) }) });
   return { status: res.status, body: (await res.json()) as { ok?: boolean; error?: string } };
@@ -94,8 +94,8 @@ async function expectEveryHandlerRefuses(session: unknown, status: number, error
 
 describe("every admin route", () => {
   it("finds the admin routes on disk", () => {
-    // Nine handlers today; fewer means the search above is broken, not that routes went away.
-    expect(handlers.length).toBeGreaterThanOrEqual(9);
+    // Eleven handlers today; fewer means the search above is broken, not that routes went away.
+    expect(handlers.length).toBeGreaterThanOrEqual(11);
   });
 
   it("refuses a signed-in User with 403 and changes nothing", async () => {

@@ -27,7 +27,7 @@ export async function POST(req: Request) {
 
   const keepSessionKey = generateToken(24);
   await User.updateOne(
-    { _id: check.userId },
+    { _id: check.userId, deletedAt: null },
     { $set: { sessionsRevokedAt: new Date(), passwordChangeKeyHash: hashToken(keepSessionKey) } },
   );
   await recordAudit({

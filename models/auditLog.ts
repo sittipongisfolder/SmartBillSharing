@@ -1,8 +1,10 @@
 import mongoose, { Schema, Document, Model } from "mongoose";
 
-// The audit trail: who did what to which record, when and from where. Rows are
-// only ever added: no route edits or deletes them. MongoDB removes a row a year
-// after it was written (TTL index below), so the collection stays bounded.
+// The audit trail: who did what to which record, when and from where. No route
+// edits or deletes a row. The one edit is the erasure of a person's data
+// (lib/eraseAccount.ts), which blanks their personal fields and keeps the row.
+// MongoDB removes a row a year after it was written (TTL index below), so the
+// collection stays bounded.
 
 export const AUDIT_ACTIONS = [
   // accounts
@@ -36,6 +38,9 @@ export const AUDIT_ACTIONS = [
   "ADMIN_SESSIONS_REVOKED",
   "ADMIN_RESET_LINK_SENT",
   "ADMIN_AUDIT_EXPORTED",
+  "ADMIN_USER_EXPORTED",
+  "ADMIN_USER_DELETED",
+  "ADMIN_USER_DELETE_STOPPED",
   // older rows
   "SLIP_UPLOADED",
   "BILL_CLOSED",

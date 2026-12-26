@@ -22,6 +22,7 @@ export async function GET() {
   const fortnight = new Date(today.getTime() - 13 * DAY);
 
   const published = { stage: { $ne: "draft" } };
+  const alive = { deletedAt: null };
 
   const [
     totalUsers,
@@ -38,10 +39,10 @@ export async function GET() {
     attention,
     recent,
   ] = await Promise.all([
-    User.countDocuments(),
-    User.countDocuments({ createdAt: { $gte: weekAgo } }),
-    User.countDocuments({ disabledAt: { $ne: null } }),
-    User.countDocuments({ "line.userId": { $type: "string" } }),
+    User.countDocuments(alive),
+    User.countDocuments({ ...alive, createdAt: { $gte: weekAgo } }),
+    User.countDocuments({ ...alive, disabledAt: { $ne: null } }),
+    User.countDocuments({ ...alive, "line.userId": { $type: "string" } }),
     Bill.countDocuments(published),
     Bill.countDocuments({ stage: "draft" }),
     Bill.countDocuments({ ...published, createdAt: { $gte: today } }),

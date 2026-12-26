@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
-import User from "@/models/user";
 import {
   applyEqualSplit,
   cleanItems,
@@ -17,7 +16,7 @@ import {
 } from "@/lib/billDraft";
 import { idOf } from "@/lib/billAccess";
 import { computeBillStatus } from "@/lib/billStatus";
-import { checkShares, addableUserIds,
+import { anyDeleted, checkShares, addableUserIds, keepDeletedName, openAccount, NO_ACCOUNT_TEXT,
   NOT_ADDABLE_TEXT, isSplitType, type SplitType } from "@/lib/billParticipants";
 import { isObjectIdString, ownCloudinaryUrl } from "@/lib/validation";
 import { notifyBillAddedYou, notifyBillCreatedOwner } from "@/lib/notify";
@@ -82,7 +81,8 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: "บิลนี้เปิดไปแล้ว" }, { status: 409 });
     }
 
-    const me = await User.findById(ownerId).select("_id name").lean<{ _id: unknown; name?: string } | null>();
+    const me = await openAccount(ownerId);
+    if (!me) return NextResponse.json({ error: NO_ACCOUNT_TEXT }, { status: 404 });
 
     const splitType: SplitType = isSplitType(body.splitType)
       ? body.splitType
@@ -104,7 +104,8 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       body: body.participants,
       existing,
       ownerId,
-      ownerName: me?.name ?? "",
+      ownerName: me.name ?? "",
+      keepsName: await keepDeletedName(existing),
     });
     if (!merged) {
       return NextResponse.json({ error: "ผู้ร่วมบิลมากเกินไป" }, { status: 400 });
@@ -133,6 +134,15 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const known = await addableUserIds(ownerId, others);
     if (others.some((id) => !known.has(id))) {
       return NextResponse.json({ error: NOT_ADDABLE_TEXT }, { status: 400 });
+    }
+
+    // One of those stored may have been deleted since: like the slot above,
+    // there is no one to ask for that share.
+    if (await anyDeleted(otherUserIds(merged, ownerId))) {
+      return NextResponse.json(
+        { error: "มีผู้ร่วมบิลที่บัญชีถูกลบไปแล้ว กรุณานำออกจากบิลก่อนเปิดบิล" },
+        { status: 400 },
+      );
     }
 
     const typedTotal = cleanMoney(body.totalPrice);

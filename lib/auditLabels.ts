@@ -30,6 +30,9 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   ADMIN_SESSIONS_REVOKED: "ผู้ดูแลบังคับออกจากระบบ",
   ADMIN_RESET_LINK_SENT: "ผู้ดูแลส่งลิงก์ตั้งรหัสผ่าน",
   ADMIN_AUDIT_EXPORTED: "ผู้ดูแลดาวน์โหลดบันทึก",
+  ADMIN_USER_EXPORTED: "ผู้ดูแลดาวน์โหลดข้อมูลผู้ใช้",
+  ADMIN_USER_DELETED: "ผู้ดูแลลบบัญชี",
+  ADMIN_USER_DELETE_STOPPED: "ผู้ดูแลลบบัญชีไม่เสร็จ",
   SLIP_UPLOADED: "อัปโหลดสลิป",
   BILL_CLOSED: "บิลจ่ายครบ",
 };
@@ -75,6 +78,9 @@ export const AUDIT_GROUPS: Array<{ key: string; label: string; actions: AuditAct
       "ADMIN_SESSIONS_REVOKED",
       "ADMIN_RESET_LINK_SENT",
       "ADMIN_AUDIT_EXPORTED",
+      "ADMIN_USER_EXPORTED",
+      "ADMIN_USER_DELETED",
+      "ADMIN_USER_DELETE_STOPPED",
     ],
   },
 ];
@@ -101,6 +107,8 @@ export const AUDIT_ATTENTION = new Set<string>([
   "LOGIN_BLOCKED",
   "SLIP_REJECTED",
   "ADMIN_USER_SUSPENDED",
+  "ADMIN_USER_DELETED",
+  "ADMIN_USER_DELETE_STOPPED",
   "ADMIN_BILL_DELETED",
   "ADMIN_ROLE_CHANGED",
   "ADMIN_SESSIONS_REVOKED",
