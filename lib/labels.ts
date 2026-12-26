@@ -6,6 +6,9 @@ const SPLIT_TYPE_LABELS: Record<string, string> = {
   personal: "ตามรายการ",
 };
 
+/** The ways of splitting, in the order every screen lists them (#100): most used first. */
+export const SPLIT_TYPE_ORDER = ["equal", "personal", "percentage"] as const;
+
 const PAYMENT_STATUS_LABELS: Record<string, string> = {
   unpaid: "ยังไม่จ่าย",
   pending: "รอดำเนินการ",
