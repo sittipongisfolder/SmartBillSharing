@@ -136,7 +136,7 @@ const billSchema = new Schema(
     participants: { type: [participantSchema], default: [] },
 
     // Both are missing on a bill without Charge lines or rounding, as on every
-    // bill from before them. Read them through hasCharges (lib/billCharges.ts).
+    // bill from before them. Read them through hasCharges (lib/chargeView.ts).
     chargeLines: { type: [chargeLineSchema], default: undefined },
     wholeBaht: { type: Boolean },
     description: { type: String, default: "" },

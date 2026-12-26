@@ -21,20 +21,33 @@ vi.mock("@/lib/notify", () => ({
 import captured from "@/lib/createBill/fixtures/byItemPost.captured.json";
 import { hashToken } from "@/lib/tokens";
 import { clearTestMongo, startTestMongo, stopTestMongo } from "@/test/mongo";
+import {
+  type Body,
+  type Line,
+  type Person,
+  type Stored,
+  bills,
+  byItem,
+  byPercent,
+  chargesOf,
+  dishes,
+  equalPeople,
+  equally,
+  formItem,
+  lines,
+  people,
+  plain,
+  sentCharges,
+  withoutRules,
+} from "@/test/chargeBills";
 import * as t from "@/test/payAgain";
-import { GET as listBills, POST as createBill } from "@/app/api/bills/route";
+import { POST as createBill } from "@/app/api/bills/route";
 import { GET as getBill, PATCH as editBill } from "@/app/api/bills/[billId]/route";
 import { POST as saveDraft } from "@/app/api/bills/draft/route";
 import { PATCH as updateDraft } from "@/app/api/bills/[billId]/draft/route";
 import { PATCH as publishBill } from "@/app/api/bills/[billId]/publish/route";
 import { PUT as adminEdit } from "@/app/api/admin/bills/[billId]/route";
 import { POST as joinBill } from "@/app/api/guest/join/route";
-
-type Line = { kind: string; name: string; value: number | string; unit: string; rule?: string | null; amount: number };
-type Parts = { items: number; lines: number[]; rounding?: number };
-type Person = { kind: string; userId?: string; name: string; amount: number; parts?: Parts };
-type Body = Record<string, unknown> & { chargeLines?: Line[]; participants: Person[]; totalPrice: number };
-type Stored = { _id: unknown; totalPrice: number; stage: string; chargeLines?: Line[]; wholeBaht?: boolean; participants: Person[] };
 
 beforeAll(startTestMongo, 180_000);
 afterAll(stopTestMongo);
@@ -44,85 +57,11 @@ beforeEach(async () => {
   await t.seedPeople();
 });
 
-const bills = () => t.db().collection("bills").find().toArray();
-const plain = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
-
 async function as(who: mongoose.Types.ObjectId, call: () => Promise<Response>) {
   getServerSession.mockResolvedValueOnce(t.sessionOf(who));
   const res = await call();
   return { status: res.status, body: (await res.json()) as { error?: string; bill: Stored; bills: Stored[] } };
 }
-
-// ----- the bodies -----
-
-const people = (rows: Array<[number, Parts | undefined]>): Person[] =>
-  ([["Olive", t.olive], ["Ann", t.ann], ["Bob", t.bob]] as const).map(([name, id], i) => ({
-    kind: "user",
-    userId: String(id),
-    name,
-    amount: rows[i][0],
-    ...(rows[i][1] ? { parts: rows[i][1] } : {}),
-  }));
-
-const formItem = (name: string, price: number, who?: mongoose.Types.ObjectId) => ({
-  items: name,
-  qty: 1,
-  unit_price: price,
-  price,
-  line_total: price,
-  ...(who ? { splitMode: "single", assignedParticipantKeys: [`user:${who}`] } : {}),
-});
-const dishes = [formItem("Crab", 500, t.olive), formItem("Rice", 300, t.ann), formItem("Soup", 200, t.bob)];
-
-const lines: Line[] = [
-  { kind: "food_discount", name: "ส่วนลด", value: 100, unit: "baht", rule: "in_proportion", amount: 100 },
-  { kind: "service_charge", name: "ค่าบริการ", value: 10, unit: "percent", rule: "in_proportion", amount: 90 },
-  { kind: "vat", name: "VAT", value: 7, unit: "percent", rule: "in_proportion", amount: 69.3 },
-  { kind: "fee", name: "ค่าส่ง", value: 40, unit: "baht", rule: "equally", amount: 40 },
-];
-const withoutRules = lines.map(({ kind, name, value, unit, amount }) => ({ kind, name, value, unit, amount }));
-
-/** The reference case, by item: Olive (Owner) 542.99, Ann 331.12, Bob 225.19. */
-const byItem = (over: Partial<Body> = {}): Body => ({
-  title: "Dinner",
-  description: "",
-  splitType: "personal",
-  totalPrice: 1099.3,
-  items: dishes,
-  chargeLines: lines,
-  wholeBaht: false,
-  participants: people([
-    [542.99, { items: 500, lines: [-50, 45, 34.65, 13.34] }],
-    [331.12, { items: 300, lines: [-30, 27, 20.79, 13.33] }],
-    [225.19, { items: 200, lines: [-20, 18, 13.86, 13.33] }],
-  ]),
-  ...over,
-});
-
-/** The same bill at 50, 30 and 20 percent. */
-const byPercent = (over: Partial<Body> = {}): Body =>
-  byItem({
-    splitType: "percentage",
-    chargeLines: withoutRules,
-    participants: people([
-      [549.65, { items: 500, lines: [-50, 45, 34.65, 20] }],
-      [329.79, { items: 300, lines: [-30, 27, 20.79, 12] }],
-      [219.86, { items: 200, lines: [-20, 18, 13.86, 8] }],
-    ]),
-    ...over,
-  });
-
-/**
- * The same bill split equally. By hand, over three: items 333.34, 333.33, 333.33;
- * -100 = 33.34, 33.33, 33.33; 90 = 30 each; 69.30 = 23.10 each; 40 = 13.34, 13.33, 13.33.
- */
-const equalPeople = people([
-  [366.44, { items: 333.34, lines: [-33.34, 30, 23.1, 13.34] }],
-  [366.43, { items: 333.33, lines: [-33.33, 30, 23.1, 13.33] }],
-  [366.43, { items: 333.33, lines: [-33.33, 30, 23.1, 13.33] }],
-]);
-const equally = (over: Partial<Body> = {}): Body =>
-  byItem({ splitType: "equal", chargeLines: withoutRules, participants: equalPeople, ...over });
 
 // ----- the writers -----
 
@@ -164,19 +103,6 @@ const drafting = writers.filter((w) => w.draft);
 
 const read = async (id: unknown, who = t.olive) =>
   (await as(who, () => getBill(new NextRequest(`http://localhost/api/bills/${id}`), { params: Promise.resolve({ billId: String(id) }) }))).body.bill;
-
-const chargesOf = (bill: Stored) => ({
-  totalPrice: bill.totalPrice,
-  chargeLines: bill.chargeLines,
-  wholeBaht: bill.wholeBaht,
-  people: bill.participants.map(({ name, amount, parts }) => ({ name, amount, parts })),
-});
-const sentCharges = (body: Body) => ({
-  totalPrice: body.totalPrice,
-  chargeLines: body.chargeLines,
-  wholeBaht: body.wholeBaht,
-  people: body.participants.map(({ name, amount, parts }) => ({ name, amount, parts })),
-});
 
 const satang = (baht: number) => Math.round(baht * 100);
 const sum = (amounts: number[]) => amounts.reduce((s, a) => s + satang(a), 0);
@@ -654,6 +580,24 @@ describe("a draft with lines", () => {
     expect(chargesOf(plain(stored))).toEqual(sentCharges(byPercent()));
   });
 
+  it("a line changed and one taken off: the draft is stored with the lines sent now", async () => {
+    const id = await draft(byItem());
+    // Discount 100, service charge 5% of 900 = 45, VAT 7% of 945 = 66.15, no fee: 1,011.15 at 5:3:2.
+    const changed = byItem({
+      totalPrice: 1011.15,
+      chargeLines: [lines[0], { ...lines[1], value: 5, amount: 45 }, { ...lines[2], amount: 66.15 }],
+      participants: people([
+        [505.58, { items: 500, lines: [-50, 22.5, 33.08] }],
+        [303.34, { items: 300, lines: [-30, 13.5, 19.84] }],
+        [202.23, { items: 200, lines: [-20, 9, 13.23] }],
+      ]),
+    });
+    expect((await as(t.olive, () => updateDraft(t.jsonRequest("PATCH", changed), paramsOf(id)))).status).toBe(200);
+    const [stored] = (await bills()) as unknown as Stored[];
+    expect(stored.stage).toBe("draft");
+    expect(chargesOf(plain(stored))).toEqual(sentCharges(changed));
+  });
+
   it("published: what was counted on the draft is cleared", async () => {
     await storeOldDraft({}, [t.row.olive(), t.row.ann(t.paid({ paidAmount: 100 })), t.row.bob({ paidAmount: 30 })]);
     expect((await writers[3].send(byItem())).status).toBe(200);
@@ -843,80 +787,5 @@ describe("a bill in the first shape ever stored", () => {
     const stored = (await t.storedBill())!;
     expect(stored.participants.map((p: Person) => p.amount)).toEqual([151, 150]);
     expect("chargeLines" in stored || "wholeBaht" in stored || stored.participants.some((p: object) => "parts" in p)).toBe(false);
-  });
-});
-
-// ----- who sees the parts, and the two edits of an opened bill (#93) -----
-
-describe("an opened bill with lines", () => {
-  const params = async () => ({ params: Promise.resolve({ billId: String((await bills())[0]._id) }) });
-  const FIXED = "บิลที่มีค่าใช้จ่ายเพิ่มเติม ส่วนลด การปรับยอด หรือการปัดเศษ แก้ได้เฉพาะชื่อบิลและหมายเหตุ หากรายการหรือยอดผิด ให้ลบบิลแล้วสร้างใหม่";
-  const ADMIN_FIXED = "บิลที่มีค่าใช้จ่ายเพิ่มเติม ส่วนลด การปรับยอด หรือการปัดเศษ แก้รายการ ยอดเงิน หรือวิธีหารไม่ได้ แก้ได้เฉพาะชื่อบิล หมายเหตุ ชื่อผู้ร่วมบิล และสถานะการจ่าย";
-  beforeEach(async () => {
-    expect((await writers[0].send(byPercent())).status).toBe(201);
-  });
-
-  it("the Owner reads everyone's parts, a Participant only their own, alone and in the list", async () => {
-    const [{ _id }] = await bills();
-    const seen = (bill: Stored) => bill.participants.map((p) => p.parts?.items);
-    const list = async (who: mongoose.Types.ObjectId) => (await as(who, () => listBills())).body.bills[0];
-    expect(seen(await read(_id))).toEqual([500, 300, 200]);
-    expect(seen(await list(t.olive))).toEqual([500, 300, 200]);
-    expect(seen(await read(_id, t.ann))).toEqual([undefined, 300, undefined]);
-    expect(seen(await list(t.ann))).toEqual([undefined, 300, undefined]);
-  });
-
-  const edit = async (body: object) => {
-    const ctx = await params();
-    return as(t.olive, () => editBill(t.jsonRequest("PATCH", body), ctx));
-  };
-  const admin = async (body: object) => {
-    const ctx = await params();
-    return as(t.boss, () => adminEdit(t.jsonRequest("PUT", body), ctx));
-  };
-
-  it.each<[string, object]>([
-    ["total", { totalPrice: 300, participants: t.shares({ olive: 100, ann: 100, bob: 100 }) }],
-    ["items", { items: [{ items: "Crab", price: 300 }], participants: t.shares({ olive: 100, ann: 100, bob: 100 }) }],
-    ["split type", { splitType: "equal" }],
-    ["amounts, the sum the same", { title: "Lunch", participants: t.shares({ olive: 550.65, ann: 328.79, bob: 219.86 }) }],
-    ["people, one left out", { title: "Lunch", participants: t.shares({ olive: 549.65, ann: 329.79 }) }],
-    ["people, one swapped", { title: "Lunch", participants: t.shares({ olive: 549.65, ann: 329.79, cara: 219.86 }) }],
-    ["name of a person", { title: "Lunch", participants: t.shares({ olive: 549.65, ann: 329.79, bob: 219.86 }).map((p) => ({ ...p, name: `${p.name}!` })) }],
-  ])("the Owner's change of the %s is refused, and the bill stays as it was", async (_name, body) => {
-    const before = await bills();
-    const res = await edit(body);
-    expect([res.status, res.body.error]).toEqual([409, FIXED]);
-    expect(await bills()).toEqual(before);
-  });
-
-  it("the Owner's change of title and note keeps the money, also when the sheet sends the people as they are", async () => {
-    const [before] = await bills();
-    const res = await edit({ title: "Lunch", description: "x", participants: t.shares({ olive: 549.65, ann: 329.79, bob: 219.86 }) });
-    expect(res.status).toBe(200);
-    const [after] = await bills();
-    expect(after).toEqual({ ...before, title: "Lunch", description: "x", __v: after.__v });
-  });
-
-  it.each<[string, (rows: Array<{ _id: unknown }>) => object]>([
-    ["amounts, the sum the same", ([o, a]) => ({ participants: [{ _id: String(o._id), amount: 550.65 }, { _id: String(a._id), amount: 328.79 }] })],
-    ["split type", () => ({ splitType: "equal" })],
-    ["items", () => ({ items: [{ items: "Crab", price: 1099.3 }] })],
-    ["total and amounts", ([o]) => ({ totalPrice: 1100.3, participants: [{ _id: String(o._id), amount: 550.65 }] })],
-  ])("the Admin's change of the %s is refused, and the bill stays as it was", async (_name, body) => {
-    const before = await bills();
-    const res = await admin(body(before[0].participants));
-    expect([res.status, res.body.error]).toEqual([409, ADMIN_FIXED]);
-    expect(await bills()).toEqual(before);
-  });
-
-  it("the Admin still changes the title and a payment status", async () => {
-    const [before] = await bills();
-    const ann = String(before.participants[1]._id);
-    expect((await admin({ title: "Lunch" })).status).toBe(200);
-    expect((await admin({ participants: [{ _id: ann, paymentStatus: "paid" }] })).status).toBe(200);
-    const [after] = (await bills()) as unknown as Stored[];
-    expect(chargesOf(plain(after))).toEqual(sentCharges(byPercent()));
-    expect(after.participants[1]).toMatchObject({ paymentStatus: "paid" });
   });
 });

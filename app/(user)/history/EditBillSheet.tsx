@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
 import MoneyInput from '@/components/MoneyInput';
+import { ChargeLines, Leader } from '@/components/ui/Receipt';
 import { Sheet } from '@/components/ui/Sheet';
 import { useFeedback } from '@/components/ui/Feedback';
 import { api, errorText } from '@/lib/client/api';
@@ -10,6 +11,8 @@ import { askBeforeDiscard, EDIT_BILL_DISCARD_QUESTION } from '@/lib/client/disca
 import { isDirty } from '@/lib/client/unsavedGuard';
 import { useUnsavedGuard } from '@/lib/client/useUnsavedGuard';
 import { paidAmountOf } from '@/lib/billStatus';
+import { hasCharges, type ShownChargeLine } from '@/lib/chargeView';
+import { fixedMoney, fixedMoneyNote } from '@/lib/fixedMoney';
 import { formatAmount, normalizeMoneyText, splitEqually, toSatang } from '@/lib/money';
 import { editedShareText, shareMoney } from '@/lib/shareMoney';
 
@@ -23,6 +26,8 @@ export type EditableBill = {
   createdBy: string | { _id: string; name?: string };
   description?: string;
   items?: Array<{ items: string; price: number }>;
+  chargeLines?: ShownChargeLine[];
+  wholeBaht?: boolean;
   participants: Array<{
     _id: string;
     kind?: string;
@@ -52,11 +57,40 @@ const moneyOf = (text: string): number | '' => (text === '' ? '' : Number(text))
 
 const sum = (values: Array<number | ''>) => values.reduce<number>((s, v) => s + toSatang(Number(v) || 0), 0) / 100;
 
+/** The money of a bill with Charge lines or rounding, to read: how the Bill total is made, and everyone's Share. */
+function SettledMoney({ bill, ownerId }: { bill: EditableBill; ownerId: string }) {
+  return (
+    <>
+      <section aria-labelledby="settled-total">
+        <h3 id="settled-total" className="font-semibold text-ink">
+          ยอดของบิล
+        </h3>
+        <div className="mt-2 space-y-1">
+          <Leader label="รวมรายการ" amount={sum((bill.items ?? []).map((it) => it.price))} />
+          <ChargeLines lines={bill.chargeLines} />
+          <Leader label="ยอดรวมของบิล" amount={bill.totalPrice} strong />
+        </div>
+      </section>
+      <section aria-labelledby="settled-shares">
+        <h3 id="settled-shares" className="font-semibold text-ink">
+          ยอดของแต่ละคน
+        </h3>
+        <div className="mt-2 space-y-1">
+          {bill.participants.map((p) => (
+            <Leader key={p._id} label={idOf(p.userId) === ownerId ? `${p.name} (คุณ)` : p.name} amount={p.amount} />
+          ))}
+        </div>
+        {bill.wholeBaht ? <p className="hint">ปัดยอดเป็นบาทเต็ม เจ้าของบิลรับส่วนต่าง</p> : null}
+      </section>
+    </>
+  );
+}
+
 /**
  * Editing a published bill, under the rules the server keeps:
  * a person with money counted keeps their place, and a new share leaves them
- * owing, or owed, the difference; a bill split by item, or one with guests,
- * changes only its title and note.
+ * owing, or owed, the difference; a bill split by item, one with guests, or
+ * one with Charge lines or whole-baht rounding changes only its title and note.
  */
 export default function EditBillSheet({
   open,
@@ -78,14 +112,15 @@ export default function EditBillSheet({
   const [total, setTotal] = useState<number | ''>('');
   const [people, setPeople] = useState<PersonRow[]>([]);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  // A new object per refusal, so the same text a second time is still a new refusal.
+  const [error, setError] = useState<{ text: string } | null>(null);
+  const refuse = (text: string) => setError({ text });
   // The bill the fields were last loaded from; null until the load effect has run for this open.
   const [loadedFrom, setLoadedFrom] = useState<EditableBill | null>(null);
 
   const ownerId = bill ? idOf(bill.createdBy) : '';
   const isEqual = bill?.splitType === 'equal';
-  const hasGuests = !!bill?.participants.some((p) => p.kind === 'guest' || p.kind === 'guest_placeholder' || idOf(p.guestId));
-  const sharesFixed = !!bill && (bill.splitType === 'personal' || hasGuests);
+  const fixed = bill ? fixedMoney(bill) : null;
 
   useEffect(() => {
     if (!open || !bill) {
@@ -108,7 +143,7 @@ export default function EditBillSheet({
           paidAmount: idOf(p.userId) === ownerId ? 0 : paidAmountOf(p),
         })),
     );
-    setError('');
+    setError(null);
   }, [open, bill, ownerId]);
 
   // Changed = the fields differ from what the open bill holds (what the effect above loads).
@@ -132,6 +167,12 @@ export default function EditBillSheet({
     return isDirty(held, now);
   }, [open, bill, loadedFrom, title, description, items, total, people]);
   useUnsavedGuard(changed);
+
+  // The save button stays in view while the body scrolls; the reason of a refusal must be in view too.
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [error]);
 
   // Esc, the backdrop, the X and Cancel all come here; saving closes through onClose directly,
   // and while it runs a close request does nothing (Cancel is disabled then too).
@@ -163,22 +204,22 @@ export default function EditBillSheet({
 
   const save = async () => {
     if (!bill || saving) return;
-    setError('');
-    if (!title.trim()) return setError('กรุณากรอกชื่อบิล');
+    setError(null);
+    if (!title.trim()) return refuse('กรุณากรอกชื่อบิล');
 
     let body: Record<string, unknown>;
-    if (sharesFixed) {
+    if (fixed) {
       body = { title: title.trim(), description: description.trim() };
     } else {
       const cleanItems = items
         .map((i) => ({ items: i.items.trim(), price: Number(i.price) || 0 }))
         .filter((i) => i.items && i.price > 0);
-      if (cleanItems.length === 0) return setError('ต้องมีรายการอย่างน้อย 1 รายการ');
-      if (!(effectiveTotal > 0)) return setError('ยอดรวมต้องมากกว่า 0');
-      if (people.some((p) => !p.userId)) return setError('เลือกผู้ร่วมบิลให้ครบทุกแถว หรือลบแถวที่ว่างออก');
-      if (people.length < 2) return setError('ต้องมีผู้ร่วมบิลอย่างน้อย 2 คน');
+      if (cleanItems.length === 0) return refuse('ต้องมีรายการอย่างน้อย 1 รายการ');
+      if (!(effectiveTotal > 0)) return refuse('ยอดรวมต้องมากกว่า 0');
+      if (people.some((p) => !p.userId)) return refuse('เลือกผู้ร่วมบิลให้ครบทุกแถว หรือลบแถวที่ว่างออก');
+      if (people.length < 2) return refuse('ต้องมีผู้ร่วมบิลอย่างน้อย 2 คน');
       if (!isEqual && difference !== 0) {
-        return setError(
+        return refuse(
           difference > 0
             ? `ยอดของแต่ละคนรวมกันยังขาดอีก ${formatAmount(difference)} บาท`
             : `ยอดของแต่ละคนรวมกันเกินยอดบิล ${formatAmount(-difference)} บาท`,
@@ -200,7 +241,7 @@ export default function EditBillSheet({
       toast.ok('บันทึกการแก้ไขแล้ว เพื่อนในบิลได้รับแจ้งแล้ว');
       onClose();
     } catch (e) {
-      setError(errorText(e));
+      refuse(errorText(e));
     } finally {
       setSaving(false);
     }
@@ -232,13 +273,13 @@ export default function EditBillSheet({
             <input id="edit-title" className="field" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
           </div>
 
-          {sharesFixed ? (
-            <p className="note note-warn">
-              {hasGuests
-                ? 'บิลนี้มี Guest จึงแก้ได้เฉพาะชื่อบิลและหมายเหตุ'
-                : 'บิลแบบตามรายการแก้ได้เฉพาะชื่อบิลและหมายเหตุ'}{' '}
-              ยอดของแต่ละคนผูกกับรายการที่เลือกตอนสร้าง ถ้ารายการหรือยอดผิด ให้ลบบิลแล้วสร้างใหม่
-            </p>
+          {fixed ? (
+            <>
+              <p className="note note-warn">
+                {fixedMoneyNote(fixed, bill.splitType)}
+              </p>
+              {hasCharges(bill) ? <SettledMoney bill={bill} ownerId={ownerId} /> : null}
+            </>
           ) : (
             <>
               <fieldset>
@@ -439,8 +480,8 @@ export default function EditBillSheet({
           </div>
 
           {error ? (
-            <p className="note note-error" role="alert">
-              {error}
+            <p ref={errorRef} className="note note-error" role="alert">
+              {error.text}
             </p>
           ) : null}
         </div>

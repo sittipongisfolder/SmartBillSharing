@@ -7,6 +7,7 @@
 // Charge lines, and nothing new is stored on its bill.
 
 import { applyEqualSplit, cleanMoney, itemsTotal } from "@/lib/billDraft";
+import { hasCharges } from "@/lib/chargeView";
 import { MAX_BILL_TOTAL, checkShares, type SplitType } from "@/lib/billParticipants";
 import {
   MAX_CHARGE_LINES,
@@ -66,11 +67,6 @@ const MALFORMED = "ข้อมูลยอดเงินของบิลไ�
 const LINES_OFF = "ยอดรวม หรือยอดของค่าใช้จ่ายและส่วนลด ไม่ตรงกับที่ระบบคำนวณ กรุณาตรวจรายการและยอดรวมแล้วลองอีกครั้ง";
 const PARTS_OFF = "รายละเอียดยอดของแต่ละคนไม่ถูกต้อง กรุณาตรวจยอดแล้วลองอีกครั้ง";
 const TOO_LARGE = "ยอดรวมสูงเกินกว่าที่ระบบรองรับ";
-
-/** True for a bill that stores Charge lines, whole-baht rounding, or both. */
-export function hasCharges(bill: { chargeLines?: unknown; wholeBaht?: unknown }): boolean {
-  return bill.wholeBaht === true || (Array.isArray(bill.chargeLines) && bill.chargeLines.length > 0);
-}
 
 function problemText(problem: ChargesProblem, lines: ChargeLineInput[]): string {
   const about = (index: number, text: string) => {

@@ -6,7 +6,9 @@ import SlipReference from "@/models/slipReference";
 import { notifyBillUpdated, notifyBillAddedYou, notifyBillClosed } from "@/lib/notify";
 import { idOf, redactForViewer } from "@/lib/billAccess";
 import { changeShare, computeBillStatus, isOwnerRow, isParticipantPaid, paidAmountOf, paidAndDue, type BillStatus } from "@/lib/billStatus";
-import { CHARGES_FIXED_TEXT, hasCharges, type StoredParts } from "@/lib/billCharges";
+import { CHARGES_FIXED_TEXT, type StoredParts } from "@/lib/billCharges";
+import { hasCharges } from "@/lib/chargeView";
+import { fixedMoney, type FixedMoney } from "@/lib/fixedMoney";
 import { BILL_CHANGED_TEXT, saveIfUnchanged } from "@/lib/billSave";
 import {
   MAX_ITEMS,
@@ -107,6 +109,13 @@ function peopleDiffer(sent: unknown, stored: ParticipantDoc[]): boolean {
     return renamed || moved;
   });
 }
+
+/** The refusal of a money change on a bill whose money is fixed. */
+const FIXED_TEXT: Record<FixedMoney, string> = {
+  guests: "บิลนี้มีผู้ร่วมบิลแบบ Guest จึงแก้ได้เฉพาะชื่อบิลและหมายเหตุ หากรายการหรือยอดผิด ให้ลบบิลแล้วสร้างใหม่",
+  charges: CHARGES_FIXED_TEXT,
+  by_item: "บิลแบบตามรายการแก้ได้เฉพาะชื่อบิลและหมายเหตุ หากรายการหรือยอดผิด ให้ลบบิลแล้วสร้างใหม่",
+};
 
 type RouteContext = { params: Promise<{ billId: string }> };
 
@@ -289,11 +298,13 @@ async function editBill(billId: string, body: UpdateBillBody, sessionUser: Sessi
   // its fields, so `{ ...p }` had no userId or paymentStatus.
   const oldParticipants = ((billDoc.participants as unknown as ParticipantDoc[]) ?? []).map((p) => toPlain(p));
 
-  const hasGuests = oldParticipants.some(
-    (p) => idOf(p.guestId) !== "" || p.kind === "guest" || p.kind === "guest_placeholder",
-  );
   const withCharges = hasCharges(billDoc);
-  const sharesFixed = hasGuests || prevSplit === "personal" || withCharges;
+  const fixed = fixedMoney({
+    splitType: prevSplit,
+    participants: oldParticipants,
+    chargeLines: billDoc.chargeLines,
+    wholeBaht: billDoc.wholeBaht,
+  });
 
   // ----- items and total -----
   const bodyItems = Array.isArray(body.items) ? body.items.slice(0, MAX_ITEMS) : null;
@@ -311,7 +322,8 @@ async function editBill(billId: string, body: UpdateBillBody, sessionUser: Sessi
         .filter((it): it is NonNullable<typeof it> => it !== null)
     : prevItems;
 
-  if (nextItems.length === 0) {
+  // On a bill with charges, taking every item off is a money change like any other: refused below.
+  if (nextItems.length === 0 && !(withCharges && bodyItems)) {
     return NextResponse.json({ error: "กรุณาเพิ่มรายการอย่างน้อย 1 รายการ" }, { status: 400 });
   }
 
@@ -325,26 +337,19 @@ async function editBill(billId: string, body: UpdateBillBody, sessionUser: Sessi
       : itemsChanged
         ? round2(nextItems.reduce((sum, it) => sum + it.price, 0))
         : prevTotal;
-  const totalChanged = toSatang(nextTotal) !== toSatang(prevTotal);
+  // Elsewhere a total of 0, or one that is not money, counts as not sent.
+  const refusedTotal = withCharges && body.totalPrice !== undefined && body.totalPrice !== null && !(givenTotal > 0);
+  const totalChanged = refusedTotal || toSatang(nextTotal) !== toSatang(prevTotal);
 
   const requestedSplit = isSplitType(body.splitType) ? body.splitType : prevSplit;
 
-  if (sharesFixed) {
+  if (fixed) {
     // Such a bill's edit writes no share, so it never starts over because of one.
     if (editedMeanwhile) return NextResponse.json({ error: BILL_CHANGED_TEXT }, { status: 409 });
 
     const peopleChanged = withCharges && peopleDiffer(body.participants, oldParticipants);
     if (itemsChanged || totalChanged || requestedSplit !== prevSplit || peopleChanged) {
-      return NextResponse.json(
-        {
-          error: hasGuests
-            ? "บิลนี้มีผู้ร่วมบิลแบบ Guest จึงแก้ได้เฉพาะชื่อบิลและหมายเหตุ หากรายการหรือยอดผิด ให้ลบบิลแล้วสร้างใหม่"
-            : withCharges
-              ? CHARGES_FIXED_TEXT
-              : "บิลแบบตามรายการแก้ได้เฉพาะชื่อบิลและหมายเหตุ หากรายการหรือยอดผิด ให้ลบบิลแล้วสร้างใหม่",
-        },
-        { status: 409 },
-      );
+      return NextResponse.json({ error: FIXED_TEXT[fixed] }, { status: 409 });
     }
 
     billDoc.title = nextTitle;
