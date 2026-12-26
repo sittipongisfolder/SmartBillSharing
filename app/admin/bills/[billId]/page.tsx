@@ -94,7 +94,7 @@ export default function AdminBillPage({ params }: { params: Promise<{ billId: st
 
   return (
     <div className="space-y-5">
-      <Link href="/admin/bills" className="text-sm font-semibold text-ink-soft underline underline-offset-4">
+      <Link href="/admin/bills" className="text-sm font-semibold text-ink-soft underline underline-offset-4 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
         บิลทั้งหมด
       </Link>
 
@@ -108,7 +108,7 @@ export default function AdminBillPage({ params }: { params: Promise<{ billId: st
             <p className="text-sm text-ink-soft">
               เจ้าของ{' '}
               {bill.owner ? (
-                <Link href={`/admin/users/${bill.owner.id}`} className="underline">
+                <Link href={`/admin/users/${bill.owner.id}`} className="underline max-sm:py-3.5">
                   {bill.owner.name}
                 </Link>
               ) : (
@@ -141,9 +141,9 @@ export default function AdminBillPage({ params }: { params: Promise<{ billId: st
                 return (
                   <li key={p._id} className="flex flex-wrap items-center gap-3 py-3">
                     <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium text-ink">
+                      <p className="truncate font-medium text-ink max-sm:leading-11">
                         {p.userId ? (
-                          <Link href={`/admin/users/${p.userId}`} className="hover:underline">
+                          <Link href={`/admin/users/${p.userId}`} className="hover:underline max-sm:py-3">
                             {p.name}
                           </Link>
                         ) : (

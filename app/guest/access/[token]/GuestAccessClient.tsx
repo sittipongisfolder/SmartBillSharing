@@ -5,18 +5,21 @@ import { useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { ClipboardDocumentIcon } from '@heroicons/react/24/outline';
 import { useFeedback } from '@/components/ui/Feedback';
+import { isZeroShare } from '@/lib/billStatus';
 
 type Props = {
   rawToken: string;
   billStage: 'draft' | 'active';
   paid: boolean;
+  /** The Guest's own share, in baht. */
+  share: number;
   inviteToken?: string;
 };
 
 /** While the bill is a draft, the page looks again this often for the owner to open it. */
 const DRAFT_REFRESH_MS = 10_000;
 
-export default function GuestAccessClient({ rawToken, billStage, paid, inviteToken }: Props) {
+export default function GuestAccessClient({ rawToken, billStage, paid, share, inviteToken }: Props) {
   const router = useRouter();
   const { toast } = useFeedback();
 
@@ -51,12 +54,14 @@ export default function GuestAccessClient({ rawToken, billStage, paid, inviteTok
           <p className="font-semibold">รอเจ้าของบิลแบ่งยอด</p>
           <p className="mt-1">ยังไม่ต้องโอน เมื่อเจ้าของบิลเปิดบิล หน้านี้จะขึ้นยอดของคุณและปุ่มจ่ายเอง</p>
         </div>
-      ) : !paid ? (
+      ) : paid ? (
+        <p className="note note-ok">คุณจ่ายบิลนี้แล้ว ไม่ต้องทำอะไรเพิ่ม</p>
+      ) : isZeroShare(share) ? (
+        <p className="note note-ok">คุณไม่มียอดที่ต้องจ่ายในบิลนี้ ไม่ต้องทำอะไรเพิ่ม</p>
+      ) : (
         <Link href={payUrl} className="btn btn-primary btn-block">
           จ่ายส่วนของฉัน
         </Link>
-      ) : (
-        <p className="note note-ok">คุณจ่ายบิลนี้แล้ว ไม่ต้องทำอะไรเพิ่ม</p>
       )}
 
       <div className="panel p-4">

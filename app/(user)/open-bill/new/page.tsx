@@ -3,13 +3,11 @@
 import { Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import CreateBillForm from '@/components/createBill/CreateBillForm';
-import type { SplitType } from '@/lib/createBill';
-
-const TYPES: SplitType[] = ['equal', 'percentage', 'personal'];
+import { SPLIT_TYPE_ORDER } from '@/lib/labels';
 
 function Inner() {
   const asked = useSearchParams().get('type');
-  const type = TYPES.find((t) => t === asked) ?? 'equal';
+  const type = SPLIT_TYPE_ORDER.find((t) => t === asked) ?? 'equal';
   return <CreateBillForm initialType={type} />;
 }
 
