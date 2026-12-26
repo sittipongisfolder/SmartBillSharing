@@ -9,7 +9,7 @@ import { BillStamp } from '@/components/ui/Receipt';
 import Pager from '@/components/admin/Pager';
 import { api, errorText } from '@/lib/client/api';
 import { formatThaiDate } from '@/lib/dates';
-import { splitTypeLabel } from '@/lib/labels';
+import { SPLIT_TYPE_ORDER, splitTypeLabel } from '@/lib/labels';
 import { formatAmount } from '@/lib/money';
 
 type Row = {
@@ -94,9 +94,11 @@ function BillsInner() {
         </label>
         <select id="bill-split" className="field sm:w-44" value={splitType} onChange={(e) => setSplitType(e.target.value)}>
           <option value="">ทุกวิธีหาร</option>
-          <option value="equal">หารเท่ากัน</option>
-          <option value="percentage">ตามสัดส่วน</option>
-          <option value="personal">ตามรายการ</option>
+          {SPLIT_TYPE_ORDER.map((type) => (
+            <option key={type} value={type}>
+              {splitTypeLabel(type)}
+            </option>
+          ))}
         </select>
       </div>
 
