@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeBillStatus } from "@/lib/billStatus";
+import { computeBillStatus, isZeroShare } from "@/lib/billStatus";
 
 const OWNER = "507f1f77bcf86cd799439011";
 const ANN = "507f1f77bcf86cd799439012";
@@ -62,5 +62,18 @@ describe("computeBillStatus", () => {
         ownerDoc,
       ),
     ).toBe("unpaid");
+  });
+});
+
+describe("isZeroShare", () => {
+  // The same satang rule that settles a share when a bill is published.
+  it.each([
+    [0, true],
+    [0.004, true],
+    [0.01, false],
+    [120, false],
+    [Number.NaN, true],
+  ])("%s baht: %s", (amount, zero) => {
+    expect(isZeroShare(amount)).toBe(zero);
   });
 });

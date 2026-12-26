@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { isZeroShare } from "@/lib/billStatus";
 import { formatAmount } from "@/lib/money";
 
 /**
@@ -102,7 +103,7 @@ export function ShareStamp({
   stage?: string;
 }) {
   if (!paid && stage === "draft") return null;
-  if (!paid && typeof amount === "number" && !(amount > 0)) return null;
+  if (!paid && typeof amount === "number" && isZeroShare(amount)) return null;
   return paid ? (
     <Stamp kind="paid" fresh={fresh}>
       จ่ายแล้ว
