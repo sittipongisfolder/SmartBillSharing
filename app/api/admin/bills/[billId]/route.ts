@@ -8,7 +8,9 @@ import { recordAudit } from "@/lib/audit";
 import { isAdminUser, requireAdmin } from "@/lib/adminAuth";
 import SlipReference from "@/models/slipReference";
 import { isObjectIdString } from "@/lib/validation";
-import { computeBillStatus, isParticipantPaid } from "@/lib/billStatus";
+import { CHARGES_FIXED_ADMIN_TEXT, hasCharges } from "@/lib/billCharges";
+import { BILL_CHANGED_TEXT, saveIfUnchanged } from "@/lib/billSave";
+import { changeShare, computeBillStatus, isOwnerRow, isParticipantPaid, markPaidByHand, markUnpaidByHand, reconcilePaid } from "@/lib/billStatus";
 import { sharesMatchTotal } from "@/lib/money";
 
 type SplitType = "equal" | "percentage" | "personal";
@@ -235,7 +237,8 @@ export async function PUT(
   }
 
   // Participants: an admin corrects a name, an amount or a payment status of
-  // the rows the bill has. The rows themselves, and everything else on them
+  // the rows the bill has. A changed amount follows the same rule as in the
+  // owner's edit. The rows themselves, and everything else on them
   // (the slip, who the row belongs to, when they paid), stay as stored:
   // writing the form's rows over them used to erase every slip on the bill.
   const stored = billDoc.participants as unknown as Array<{
@@ -243,6 +246,7 @@ export async function PUT(
     userId?: unknown;
     name: string;
     amount: number;
+    paidAmount?: number;
     paymentStatus?: string;
     paidAt?: Date;
   }>;
@@ -255,16 +259,21 @@ export async function PUT(
       if (!row) continue;
 
       if (typeof raw.name === "string" && raw.name.trim()) row.name = raw.name.trim().slice(0, 80);
+      const owners = isOwnerRow(row, billDoc.createdBy);
+      const wasPaid = isParticipantPaid(row.paymentStatus);
       if (typeof raw.amount === "number" && Number.isFinite(raw.amount) && raw.amount >= 0) {
-        if (round2(raw.amount) !== round2(row.amount)) moneyChanged = true;
-        row.amount = round2(raw.amount);
+        if (round2(raw.amount) !== round2(row.amount)) {
+          moneyChanged = true;
+          changeShare(row, round2(raw.amount), owners);
+        }
       }
+      // A status counts only when it differs from the stored one: a form that
+      // sends the old status back must not undo what the new amount decided.
       if (raw.paymentStatus === "paid" || raw.paymentStatus === "pending") {
-        if (!isParticipantPaid(row.paymentStatus) || !row.paidAt) row.paidAt = new Date();
-        row.paymentStatus = "paid";
-      } else if (raw.paymentStatus === "unpaid") {
-        row.paymentStatus = "unpaid";
-        row.paidAt = undefined;
+        if (wasPaid) reconcilePaid(row, owners);
+        else markPaidByHand(row, owners);
+      } else if (raw.paymentStatus === "unpaid" && wasPaid) {
+        markUnpaidByHand(row, owners);
       }
     }
     billDoc.markModified("participants");
@@ -273,6 +282,12 @@ export async function PUT(
   const nextTotal = typeof update.totalPrice === "number" ? update.totalPrice : Number(billDoc.totalPrice) || 0;
   if (typeof update.totalPrice === "number" && round2(update.totalPrice) !== round2(Number(billDoc.totalPrice) || 0)) {
     moneyChanged = true;
+  }
+  // The lines and the parts of a bill with Charge lines would no longer add up
+  // to its items, Shares and total.
+  const splitChanged = update.splitType !== undefined && update.splitType !== billDoc.splitType;
+  if (hasCharges(billDoc) && (moneyChanged || splitChanged || update.items !== undefined)) {
+    return NextResponse.json({ ok: false, error: CHARGES_FIXED_ADMIN_TEXT }, { status: 409 });
   }
   // Checked only when an amount or the total changes: a name or a payment
   // status can be corrected on an older bill whose shares never added up.
@@ -291,7 +306,9 @@ export async function PUT(
   delete update.billStatus;
   billDoc.set(update);
   billDoc.billStatus = computeBillStatus(stored, billDoc.createdBy);
-  await billDoc.save();
+  if (!(await saveIfUnchanged(billDoc))) {
+    return NextResponse.json({ ok: false, error: BILL_CHANGED_TEXT }, { status: 409 });
+  }
 
   await recordAudit({
     actor: { kind: "user", id: admin.id, email: admin.email },

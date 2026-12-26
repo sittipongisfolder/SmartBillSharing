@@ -9,7 +9,9 @@ import { api, errorText } from '@/lib/client/api';
 import { askBeforeDiscard, EDIT_BILL_DISCARD_QUESTION } from '@/lib/client/discardChanges';
 import { isDirty } from '@/lib/client/unsavedGuard';
 import { useUnsavedGuard } from '@/lib/client/useUnsavedGuard';
+import { paidAmountOf } from '@/lib/billStatus';
 import { formatAmount, normalizeMoneyText, splitEqually, toSatang } from '@/lib/money';
+import { editedShareText, shareMoney } from '@/lib/shareMoney';
 
 type IdRef = string | { _id: string } | undefined;
 
@@ -28,6 +30,7 @@ export type EditableBill = {
     guestId?: IdRef;
     name: string;
     amount: number;
+    paidAmount?: number;
     paymentStatus?: string;
   }>;
 };
@@ -35,7 +38,7 @@ export type EditableBill = {
 type Person = { _id: string; name: string; email: string };
 
 type ItemRow = { key: string; items: string; price: number | '' };
-type PersonRow = { key: string; userId: string; name: string; amount: number | ''; paid: boolean };
+type PersonRow = { key: string; userId: string; name: string; amount: number | ''; /** Counted as received so far; 0 on the owner's own row. */ paidAmount: number };
 
 const idOf = (v: unknown): string =>
   !v ? '' : typeof v === 'string' ? v : typeof v === 'object' && '_id' in (v as object) ? String((v as { _id: unknown })._id) : '';
@@ -51,8 +54,9 @@ const sum = (values: Array<number | ''>) => values.reduce<number>((s, v) => s + 
 
 /**
  * Editing a published bill, under the rules the server keeps:
- * a person who has paid keeps their amount and their place; a bill split by
- * item, or one with guests, changes only its title and note.
+ * a person with money counted keeps their place, and a new share leaves them
+ * owing, or owed, the difference; a bill split by item, or one with guests,
+ * changes only its title and note.
  */
 export default function EditBillSheet({
   open,
@@ -101,7 +105,7 @@ export default function EditBillSheet({
           userId: idOf(p.userId),
           name: p.name,
           amount: Number(p.amount),
-          paid: idOf(p.userId) !== ownerId && (p.paymentStatus === 'paid' || p.paymentStatus === 'pending') && Number(p.amount) > 0,
+          paidAmount: idOf(p.userId) === ownerId ? 0 : paidAmountOf(p),
         })),
     );
     setError('');
@@ -155,10 +159,6 @@ export default function EditBillSheet({
   const sharesSum = shownAmounts.reduce((s, v) => s + toSatang(v), 0) / 100;
   const difference = Math.round((effectiveTotal - sharesSum) * 100) / 100;
 
-  // On an equal split a paid person's share would move with the head count.
-  const equalSplitMovesPaid =
-    isEqual && people.some((p, i) => p.paid && toSatang(shownAmounts[i]) !== toSatang(Number(p.amount) || 0));
-
   const available = users.filter((u) => !people.some((p) => p.userId === u._id));
 
   const save = async () => {
@@ -183,9 +183,6 @@ export default function EditBillSheet({
             ? `ยอดของแต่ละคนรวมกันยังขาดอีก ${formatAmount(difference)} บาท`
             : `ยอดของแต่ละคนรวมกันเกินยอดบิล ${formatAmount(-difference)} บาท`,
         );
-      }
-      if (equalSplitMovesPaid) {
-        return setError('มีคนจ่ายแล้ว การหารเท่ากันใหม่จะเปลี่ยนยอดของเขา เปลี่ยนเฉพาะชื่อบิลหรือหมายเหตุ หรือสร้างบิลใหม่');
       }
       body = {
         title: title.trim(),
@@ -324,7 +321,8 @@ export default function EditBillSheet({
                 <ul className="mt-2 divide-y divide-line-soft">
                   {people.map((p, idx) => {
                     const isOwnerRow = p.userId === ownerId;
-                    const locked = p.paid || isOwnerRow;
+                    // Their money would vanish from the bill with them.
+                    const locked = p.paidAmount > 0 || isOwnerRow;
                     return (
                       <li key={p.key} className="flex flex-wrap items-center gap-2 py-2">
                         {p.userId ? (
@@ -333,7 +331,9 @@ export default function EditBillSheet({
                               {p.name}
                               {isOwnerRow ? <span className="text-ink-soft"> (คุณ)</span> : null}
                             </span>
-                            {p.paid ? <span className="text-xs font-semibold text-paid">จ่ายแล้ว ยอดนี้แก้ไม่ได้</span> : null}
+                            {p.paidAmount > 0 ? (
+                              <span className="text-xs font-semibold text-paid">จ่ายแล้ว {formatAmount(p.paidAmount)}</span>
+                            ) : null}
                           </span>
                         ) : (
                           <span className="min-w-0 flex-1">
@@ -371,7 +371,7 @@ export default function EditBillSheet({
                               id={`amount-${p.key}`}
                               className="field amount w-28 text-right"
                               value={p.amount}
-                              disabled={p.paid}
+                              aria-describedby={p.paidAmount > 0 ? `change-${p.key}` : undefined}
                               normalize={normalizeMoney}
                               onChange={(e) => {
                                 const amount = moneyOf(normalizeMoney(e.target.value));
@@ -390,6 +390,12 @@ export default function EditBillSheet({
                         >
                           <TrashIcon className="h-5 w-5" aria-hidden="true" />
                         </button>
+
+                        {p.paidAmount > 0 ? (
+                          <p id={`change-${p.key}`} className="basis-full pr-13 text-right text-sm font-medium text-ink" aria-live="polite">
+                            {editedShareText(shareMoney({ amount: shownAmounts[idx], paidAmount: p.paidAmount }))}
+                          </p>
+                        ) : null}
                       </li>
                     );
                   })}
@@ -398,7 +404,7 @@ export default function EditBillSheet({
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm mt-1"
-                    onClick={() => setPeople((prev) => [...prev, { key: nextKey(), userId: '', name: '', amount: '', paid: false }])}
+                    onClick={() => setPeople((prev) => [...prev, { key: nextKey(), userId: '', name: '', amount: '', paidAmount: 0 }])}
                   >
                     <PlusIcon className="h-5 w-5" aria-hidden="true" />
                     เพิ่มคน
