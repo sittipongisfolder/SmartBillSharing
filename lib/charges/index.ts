@@ -4,7 +4,7 @@
 // live here only. Everything runs in whole satang through lib/money.ts, whose
 // splitters take no negative amount: a discount is split as a positive amount
 // and its sign is put back after.
-import { hasValue, percentShares } from "@/lib/createBill/shares";
+import { hasValue, percentShares } from "@/lib/createBill/percentShares";
 import { MAX_AMOUNT, type PercentEntry, type SplitType } from "@/lib/createBill/types";
 import {
   absSatang,
@@ -51,6 +51,11 @@ const KINDS = new Map<ChargeInputKind, { units: ChargeUnit[]; rule: SplitRule }>
   ["food_discount", { units: ["percent", "baht"], rule: "in_proportion" }],
   ["fee_discount", { units: ["baht"], rule: "equally" }],
 ]);
+
+/** The Split rule of a line on a by-item bill until the Owner switches it. */
+export function defaultRule(kind: ChargeKind): SplitRule {
+  return kind === "adjustment" ? "in_proportion" : (KINDS.get(kind)?.rule ?? "in_proportion");
+}
 
 const RULES: SplitRule[] = ["in_proportion", "equally"];
 const SPLIT_TYPES: SplitType[] = ["equal", "percentage", "personal"];
@@ -163,7 +168,7 @@ function workOutLines(input: ChargesInput): { itemsTotal: number; billTotal: num
     name: line.name,
     value: typedValue(line.value),
     unit: line.unit,
-    rule: line.rule ?? KINDS.get(line.kind)?.rule ?? "in_proportion",
+    rule: line.rule ?? defaultRule(line.kind),
     signed: 0,
   }));
   const amountOf = (line: Line, base: number) =>
@@ -196,7 +201,7 @@ function workOutLines(input: ChargesInput): { itemsTotal: number; billTotal: num
       name: ADJUSTMENT_NAME,
       value: fromSatang(signed),
       unit: "baht",
-      rule: input.adjustmentRule ?? "in_proportion",
+      rule: input.adjustmentRule ?? defaultRule("adjustment"),
       signed,
     });
   }

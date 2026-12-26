@@ -9,10 +9,12 @@ import {
   cleanItems,
   mergeParticipants,
   otherUserIds,
+  receiptPhoto,
   resolveItems,
 } from "@/lib/billDraft";
 import { addableUserIds,
   NOT_ADDABLE_TEXT, isSplitType } from "@/lib/billParticipants";
+import { defaultDraftTitle } from "@/lib/createBill/draft";
 import { settleBillMoney } from "@/lib/billCharges";
 import { isObjectIdString } from "@/lib/validation";
 import { recordAudit } from "@/lib/audit";
@@ -26,6 +28,8 @@ type CreateDraftBillBody = {
   totalPrice?: unknown;
   chargeLines?: unknown;
   wholeBaht?: unknown;
+  receiptImageUrl?: unknown;
+  receiptImagePublicId?: unknown;
 };
 
 // A draft holds a bill while its owner is still filling it in, so guests can
@@ -85,7 +89,7 @@ export async function POST(req: NextRequest) {
     const now = new Date();
 
     const draftBill = await Bill.create({
-      title: clampName(body.title) || `บิลฉบับร่าง ${now.toLocaleDateString("th-TH")}`,
+      title: clampName(body.title) || defaultDraftTitle(now),
       items: resolveItems(items, participants),
       totalPrice,
       splitType: body.splitType,
@@ -93,6 +97,7 @@ export async function POST(req: NextRequest) {
       wholeBaht: money.wholeBaht,
       participants,
       description: String(body.description ?? "").trim().slice(0, 500),
+      ...receiptPhoto(body),
       createdBy: ownerId,
       createdAt: now,
       stage: "draft",

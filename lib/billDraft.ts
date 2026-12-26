@@ -7,7 +7,7 @@ import { idOf } from "@/lib/billAccess";
 import { isParticipantPaid } from "@/lib/billStatus";
 import { MAX_ITEMS, MAX_PARTICIPANTS } from "@/lib/billParticipants";
 import { splitEqually, toSatang } from "@/lib/money";
-import { isObjectIdString } from "@/lib/validation";
+import { isObjectIdString, ownCloudinaryUrl } from "@/lib/validation";
 
 export type ParticipantKind = "user" | "guest_placeholder" | "guest";
 export type ItemSplitMode = "equal" | "single" | "shared";
@@ -92,7 +92,28 @@ export function cleanMoney(value: unknown): number {
   return round2(n);
 }
 
+/**
+ * The receipt photo a page sends, as a bill's fields to set: empty when it sent
+ * none, or an address that is not in our own store, so the stored photo stays.
+ */
+export function receiptPhoto(body: { receiptImageUrl?: unknown; receiptImagePublicId?: unknown }) {
+  const receiptImageUrl = ownCloudinaryUrl(body.receiptImageUrl);
+  if (!receiptImageUrl) return {};
+  const id = body.receiptImagePublicId;
+  return { receiptImageUrl, receiptImagePublicId: typeof id === "string" ? id.slice(0, 200) : undefined };
+}
+
 export const clampName = (value: unknown) => String(value ?? "").trim().slice(0, 80);
+
+/**
+ * An item's name. By item the create form puts the people before it ("[Ann] Rice"):
+ * that tag is not counted, or a dish shared by people with long names loses its own.
+ */
+function clampItemName(value: unknown): string {
+  const text = String(value ?? "").trim();
+  const tag = /^\[.{0,300}?\] /.exec(text)?.[0] ?? "";
+  return tag + clampName(text.slice(tag.length));
+}
 
 /** An item row's quantity (a whole number, at least 1) and unit price, as the create form sends them. */
 export function cleanQtyAndUnitPrice(it: Pick<DraftItemBody, "qty" | "unit_price"> | undefined) {
@@ -104,7 +125,7 @@ export function cleanItems(body: unknown): CleanItem[] {
   const out: CleanItem[] = [];
 
   for (const it of rows) {
-    const name = clampName(it?.items);
+    const name = clampItemName(it?.items);
     if (!name) continue;
 
     const { qty, unitPrice } = cleanQtyAndUnitPrice(it);

@@ -10,12 +10,14 @@ import {
   mergeParticipants,
   otherUserIds,
   notYetOnBill,
+  receiptPhoto,
   resolveItems,
   type StoredParticipant,
 } from "@/lib/billDraft";
 import { idOf } from "@/lib/billAccess";
 import { addableUserIds,
   NOT_ADDABLE_TEXT, isSplitType, type SplitType } from "@/lib/billParticipants";
+import { defaultDraftTitle } from "@/lib/createBill/draft";
 import { settleBillMoney } from "@/lib/billCharges";
 import { isObjectIdString } from "@/lib/validation";
 
@@ -28,6 +30,8 @@ type UpdateDraftBillBody = {
   totalPrice?: unknown;
   chargeLines?: unknown;
   wholeBaht?: unknown;
+  receiptImageUrl?: unknown;
+  receiptImagePublicId?: unknown;
 };
 
 type RouteContext = { params: Promise<{ billId: string }> };
@@ -115,7 +119,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const { participants, totalPrice } = money;
 
     draftBill.set({
-      title: clampName(body.title) || clampName(draftBill.title) || "บิลฉบับร่าง",
+      title: clampName(body.title) || clampName(draftBill.title) || defaultDraftTitle(),
       description: String(body.description ?? "").trim().slice(0, 500),
       items: resolveItems(items, participants),
       totalPrice,
@@ -123,6 +127,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       // Undefined takes the stored ones away: the body is the whole draft.
       chargeLines: money.chargeLines,
       wholeBaht: money.wholeBaht,
+      ...receiptPhoto(body),
       participants,
       // Nobody owes anything until the bill is opened.
       billStatus: "unpaid",

@@ -81,10 +81,10 @@ describe("by-item payload equals today's items[] shape (the former by-item page)
     expect(body.totalPrice).toBe(599.5);
     expect(body.description).toBe("ร้านส้มตำ");
     expect(body.participants).toEqual([
-      { kind: "user", userId: "u-ploy", name: "พลอย", amount: 184.25 },
-      { kind: "user", userId: "u-nok", name: "นก", amount: 236.5 },
-      { kind: "guest_placeholder", name: "มิ้นท์", amount: 60.5 },
-      { kind: "guest", guestId: "g-beam", name: "บีม", amount: 118.25 },
+      { kind: "user", userId: "u-ploy", name: "พลอย", amount: 184.25, parts: { items: 167.5, lines: [16.75] } },
+      { kind: "user", userId: "u-nok", name: "นก", amount: 236.5, parts: { items: 215, lines: [21.5] } },
+      { kind: "guest_placeholder", name: "มิ้นท์", amount: 60.5, parts: { items: 55, lines: [5.5] } },
+      { kind: "guest", guestId: "g-beam", name: "บีม", amount: 118.25, parts: { items: 107.5, lines: [10.75] } },
     ]);
   });
 
@@ -211,7 +211,7 @@ describe("publish and draft bodies", () => {
   it("publish repeats the people as participant and participants, with the receipt", () => {
     const body = wire(buildPublishBody(input));
     expect(body.participant).toEqual(body.participants);
-    expect(body.participants[0]).toEqual({ participantId: "p1", kind: "user", userId: "u-ploy", name: "พลอย", amount: 50 });
+    expect(body.participants[0]).toEqual({ participantId: "p1", kind: "user", userId: "u-ploy", name: "พลอย", amount: 50, parts: { items: 299.75, lines: [-249.75] } });
     expect(body.receiptImageUrl).toBe("https://img/r.jpg");
     expect(body.receiptImagePublicId).toBe("r1");
     expect(body.title).toBe("Lunch");

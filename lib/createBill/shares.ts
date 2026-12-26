@@ -1,27 +1,20 @@
 // Who pays how much, for the three ways of splitting. Every money rule, the
 // percent figures included, comes from lib/money.ts.
-import {
-  absSatang,
-  addSatang,
-  allocateByWeights,
-  clampPercent,
-  fromSatang,
-  parseMoney,
-  percentOfSatang,
-  splitByItems,
-  splitEqually,
-  subtractSatang,
-  toSatang,
-} from "@/lib/money";
+import type { ChargeLine, ChargesProblem } from "@/lib/charges";
+import { addSatang, fromSatang, splitByItems, splitEqually, toSatang } from "@/lib/money";
+import { chargesOf } from "./charges";
 import { isSelectableParticipant } from "./draftRows";
+import { percentShares } from "./percentShares";
 import { lineTotal, resolveTotal, type TotalResult } from "./total";
-import type { BillInput, ItemRow, Participant, PercentEntry } from "./types";
+import type { BillInput, ItemRow, Participant } from "./types";
 
 export type ShareRow = {
   participant: Participant;
   amount: number;
   /** Percentage split only: the row's share of the total, to two decimals. */
   percent?: number;
+  /** What the Share is made of, one signed amount per entry of `Computed.lines`; missing while the split has a problem. */
+  parts?: { items: number; lines: number[] };
 };
 
 export type Computed = {
@@ -34,81 +27,15 @@ export type Computed = {
   percentGap: number;
   /** Percentage split: some person has no percent or amount while others do. */
   percentMissing: boolean;
+  /** The Charge lines with their amounts as the calculation gives them, the adjustment last. A card with no value yet has none. */
+  lines: ChargeLine[];
+  /** What each card adds to the Bill total, by its id: a discount is negative. */
+  lineAmounts: Record<string, number>;
+  /** Whether the bill has any line, an adjustment alone included, and is sent with them. Any other bill is sent as before Charge lines. */
+  charged: boolean;
+  /** Why the lines leave no bill that can be opened. */
+  chargeProblem: ChargesProblem | null;
 };
-
-type PercentRowInput = { key: string } & PercentEntry;
-
-/** True when the person typed something above zero in the field of the row's own mode. */
-export function hasValue(entry: PercentEntry | undefined): boolean {
-  if (!entry) return false;
-  // Only the field of the row's own mode counts: the other one may be stale.
-  return entry.mode === "amount"
-    ? typeof entry.amount === "number" && entry.amount > 0
-    : typeof entry.percent === "number" && entry.percent > 0;
-}
-
-function isMissing(entry: PercentEntry | undefined): boolean {
-  if (!entry) return true;
-  if (entry.mode === "amount") return !(typeof entry.amount === "number" && entry.amount > 0);
-  return !(typeof entry.percent === "number" && Number.isFinite(entry.percent));
-}
-
-/**
- * Percent rows against a total. A row typed as a percent takes that part of the
- * total, a row typed in baht keeps its amount. With nobody typing anything the
- * split is equal. A gap of up to one satang per percent row (what rounding the
- * percentages leaves) goes onto the last percent row; a bigger one is returned
- * as `gap` for the person to fix, and no one else's share is changed.
- */
-export function percentShares(
-  total: number,
-  entries: PercentRowInput[],
-): { rows: Array<{ key: string; amount: number; percent: number }>; gap: number; missing: boolean } {
-  const totalSatang = toSatang(total);
-  if (entries.length === 0) return { rows: [], gap: 0, missing: false };
-
-  if (!entries.some((entry) => hasValue(entry))) {
-    const equal = splitEqually(total, entries.length);
-    return {
-      rows: entries.map((entry, index) => ({
-        key: entry.key,
-        amount: equal[index],
-        percent: percentOfSatang(toSatang(equal[index]), totalSatang),
-      })),
-      gap: 0,
-      missing: false,
-    };
-  }
-
-  const missing = entries.some((entry) => isMissing(entry));
-  const satang = entries.map((entry) => {
-    if (isMissing(entry)) return 0;
-    if (entry.mode === "amount") return toSatang(Number(entry.amount));
-    const percent = clampPercent(parseMoney(entry.percent));
-    return toSatang(allocateByWeights(total, [percent, 100 - percent])[0]);
-  });
-
-  let gap = subtractSatang(totalSatang, addSatang(...satang));
-  const percentRows = entries.filter((entry) => entry.mode !== "amount").length;
-  if (!missing && gap !== 0 && absSatang(gap) <= percentRows) {
-    for (let i = entries.length - 1; i >= 0; i--) {
-      if (entries[i].mode === "amount" || addSatang(satang[i], gap) < 0) continue;
-      satang[i] = addSatang(satang[i], gap);
-      gap = 0;
-      break;
-    }
-  }
-
-  return {
-    rows: entries.map((entry, index) => ({
-      key: entry.key,
-      amount: fromSatang(satang[index]),
-      percent: percentOfSatang(satang[index], totalSatang),
-    })),
-    gap: fromSatang(gap),
-    missing,
-  };
-}
 
 /** The people an item is really on: its picks that are still on the bill, once each. */
 export function pickedIds(row: ItemRow, keys: string[]): string[] {
@@ -151,14 +78,14 @@ function itemShares(args: {
   return { shares, unassigned: { count, amount: fromSatang(amountSatang) } };
 }
 
-/** Everything the screen and the payload need from the form's state. */
-export function computeBill(input: BillInput): Computed {
-  const people = input.participants.filter(isSelectableParticipant);
-  const total = resolveTotal(input.items, input.typedTotal);
+type Split = Pick<Computed, "rows" | "unassigned" | "percentGap" | "percentMissing">;
+
+/** The Bill total over the people, without looking at the lines: the Shares of a bill that has none. */
+function splitTotal(input: BillInput, people: Participant[], total: TotalResult): Split {
   const noUnassigned = { count: 0, amount: 0 };
 
   if (people.length === 0) {
-    return { total, rows: [], unassigned: noUnassigned, percentGap: 0, percentMissing: false };
+    return { rows: [], unassigned: noUnassigned, percentGap: 0, percentMissing: false };
   }
 
   if (input.splitType === "percentage") {
@@ -170,7 +97,6 @@ export function computeBill(input: BillInput): Computed {
       })),
     );
     return {
-      total,
       rows: people.map((participant, index) => ({
         participant,
         amount: result.rows[index].amount,
@@ -187,7 +113,6 @@ export function computeBill(input: BillInput): Computed {
     const ownerKey = input.ownerKey && keys.includes(input.ownerKey) ? input.ownerKey : keys[0];
     const { shares, unassigned } = itemShares({ total: total.total, items: input.items, keys, ownerKey });
     return {
-      total,
       rows: people.map((participant) => ({ participant, amount: shares[participant.localId] ?? 0 })),
       unassigned,
       percentGap: 0,
@@ -197,10 +122,30 @@ export function computeBill(input: BillInput): Computed {
 
   const equal = splitEqually(total.total, people.length);
   return {
-    total,
     rows: people.map((participant, index) => ({ participant, amount: equal[index] })),
     unassigned: noUnassigned,
     percentGap: 0,
     percentMissing: false,
   };
+}
+
+/** Everything the screen and the payload need from the form's state. */
+export function computeBill(input: BillInput): Computed {
+  const people = input.participants.filter(isSelectableParticipant);
+  const { result, charged, lines, lineAmounts, total: withLines, problem } = chargesOf(input, people);
+  const total = charged && withLines ? withLines : resolveTotal(input.items, input.typedTotal);
+  const split = splitTotal(input, people, total);
+  const shown = { total, lines, lineAmounts, charged, chargeProblem: problem };
+
+  if (!result.ok) {
+    // A percent bill shows what each typed percent comes to; otherwise no Share can be told.
+    const unknown = charged && input.splitType !== "percentage";
+    return { ...shown, ...split, rows: unknown ? split.rows.map((row) => ({ ...row, amount: 0 })) : split.rows };
+  }
+  if (!charged) return { ...shown, ...split };
+  const rows = split.rows.map((row, index): ShareRow => {
+    const { items, lines: parts, share } = result.participants[index];
+    return { ...row, amount: share, parts: { items, lines: parts } };
+  });
+  return { ...shown, ...split, rows };
 }

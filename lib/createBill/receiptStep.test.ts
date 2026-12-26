@@ -7,6 +7,14 @@ function run(start: ReceiptStep, ...actions: StepAction[]): ReceiptStep {
 
 const scan = (fileName = "receipt-0412.jpg"): StepAction => ({ type: "pick", fileName, mode: "scan" });
 
+describe("the photo of a reopened draft (#89)", () => {
+  it("is a kept photo, which a newer one that is not used does not push out", () => {
+    const restored = run(initialReceiptStep, { type: "restored", fileName: "รูปใบเสร็จ" });
+    expect(restored.card).toEqual({ phase: "done", fileName: "รูปใบเสร็จ", outcome: { kind: "kept" }, photo: "saved" });
+    expect(run(restored, scan(), { type: "rejected" }).card).toEqual(restored.card);
+  });
+});
+
 describe("the receipt card's four states", () => {
   it("starts empty", () => {
     expect(initialReceiptStep.card.phase).toBe("empty");

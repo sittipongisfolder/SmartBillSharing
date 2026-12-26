@@ -5,10 +5,12 @@ import { attachUnsavedGuard, type Guard } from "@/lib/client/unsavedGuard";
 
 /**
  * Asks before the page is left while `dirty` is true (see unsavedGuard.ts).
- * Returns `leave(url)`: a save that navigates away on purpose calls it instead
- * of `location.assign`, so nothing asks and no spare history entry is left.
+ * `leave(url)`: a save that navigates away on purpose calls it instead of
+ * `location.assign`, so nothing asks and no spare history entry is left.
+ * `setParam(name, value)`: writes one query parameter of this page's address
+ * ("" takes it out), instead of `history.replaceState`.
  */
-export function useUnsavedGuard(dirty: boolean): (url: string) => void {
+export function useUnsavedGuard(dirty: boolean): { leave: (url: string) => void; setParam: (name: string, value: string) => void } {
   const dirtyRef = useRef(dirty);
   const guardRef = useRef<Guard | null>(null);
   dirtyRef.current = dirty;
@@ -36,8 +38,15 @@ export function useUnsavedGuard(dirty: boolean): (url: string) => void {
     guardRef.current?.sync(); // dirty adds the spare history entry, clean takes it away
   }, [dirty]);
 
-  return useCallback((url: string) => {
+  const leave = useCallback((url: string) => {
     if (guardRef.current) guardRef.current.leave(url);
     else window.location.assign(url);
   }, []);
+  const setParam = useCallback((name: string, value: string) => {
+    const url = new URL(window.location.href);
+    if (value) url.searchParams.set(name, value);
+    else url.searchParams.delete(name);
+    if (url.href !== window.location.href) guardRef.current?.changeAddress(url.href);
+  }, []);
+  return { leave, setParam };
 }

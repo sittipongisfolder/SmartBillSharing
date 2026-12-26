@@ -9,6 +9,18 @@ export const DRAFT_LIFETIME_HOURS = 24;
 
 export const DRAFT_EXPIRY_LINE = `บันทึกเป็นฉบับร่างแล้ว หมดอายุใน ${DRAFT_LIFETIME_HOURS} ชั่วโมง`;
 
+const DEFAULT_TITLE = "บิลฉบับร่าง";
+
+/** What the server calls a draft the Owner gave no title: a draft must have one. */
+export function defaultDraftTitle(saved?: Date): string {
+  return saved ? `${DEFAULT_TITLE} ${saved.toLocaleDateString("th-TH")}` : DEFAULT_TITLE;
+}
+
+/** Whether a stored title is that default, so the form shows none. */
+export function isDefaultDraftTitle(title: string): boolean {
+  return title.startsWith(DEFAULT_TITLE) && /^( \d{1,2}\/\d{1,2}\/\d{4})?$/.test(title.slice(DEFAULT_TITLE.length));
+}
+
 const isGuestLike = (p: Participant) => p.kind === "guest" || p.kind === "guest_placeholder";
 
 /** "Guest N": one more than the highest "Guest N" on the list, so a number still on the list is never reused. */

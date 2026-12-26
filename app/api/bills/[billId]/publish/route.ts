@@ -8,6 +8,7 @@ import {
   mergeParticipants,
   otherUserIds,
   notYetOnBill,
+  receiptPhoto,
   resolveItems,
   settleStatuses,
   type StoredParticipant,
@@ -17,7 +18,7 @@ import { settleBillMoney } from "@/lib/billCharges";
 import { computeBillStatus } from "@/lib/billStatus";
 import { addableUserIds,
   NOT_ADDABLE_TEXT, isSplitType, type SplitType } from "@/lib/billParticipants";
-import { isObjectIdString, ownCloudinaryUrl } from "@/lib/validation";
+import { isObjectIdString } from "@/lib/validation";
 import { notifyBillAddedYou, notifyBillCreatedOwner } from "@/lib/notify";
 import { recordAudit } from "@/lib/audit";
 
@@ -151,8 +152,6 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const unpaidAgain = money.participants.map((p) => ({ ...p, paymentStatus: "unpaid" as const, paidAt: undefined }));
     const participants = settleStatuses(unpaidAgain, ownerId);
 
-    const receiptImageUrl = ownCloudinaryUrl(body.receiptImageUrl);
-
     draftBill.set({
       title,
       description: String(body.description ?? "").trim().slice(0, 500),
@@ -166,10 +165,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       stage: "active",
       publishedAt: new Date(),
       billStatus: computeBillStatus(participants, ownerId),
-      ...(receiptImageUrl ? { receiptImageUrl } : {}),
-      ...(receiptImageUrl && typeof body.receiptImagePublicId === "string"
-        ? { receiptImagePublicId: body.receiptImagePublicId.slice(0, 200) }
-        : {}),
+      ...receiptPhoto(body),
     });
 
     draftBill.set("draftExpiresAt", undefined);
