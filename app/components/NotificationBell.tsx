@@ -150,7 +150,7 @@ export default function NotificationBell() {
                 role="tab"
                 aria-selected={filter === key}
                 onClick={() => setFilter(key)}
-                className={`min-h-9 rounded-md px-3 text-sm font-semibold ${
+                className={`min-h-11 rounded-md px-3 text-sm font-semibold sm:min-h-9 ${
                   filter === key ? 'bg-paper text-ink shadow-sm' : 'text-ink-soft'
                 }`}
               >
