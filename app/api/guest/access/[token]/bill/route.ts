@@ -5,7 +5,7 @@ import { connectMongoDB } from '@/lib/mongodb';
 import Bill from '@/models/bill';
 import GuestAccessLink from '@/models/guestAccessLink';
 import User from '@/models/user';
-import { computeBillStatus } from '@/lib/billStatus';
+import { computeBillStatus, isOwnerRow, paidAndDue } from '@/lib/billStatus';
 import { hashToken } from '@/lib/tokens';
 
 export const runtime = 'nodejs';
@@ -40,6 +40,7 @@ type BillParticipant = {
   guestId?: ObjectIdLike;
   name: string;
   amount: number;
+  paidAmount?: number;
   paymentStatus?: PaymentStatus;
   slipInfo?: SlipInfo;
 };
@@ -204,6 +205,7 @@ export async function GET(
           name: participant.name,
           amount: Number(participant.amount ?? 0),
           paymentStatus: participant.paymentStatus ?? 'unpaid',
+          ...paidAndDue(participant, isOwnerRow(participant, bill.createdBy)),
           // A guest sees only their own slip, as a registered participant does.
           slipInfo: index === participantIndex ? participant.slipInfo ?? null : null,
           canUploadSlip: index === participantIndex && participant.paymentStatus !== 'paid',
@@ -215,6 +217,7 @@ export async function GET(
         name: me.name,
         amount: Number(me.amount ?? 0),
         paymentStatus: me.paymentStatus ?? 'unpaid',
+        ...paidAndDue(me, false),
         slipInfo: me.slipInfo ?? null,
       },
 
@@ -225,6 +228,7 @@ export async function GET(
         name: me.name,
         amount: Number(me.amount ?? 0),
         paymentStatus: me.paymentStatus ?? 'unpaid',
+        ...paidAndDue(me, false),
         slipInfo: me.slipInfo ?? null,
       },
 

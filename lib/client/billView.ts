@@ -2,6 +2,8 @@
 // viewer owes on it, who has not paid yet.
 
 import { isParticipantPaid } from "@/lib/billStatus";
+import { addSatang, fromSatang, toSatang } from "@/lib/money";
+import { shareMoney } from "@/lib/shareMoney";
 
 export type ApiParticipant = {
   _id?: string;
@@ -10,6 +12,8 @@ export type ApiParticipant = {
   guestId?: string | null;
   name?: string;
   amount?: number;
+  /** Missing on a row stored before it existed: read it through shareMoney. */
+  paidAmount?: number;
   paymentStatus?: string;
   paidAt?: string | null;
 };
@@ -53,6 +57,8 @@ export type BillForViewer = {
   isOwner: boolean;
   /** The viewer's own row, when they are on the bill. */
   mine?: ApiParticipant;
+  /** What the viewer still owes; 0 on their own bill. */
+  myDue: number;
   /** Everyone but the owner who has not paid. */
   unpaid: ApiParticipant[];
   /** What those people still owe the owner. */
@@ -64,6 +70,8 @@ export function viewBill(bill: ApiBill, viewerId: string): BillForViewer {
   const rows = bill.participants ?? [];
   const mine = rows.find((p) => refId(p.userId) === viewerId);
   const unpaid = rows.filter((p) => refId(p.userId) !== owner && !isPaid(p));
-  const owedToOwner = unpaid.reduce((sum, p) => sum + Math.round((Number(p.amount) || 0) * 100), 0) / 100;
-  return { bill, isOwner: owner === viewerId, mine, unpaid, owedToOwner };
+  const owedToOwner = fromSatang(addSatang(...unpaid.map((p) => toSatang(shareMoney(p).due))));
+  const isOwner = owner === viewerId;
+  const myDue = mine && !isOwner ? shareMoney(mine).due : 0;
+  return { bill, isOwner, mine, myDue, unpaid, owedToOwner };
 }
