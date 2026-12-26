@@ -6,9 +6,10 @@ import { useSession } from 'next-auth/react';
 import { useSearchParams } from 'next/navigation';
 import { ArrowDownTrayIcon, CameraIcon, ClipboardDocumentIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { Spinner } from '@/components/ui/Bits';
-import { Leader, Receipt, ShareStamp } from '@/components/ui/Receipt';
+import { Leader, Receipt, ShareBreakdown, ShareStamp } from '@/components/ui/Receipt';
 import { useFeedback } from '@/components/ui/Feedback';
 import { isParticipantPaid } from '@/lib/billStatus';
+import type { OwnShare, ShownChargeLine } from '@/lib/chargeView';
 import { addSatang, formatAmount, fromSatang, normalizeMoneyText, toSatang } from '@/lib/money';
 import { shareMoney } from '@/lib/shareMoney';
 import { shrinkImage } from '@/lib/client/shrinkImage';
@@ -26,6 +27,8 @@ type Participant = {
   userId?: string | { _id: string };
   name?: string;
   amount?: number;
+  /** Read from the reader's own row only. The answer to the bill's Owner holds everyone's. */
+  parts?: OwnShare['parts'];
   paidAmount?: number;
   paymentStatus?: string;
 };
@@ -36,6 +39,7 @@ type BillDoc = {
   stage?: string;
   createdBy: Owner | string;
   participants: Participant[];
+  chargeLines?: ShownChargeLine[];
 };
 
 type SlipResult =
@@ -55,6 +59,7 @@ type PayBill = {
   viewerName: string;
   notOnBill: boolean;
   mine: Participant;
+  chargeLines?: ShownChargeLine[];
 };
 
 const NOTHING_LOADED: PayBill = { title: '', isDraft: false, owner: null, viewerName: '', notOnBill: false, mine: {} };
@@ -184,6 +189,7 @@ export default function PaySlipClient({
         viewerName: json.guest.name ?? '',
         notOnBill: false,
         mine: json.guest,
+        chargeLines: json.bill.chargeLines,
       };
     }
 
@@ -199,6 +205,7 @@ export default function PaySlipClient({
       viewerName: me?.name ?? sessionName ?? '',
       notOnBill: !me,
       mine: me ?? {},
+      chargeLines: b.chargeLines,
     };
   }, [billId, guestAccessToken, isGuestMode, myUserId, sessionName]);
 
@@ -411,6 +418,7 @@ export default function PaySlipClient({
 
             <div className="mt-4 space-y-2">
               {amountsUnread ? null : <Leader label="ยอดของคุณ" amount={myShare} />}
+              <ShareBreakdown lines={bill.chargeLines} row={bill.mine} />
               {!paid && money.partlyPaid ? <Leader label="จ่ายแล้ว" amount={money.paidAmount} /> : null}
               {!paid && !isDraft && step !== 'nothingOwed' ? (
                 <div className="leader">

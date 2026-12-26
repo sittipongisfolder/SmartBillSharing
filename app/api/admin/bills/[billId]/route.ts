@@ -5,6 +5,7 @@ import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
 import User from "@/models/user";
 import { recordAudit } from "@/lib/audit";
+import { withoutParts } from "@/lib/billAccess";
 import { isAdminUser, requireAdmin } from "@/lib/adminAuth";
 import SlipReference from "@/models/slipReference";
 import { isObjectIdString } from "@/lib/validation";
@@ -125,6 +126,7 @@ export async function GET(
     ok: true,
     bill: {
       ...billDoc,
+      participants: withoutParts(billDoc.participants),
       id: String((billDoc as { _id: unknown })._id),
       total: (billDoc as { totalPrice?: number }).totalPrice ?? 0,
       owner: owner
@@ -328,6 +330,7 @@ export async function PUT(
     ok: true,
     bill: {
       ...updated,
+      participants: withoutParts(updated.participants),
       id: String((updated as { _id: unknown })._id),
       total: (updated as { totalPrice?: number }).totalPrice ?? 0,
     },

@@ -32,7 +32,7 @@ import {
 import * as t from "@/test/payAgain";
 import { GET as listBills, POST as createBill } from "@/app/api/bills/route";
 import { GET as getBill, PATCH as editBill } from "@/app/api/bills/[billId]/route";
-import { PUT as adminEdit } from "@/app/api/admin/bills/[billId]/route";
+import { GET as adminRead, PUT as adminEdit } from "@/app/api/admin/bills/[billId]/route";
 
 beforeAll(startTestMongo, 180_000);
 afterAll(stopTestMongo);
@@ -70,6 +70,21 @@ describe("an opened bill with lines", () => {
     expect(seen(await list(t.olive))).toEqual([500, 300, 200]);
     expect(seen(await read(_id, t.ann))).toEqual([undefined, 300, undefined]);
     expect(seen(await list(t.ann))).toEqual([undefined, 300, undefined]);
+  });
+
+  it("an Admin reads the lines and every Share, and nobody's parts, also in the answer to an edit", async () => {
+    const [stored] = await bills();
+    const ctx = await params();
+    const readBill = await as(t.boss, () => adminRead(t.jsonRequest("GET"), ctx));
+    const edited = await as(t.boss, () => adminEdit(t.jsonRequest("PUT", { title: "Lunch" }), ctx));
+    for (const { status, body } of [readBill, edited]) {
+      expect(status).toBe(200);
+      expect(body.bill.chargeLines).toEqual(plain(stored.chargeLines));
+      expect(body.bill.participants.map((p) => p.amount)).toEqual([549.65, 329.79, 219.86]);
+      expect(JSON.stringify(body)).not.toContain('"parts"');
+    }
+    // Left out of the answer only: the bill keeps them.
+    expect(plain((await bills())[0].participants)).toEqual(plain(stored.participants));
   });
 
   const edit = async (body: object) => {

@@ -3,8 +3,9 @@ import GuestAccessLink from '@/models/guestAccessLink';
 import Bill from '@/models/bill';
 import { hashToken } from '@/lib/tokens';
 import GuestFrame from '@/app/components/GuestFrame';
-import { Leader, PaidSoFar, Receipt, ShareStamp } from '@/components/ui/Receipt';
+import { ChargeLines, Leader, PaidSoFar, Receipt, ShareStamp } from '@/components/ui/Receipt';
 import { isParticipantPaid } from '@/lib/billStatus';
+import { receiptLines, type ShownChargeLine } from '@/lib/chargeView';
 import { splitTypeLabel } from '@/lib/labels';
 import { shareMoney } from '@/lib/shareMoney';
 import GuestAccessClient from './GuestAccessClient';
@@ -66,6 +67,8 @@ export default async function GuestAccessPage({
     _id: unknown;
     title: string;
     totalPrice: number;
+    items?: Array<{ price: number }>;
+    chargeLines?: ShownChargeLine[];
     splitType: string;
     stage?: 'draft' | 'active';
     participants: ParticipantLike[];
@@ -85,6 +88,7 @@ export default async function GuestAccessPage({
   const billStage = bill.stage === 'draft' ? 'draft' : 'active';
   const paid = isParticipantPaid(me.paymentStatus);
   const share = Number(me.amount) || 0;
+  const charges = receiptLines(bill);
 
   return (
     <GuestFrame>
@@ -94,6 +98,13 @@ export default async function GuestAccessPage({
           <h1 className="text-xl font-bold text-ink break-words">{bill.title}</h1>
           <p className="text-sm text-ink-soft">{splitTypeLabel(bill.splitType)}</p>
           <div className="mt-4 space-y-2">
+            {charges ? (
+              <>
+                <Leader label="รวมรายการ" amount={charges.itemsTotal} muted />
+                <ChargeLines lines={charges.lines} />
+                <hr className="perforation" />
+              </>
+            ) : null}
             <Leader label="ยอดรวมทั้งบิล" amount={Number(bill.totalPrice) || 0} muted />
             <Leader
               label="ยอดของคุณ"

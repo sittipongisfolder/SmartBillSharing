@@ -28,6 +28,11 @@ export function isBillParticipant(bill: BillLike, viewerId: string): boolean {
   return (bill.participants ?? []).some((p) => idOf(p.userId) === viewerId);
 }
 
+/** The people of a bill without the parts of anyone's Share: an Admin sees each Share as one amount. */
+export function withoutParts<P extends object>(participants: P[] | undefined): P[] {
+  return (participants ?? []).map((p) => ({ ...p, parts: undefined }));
+}
+
 /** Removes every other participant's slip and the parts of their Share unless the viewer owns the bill. */
 export function redactForViewer<
   P extends { userId?: unknown; slipInfo?: unknown; parts?: unknown },
