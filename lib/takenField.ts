@@ -1,5 +1,7 @@
 // What two accounts cannot share, checked when a person registers and again
-// when they confirm the address, as another account may have it by then.
+// when they confirm the address, as another account may have it by then. The
+// email is checked at the confirmation only: registering must not say that an
+// address has an account.
 // Only email and promptPayPhone have a unique index. For name and
 // bankAccountNumber this check is all there is, as it always was: two people who
 // confirm at the same moment can both take the same one.

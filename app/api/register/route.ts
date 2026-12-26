@@ -8,9 +8,11 @@ import { BCRYPT_COST, PASSWORD_RULE_TEXT, isAcceptablePassword } from "@/lib/val
 import { DELETED_EMAIL_DOMAIN } from "@/lib/deletedUser";
 import { afterResponse } from "@/lib/afterResponse";
 import { isEmailAddress } from "@/lib/emailAddress";
-import { buildVerifyEmailUrl, savePendingRegistration } from "@/lib/emailVerification";
-import { isEmailConfigured, sendRegistrationConfirmEmail } from "@/lib/mailer";
+import { logErrorCodes } from "@/lib/errorCodes";
+import { buildVerifyEmailUrl, savePendingRegistration, takeAddressBudget } from "@/lib/emailVerification";
+import { isEmailConfigured, sendAddressAlreadyRegisteredEmail, sendRegistrationConfirmEmail } from "@/lib/mailer";
 import { TAKEN_TEXT, takenField } from "@/lib/takenField";
+import User from "@/models/user";
 
 type RegisterBody = {
   username?: unknown;
@@ -44,8 +46,11 @@ function isThaiPhone10Digits(v: string): boolean {
 export const maxDuration = 60;
 
 /**
- * Stores the form as a pending registration and mails a link. The account is
- * created when the link's button is pressed (app/api/auth/verify-email).
+ * Stores the form as a pending registration and mails a link; the account is
+ * created when the link's button is pressed (app/api/auth/verify-email). An
+ * address that has an account, whatever its state, gets a notice instead and
+ * nothing is stored. The answer is the same, after the same database calls, so
+ * registering cannot be used to find out who has an account (docs/adr/0003).
  */
 export async function POST(request: NextRequest) {
   try {
@@ -109,31 +114,31 @@ export async function POST(request: NextRequest) {
 
     await connectMongoDB();
 
-    const taken = await takenField({ email, name: username, bankAccountNumber, promptPayPhone });
+    // Without the email. A refusal here must be the same for every address, and
+    // so must its absence: were the address looked at first, a username known to
+    // be taken would show which addresses have an account.
+    const taken = await takenField({ name: username, bankAccountNumber, promptPayPhone });
     if (taken) return NextResponse.json({ error: TAKEN_TEXT[taken] }, { status: 400 });
 
     const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
-    const token = await savePendingRegistration({
-      name: username,
-      email,
-      passwordHash,
-      bank,
-      bankAccountNumber,
-      ...(promptPayPhone ? { promptPayPhone } : {}),
-    });
+    const hasAccount = Boolean(await User.exists({ email }));
+    const token = await savePendingRegistration(
+      { name: username, email, passwordHash, bank, bankAccountNumber, ...(promptPayPhone ? { promptPayPhone } : {}) },
+      { hasAccount },
+    );
 
-    // A send that fails is only logged and the row stays: the answer must not
-    // depend on the mail, and "send again" sends a new link. No token: a limit
-    // stopped the mail. The form is stored, and the answer must not show it.
-    if (token) {
-      afterResponse("The registration mail", () =>
-        sendRegistrationConfirmEmail({ to: email, name: username, bankAccountNumber, confirmUrl: buildVerifyEmailUrl(token) }),
-      );
-    }
+    // The budget is taken here too, so a limit does not show in the time. Past
+    // it nothing is mailed. A send that fails is only logged and the row stays:
+    // "send again" mails a new link.
+    afterResponse("The mail about a registration", async () => {
+      if (!(await takeAddressBudget(email)).allowed) return;
+      if (token === null) await sendAddressAlreadyRegisteredEmail({ to: email });
+      else await sendRegistrationConfirmEmail({ to: email, name: username, bankAccountNumber, confirmUrl: buildVerifyEmailUrl(token) });
+    });
 
     return NextResponse.json({ ok: true, message: "ตรวจอีเมลของคุณเพื่อยืนยันการสมัคร" }, { status: 202 });
   } catch (error) {
-    console.error("❌ Error occurred:", error);
+    logErrorCodes("Registering failed:", error);
     return NextResponse.json({ error: "สมัครสมาชิกไม่สำเร็จ กรุณาลองอีกครั้ง" }, { status: 500 });
   }
 }

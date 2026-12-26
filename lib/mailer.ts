@@ -1,6 +1,6 @@
 import nodemailer from 'nodemailer';
 import { EMAIL_VERIFICATION_TTL_HOURS } from '@/lib/emailVerification';
-import { getPasswordResetExpiryMinutes } from '@/lib/passwordReset';
+import { getPasswordResetExpiryMinutes, resolveAppUrl } from '@/lib/passwordReset';
 
 type MailOptions = {
   to: string;
@@ -149,6 +149,49 @@ export async function sendRegistrationConfirmEmail(args: { to: string; name: str
         <a href="${args.confirmUrl}" style="display:inline-block;background:#fb8c00;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:12px;font-weight:700;">Confirm my email</a>
       </p>
       <p style="margin:0 0 12px;word-break:break-all;">If the button does not work, open this link:<br />${args.confirmUrl}</p>
+      <p style="margin:0;">${ignore}</p>
+    </div>
+  `;
+
+  return sendMail({ to: args.to, subject, html, text });
+}
+
+/**
+ * For the owner of an address with an account, when somebody registers with it.
+ * It takes the address only: anyone can cause this mail, so nothing that was
+ * typed may be in it, and it says nothing about the account.
+ */
+export async function sendAddressAlreadyRegisteredEmail(args: { to: string }) {
+  const signInUrl = `${resolveAppUrl()}/login`;
+  const resetUrl = `${resolveAppUrl()}/forgot-password`;
+
+  const subject = 'You already have a Smart Bill account';
+  const intro = 'Someone, probably you, tried to register for Smart Bill with this address. It already has an account, so no new one was made and the form was not kept.';
+  const ignore = 'If this was not you, ignore this email: nothing about your account has changed.';
+  const text = [
+    'Hello,',
+    '',
+    intro,
+    '',
+    'To use your account, sign in here:',
+    signInUrl,
+    '',
+    'Forgot it? Ask for a link to set a new one:',
+    resetUrl,
+    '',
+    ignore,
+  ].join('\n');
+
+  const html = `
+    <div style="font-family:Arial,sans-serif;line-height:1.6;color:#1f2937;max-width:560px;margin:0 auto;padding:24px;">
+      <h2 style="margin:0 0 16px;color:#ea580c;">You already have an account</h2>
+      <p style="margin:0 0 16px;">${intro}</p>
+      <p style="margin:0 0 24px;">To use your account, sign in here.</p>
+      <p style="margin:0 0 24px;">
+        <a href="${signInUrl}" style="display:inline-block;background:#fb8c00;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:12px;font-weight:700;">Sign in</a>
+      </p>
+      <p style="margin:0 0 16px;word-break:break-all;">If the button does not work, open this link:<br />${signInUrl}</p>
+      <p style="margin:0 0 16px;word-break:break-all;">Forgot your password? Ask for a link to set a new one:<br /><a href="${resetUrl}">${resetUrl}</a></p>
       <p style="margin:0;">${ignore}</p>
     </div>
   `;

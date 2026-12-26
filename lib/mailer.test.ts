@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const { createTransport, send } = vi.hoisted(() => ({ createTransport: vi.fn(), send: vi.fn() }));
 vi.mock("nodemailer", () => ({ default: { createTransport } }));
 
-import { sendEmailConfirmEmail, sendPasswordResetEmail, sendRegistrationConfirmEmail } from "@/lib/mailer";
+import { sendAddressAlreadyRegisteredEmail, sendEmailConfirmEmail, sendPasswordResetEmail, sendRegistrationConfirmEmail } from "@/lib/mailer";
 
 beforeEach(() => {
   createTransport.mockReset().mockReturnValue({ sendMail: send });
@@ -18,6 +18,7 @@ const mails = {
   reset: () => sendPasswordResetEmail({ to, name: "Ann", resetUrl: "https://x.example/r" }),
   confirm: () => sendRegistrationConfirmEmail({ to, name: "Ann", bankAccountNumber: "1234567890", confirmUrl: "https://x.example/v" }),
   "old account's": () => sendEmailConfirmEmail({ to, confirmUrl: "https://x.example/v" }),
+  "taken address's": () => sendAddressAlreadyRegisteredEmail({ to }),
 };
 
 it.each(Object.entries(mails))("the %s mail hands over one address, never text to be read as a list", async (_name, mail) => {

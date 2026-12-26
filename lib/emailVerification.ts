@@ -56,18 +56,26 @@ export async function takeMailBudget(key: string, rule: RateLimitRule): Promise<
 }
 
 const addressKey = (email: string) => `verification-mail:email:${email}`;
-const takeAddressBudget = (email: string) => takeMailBudget(addressKey(email), RATE_LIMITS.verificationMailPerEmail);
+/** For one mail about a registration. renewPendingRegistration takes it itself. */
+export const takeAddressBudget = (email: string) => takeMailBudget(addressKey(email), RATE_LIMITS.verificationMailPerEmail);
+
+/** An address no row can have: register refuses an empty one. */
+const NO_ADDRESS = "";
 
 /**
  * Stores the form in place of an earlier one for the address, whose link stops
  * working: the latest registration wins, or a corrected account number would be
  * lost and the old link create the account with the wrong one. Answers the token
- * for the link: it is stored nowhere, only its hash. Null when a limit stops the
- * mail: the form is stored all the same, and "send again" mails it later.
+ * for the link: it is stored nowhere, only its hash. The caller takes the budget
+ * for the mail; past a limit "send again" mails a link later.
+ *
+ * For an address that has an account nothing is stored, and the answer is null.
+ * The same call is made all the same, aimed at no row, so that its
+ * failure does not show that there is an account, and its time hardly does: it
+ * is a few milliseconds faster (docs/adr/0003).
  */
-export async function savePendingRegistration(form: RegistrationForm): Promise<string | null> {
+export async function savePendingRegistration(form: RegistrationForm, { hasAccount }: { hasAccount: boolean }): Promise<string | null> {
   await connectMongoDB();
-  const { allowed } = await takeAddressBudget(form.email);
   const token = generateToken();
   const row = {
     ...form,
@@ -76,8 +84,9 @@ export async function savePendingRegistration(form: RegistrationForm): Promise<s
     tokenHash: hashToken(token),
     expiresAt: expiry(),
   };
-  await saveOverRace(() => EmailVerification.replaceOne({ kind: "register", email: form.email }, row, { upsert: true }));
-  return allowed ? token : null;
+  const email = hasAccount ? NO_ADDRESS : form.email;
+  await saveOverRace(() => EmailVerification.replaceOne({ kind: "register", email }, row, { upsert: !hasAccount }));
+  return hasAccount ? null : token;
 }
 
 /** Sent twice at once: both insert and one loses. Then the row is there to replace. */

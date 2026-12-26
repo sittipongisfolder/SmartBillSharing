@@ -93,6 +93,8 @@ export default function RegisterPage() {
   };
 
   if (sentTo) {
+    // Both cases are told to everyone: the page does not know, and must not
+    // show, whether the address has an account. Its owner learns it by mail.
     return (
       <AuthFrame
         title="เช็กอีเมลของคุณ"
@@ -106,16 +108,21 @@ export default function RegisterPage() {
         }
       >
         <p className="text-ink" role="status">
-          อีกขั้นเดียว เช็กอีเมลที่ <span className="font-semibold break-all">{sentTo}</span>{' '}
-          บัญชีจะถูกสร้างเมื่อเปิดลิงก์ในอีเมลแล้วกดยืนยัน
+          เช็กอีเมลที่ <span className="font-semibold break-all">{sentTo}</span> แล้วทำตามที่อีเมลบอก
         </p>
         <ul className="mt-4 list-disc space-y-1 pl-5 text-ink-soft">
-          <li>ลิงก์ใช้ได้ 24 ชั่วโมง และใช้ได้ครั้งเดียว</li>
+          <li>ถ้ายังไม่มีบัญชี บัญชีจะถูกสร้างเมื่อเปิดลิงก์ในอีเมลแล้วกดยืนยัน ลิงก์ใช้ได้ 24 ชั่วโมง และใช้ได้ครั้งเดียว</li>
+          <li>
+            ถ้ามีบัญชีด้วยอีเมลนี้อยู่แล้ว จะไม่มีลิงก์ยืนยันและไม่มีการสร้างบัญชีใหม่ ให้เข้าสู่ระบบ หรือ{' '}
+            <Link href="/forgot-password" className="font-semibold text-ink underline underline-offset-4">
+              ตั้งรหัสผ่านใหม่
+            </Link>
+          </li>
           <LinkRules />
         </ul>
         {resend === 'asked' ? (
           <p className="note note-ok mt-4" role="status">
-            รับคำขอแล้ว เช็กอีเมลอีกครั้ง
+            รับคำขอแล้ว ถ้ามีการสมัครที่รอยืนยัน ให้เช็กอีเมลอีกครั้ง
           </p>
         ) : null}
         {resendError ? (

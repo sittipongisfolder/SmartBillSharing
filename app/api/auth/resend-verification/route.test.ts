@@ -50,6 +50,12 @@ const press = async (token: string, ip?: string) =>
 const runAfter = async () => {
   for (const task of afterTasks.splice(0)) await task();
 };
+/** Registered, and its mail left out of the count. */
+const signedUp = async () => {
+  await signUp();
+  await runAfter();
+  sendMail.mockClear();
+};
 const mails = () => sendMail.mock.calls.map(([mail]) => ({ to: mail.to.address as string, text: mail.text as string }));
 const tokens = () => mails().map(({ text }) => /\/verify-email\?token=([\w-]+)/.exec(text)![1]);
 const pending = () => EmailVerification.collection.find().toArray();
@@ -105,8 +111,7 @@ describe("asking again for an address with a pending registration", () => {
   });
 
   it("asked twice at once: one mail, and its link is the one that works", async () => {
-    await signUp();
-    afterTasks.length = 0;
+    await signedUp();
     await Promise.all([ask(), ask()]);
     await Promise.all(afterTasks.splice(0).map((task) => task()));
     expect(mails().length).toBeGreaterThanOrEqual(1);
@@ -115,8 +120,7 @@ describe("asking again for an address with a pending registration", () => {
   });
 
   it("a renewal that lost to another one mails nothing: its link would be dead", async () => {
-    await signUp();
-    afterTasks.length = 0;
+    await signedUp();
     await ask();
     const read = EmailVerification.findOne.bind(EmailVerification);
     vi.spyOn(EmailVerification, "findOne").mockImplementationOnce(((...args: Parameters<typeof read>) => ({
@@ -275,8 +279,7 @@ describe("the answer tells nothing", () => {
   });
 
   it("does not wait for the mail, and a failed one is logged without the link or the address", async () => {
-    await signUp();
-    afterTasks.length = 0;
+    await signedUp();
     sendMail.mockImplementation(async ({ text }) => {
       throw Object.assign(new Error(text), { code: "ESOCKET" });
     });
@@ -290,8 +293,7 @@ describe("the answer tells nothing", () => {
   });
 
   it("an expired registration is gone, though its row may still be there", async () => {
-    await signUp();
-    afterTasks.length = 0;
+    await signedUp();
     const [row] = await pending();
     await EmailVerification.collection.updateOne({}, { $set: { expiresAt: new Date(Date.now() - 1) } });
     await ask();
@@ -301,8 +303,7 @@ describe("the answer tells nothing", () => {
   });
 
   it.each([undefined, "", "ann", { $ne: null }, 7, "a,ann@example.com"])("%j is no address: 400, nothing counted or done", async (email) => {
-    await signUp();
-    afterTasks.length = 0;
+    await signedUp();
     const before = await counters();
     expect((await ask(email === undefined ? null : email)).status).toBe(400);
     expect(await counters()).toEqual(before);
@@ -372,7 +373,7 @@ describe("no more than 3 mails per address in an hour, from register and send-ag
   it("four registrations at once: three mails at most", async () => {
     const answers = await Promise.all([signUp(), signUp(), signUp(), signUp()]);
     expect(answers).toEqual(Array(4).fill(REGISTERED));
-    await runAfter();
+    await Promise.all(afterTasks.splice(0).map((task) => task()));
     expect(mails()).toHaveLength(3);
     expect(await pending()).toHaveLength(1);
   });
@@ -407,10 +408,11 @@ describe("no more than 3 mails per address in an hour, from register and send-ag
   });
 
   it("an expired form does not stand in the way of a new one", async () => {
-    await signUp();
+    await signedUp();
     await EmailVerification.collection.updateOne({}, { $set: { expiresAt: new Date(Date.now() - 1) } });
     await RateLimit.collection.updateOne({ key: "verification-mail:day" }, { $set: { count: 300 } }, { upsert: true });
     expect(await signUp({ username: "Ann 2" })).toEqual(REGISTERED);
+    await runAfter();
     expect((await pending()).map((r) => r.name)).toEqual(["Ann 2"]);
   });
 });
@@ -453,8 +455,7 @@ describe("the daily budget of 300 mails", () => {
 describe("the limits per caller", () => {
   it("send-again: the 11th in an hour from one address does nothing", async () => {
     for (let i = 0; i < 10; i += 1) await ask("nobody@example.com", "10.1.1.1");
-    await signUp();
-    afterTasks.length = 0;
+    await signedUp();
     await ask("ann@example.com", "10.1.1.1");
     await runAfter();
     expect(sendMail).not.toHaveBeenCalled();

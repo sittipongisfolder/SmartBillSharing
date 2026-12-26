@@ -207,6 +207,8 @@ describe("DELETE /api/admin/users/[userId]: a correct request", () => {
       }),
     );
     expect(res.status).toBe(202);
+    // Mailed after the answer.
+    await vi.waitFor(() => expect(sendMail).toHaveBeenCalled());
     const token = new URL(sendMail.mock.lastCall![0].confirmUrl).searchParams.get("token");
     const confirmed = await verifyEmail(new Request("http://localhost", { method: "POST", body: JSON.stringify({ token }) }));
     expect(confirmed.status).toBe(200);
