@@ -8,6 +8,7 @@ import { recordAudit } from "@/lib/audit";
 import { isAdminUser, requireAdmin } from "@/lib/adminAuth";
 import SlipReference from "@/models/slipReference";
 import { isObjectIdString } from "@/lib/validation";
+import { CHARGES_FIXED_ADMIN_TEXT, hasCharges } from "@/lib/billCharges";
 import { BILL_CHANGED_TEXT, saveIfUnchanged } from "@/lib/billSave";
 import { changeShare, computeBillStatus, isOwnerRow, isParticipantPaid, markPaidByHand, markUnpaidByHand, reconcilePaid } from "@/lib/billStatus";
 import { sharesMatchTotal } from "@/lib/money";
@@ -281,6 +282,12 @@ export async function PUT(
   const nextTotal = typeof update.totalPrice === "number" ? update.totalPrice : Number(billDoc.totalPrice) || 0;
   if (typeof update.totalPrice === "number" && round2(update.totalPrice) !== round2(Number(billDoc.totalPrice) || 0)) {
     moneyChanged = true;
+  }
+  // The lines and the parts of a bill with Charge lines would no longer add up
+  // to its items, Shares and total.
+  const splitChanged = update.splitType !== undefined && update.splitType !== billDoc.splitType;
+  if (hasCharges(billDoc) && (moneyChanged || splitChanged || update.items !== undefined)) {
+    return NextResponse.json({ ok: false, error: CHARGES_FIXED_ADMIN_TEXT }, { status: 409 });
   }
   // Checked only when an amount or the total changes: a name or a payment
   // status can be corrected on an older bill whose shares never added up.

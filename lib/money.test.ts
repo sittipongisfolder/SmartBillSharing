@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  moneyInSatang,
   absSatang,
   addSatang,
   allocateByWeights,
@@ -325,5 +326,12 @@ describe("satang helpers (ticket #49)", () => {
   it("proRataSatang is the unrounded part of a weight", () => {
     expect(proRataSatang(100, 1, [1, 1, 2])).toBe(25);
     expect(proRataSatang(-3, 1, [1, 1])).toBe(-1.5);
+  });
+});
+
+describe("moneyInSatang", () => {
+  it("keeps the sign and refuses anything that is not money to the satang", () => {
+    expect([331.12, -33.34, 0, 999_999.99].map(moneyInSatang)).toEqual([33112, -3334, 0, 99_999_999]);
+    for (const bad of [1.005, "10", null, undefined, NaN, Infinity]) expect(moneyInSatang(bad), String(bad)).toBeNaN();
   });
 });

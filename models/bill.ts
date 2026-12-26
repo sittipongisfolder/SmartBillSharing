@@ -20,6 +20,38 @@ const slipInfoSchema = new Schema(
   { _id: false },
 );
 
+// The parts of a Share (spec #86): signed amounts that sum to `amount`. `lines`
+// holds one amount per Charge line, in the order of the bill's chargeLines.
+const partsSchema = new Schema(
+  {
+    items: { type: Number, required: true },
+    lines: { type: [Number], default: [] },
+    // Only with whole-baht rounding on.
+    rounding: { type: Number },
+  },
+  { _id: false },
+);
+
+const chargeLineSchema = new Schema(
+  {
+    kind: {
+      type: String,
+      enum: ["service_charge", "vat", "fee", "food_discount", "fee_discount", "adjustment"],
+      required: true,
+    },
+    name: { type: String, default: "" },
+    // As typed, in `unit`; for an adjustment, its amount.
+    value: { type: Number, required: true },
+    unit: { type: String, enum: ["percent", "baht"], required: true },
+    // By-item bills only: the other split types have one rule for every line.
+    rule: { type: String, enum: ["in_proportion", "equally"] },
+    // As a receipt prints it: a discount is positive, only an adjustment can be
+    // negative. A person's part of a discount is negative.
+    amount: { type: Number, required: true },
+  },
+  { _id: false },
+);
+
 const participantSchema = new Schema(
   {
     kind: {
@@ -39,6 +71,9 @@ const participantSchema = new Schema(
 
     // จำนวนเงินสุดท้ายของ participant คนนี้
     amount: { type: Number, required: true, default: 0 },
+
+    // Missing on a bill without Charge lines or rounding, and on a half-done draft.
+    parts: { type: partsSchema, default: undefined },
 
     // The part of `amount` counted as received, in baht. Missing on a row
     // written before it existed: read it through paidAmountOf (lib/billStatus.ts).
@@ -99,6 +134,11 @@ const billSchema = new Schema(
     },
 
     participants: { type: [participantSchema], default: [] },
+
+    // Both are missing on a bill without Charge lines or rounding, as on every
+    // bill from before them. Read them through hasCharges (lib/billCharges.ts).
+    chargeLines: { type: [chargeLineSchema], default: undefined },
+    wholeBaht: { type: Boolean },
     description: { type: String, default: "" },
 
     // ✅ Receipt image from OCR upload

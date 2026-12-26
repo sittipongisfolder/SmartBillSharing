@@ -5,6 +5,7 @@ import Invite from "@/models/invite";
 import Guest from "@/models/guest";
 import Bill from "@/models/bill";
 import { idOf } from "@/lib/billAccess";
+import { resplitEqually, type StoredCharges, type StoredParts } from "@/lib/billCharges";
 import { splitEqually } from "@/lib/money";
 import { RATE_LIMITS, clientIp, consumeRateLimit, minutesText } from "@/lib/rateLimit";
 import { issueAccessLink } from "@/lib/guestAccess";
@@ -19,6 +20,7 @@ export const runtime = "nodejs";
 type ParticipantLike = {
   _id?: unknown;
   amount: number;
+  parts?: StoredParts;
   userId?: unknown;
   guestId?: unknown;
   kind?: unknown;
@@ -31,12 +33,34 @@ function clampName(name: string): string {
   return name.trim().replace(/\s+/g, " ").slice(0, 80);
 }
 
-/** While a bill is an equal-split draft, everyone's share follows the head count. */
-function recalcEqualAmounts(bill: { splitType?: unknown; totalPrice?: unknown; participants: ParticipantLike[] }) {
+type EqualDraft = StoredCharges & {
+  splitType?: unknown;
+  totalPrice: number;
+  items: Array<{ price: number }>;
+  createdBy?: unknown;
+  participants: ParticipantLike[];
+};
+
+/**
+ * While a bill is an equal-split draft, everyone's share follows the head count,
+ * and with Charge lines so do the parts of it.
+ */
+function recalcEqualAmounts(bill: EqualDraft) {
   if (String(bill.splitType) !== "equal") return;
-  const shares = splitEqually(Number(bill.totalPrice) || 0, bill.participants.length);
-  bill.participants.forEach((p, index) => {
+  const { participants } = bill;
+
+  const ownerIndex = participants.findIndex((p) => idOf(p.userId) === idOf(bill.createdBy));
+  const split = resplitEqually(bill, participants.length, ownerIndex);
+  if (split) {
+    bill.chargeLines = split.chargeLines;
+    participants.forEach((p, index) => Object.assign(p, split.people[index]));
+    return;
+  }
+
+  const shares = splitEqually(Number(bill.totalPrice) || 0, participants.length);
+  participants.forEach((p, index) => {
     p.amount = shares[index] ?? 0;
+    if (p.parts) p.parts = undefined;
   });
 }
 
@@ -160,11 +184,7 @@ export async function POST(req: Request) {
     slot.joinedAt = new Date();
     slot.paymentStatus = "unpaid";
 
-    recalcEqualAmounts({
-      splitType: bill.splitType,
-      totalPrice: bill.totalPrice,
-      participants,
-    });
+    recalcEqualAmounts(bill as unknown as EqualDraft);
 
     bill.markModified("participants");
 

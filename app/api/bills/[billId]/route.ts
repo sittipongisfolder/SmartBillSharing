@@ -4,8 +4,9 @@ import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
 import SlipReference from "@/models/slipReference";
 import { notifyBillUpdated, notifyBillAddedYou, notifyBillClosed } from "@/lib/notify";
-import { idOf } from "@/lib/billAccess";
+import { idOf, redactForViewer } from "@/lib/billAccess";
 import { changeShare, computeBillStatus, isOwnerRow, isParticipantPaid, paidAmountOf, paidAndDue, type BillStatus } from "@/lib/billStatus";
+import { CHARGES_FIXED_TEXT, hasCharges, type StoredParts } from "@/lib/billCharges";
 import { BILL_CHANGED_TEXT, saveIfUnchanged } from "@/lib/billSave";
 import {
   MAX_ITEMS,
@@ -16,7 +17,7 @@ import {
   isSplitType,
   type SplitType,
 } from "@/lib/billParticipants";
-import { addSatang, fromSatang, parseMoney, splitEqually, toSatang } from "@/lib/money";
+import { addSatang, fromSatang, moneyInSatang, parseMoney, splitEqually, toSatang } from "@/lib/money";
 import { isObjectIdString } from "@/lib/validation";
 import { recordAudit } from "@/lib/audit";
 
@@ -36,6 +37,7 @@ type ParticipantDoc = {
   kind?: "user" | "guest_placeholder" | "guest";
   name: string;
   amount: number;
+  parts?: StoredParts;
   paidAmount?: number;
   paymentStatus?: string;
   slipInfo?: SlipInfo;
@@ -88,6 +90,23 @@ function toPlain<T>(doc: T): T {
 
 const itemsSignature = (items: Array<{ items?: unknown; price?: unknown }>) =>
   items.map((it) => `${String(it.items ?? "").trim()}:${toSatang(Number(it.price) || 0)}`).join("|");
+
+/** True when the sent list asks for other people, names or Shares than the bill holds. */
+function peopleDiffer(sent: unknown, stored: ParticipantDoc[]): boolean {
+  // No list, or an empty one, leaves the people as they are.
+  if (!Array.isArray(sent) || sent.length === 0) return false;
+  if (sent.length !== stored.length) return true;
+  const keyOf = (p: { userId?: unknown; guestId?: unknown; _id?: unknown }) => idOf(p.userId) || idOf(p.guestId) || idOf(p._id);
+  const left = new Map(stored.map((p) => [keyOf(p), p]));
+  return sent.some((row: ParticipantDoc | null) => {
+    const old = left.get(keyOf(row ?? {}));
+    // Each stored person answers for one sent row.
+    if (!row || !old || !left.delete(keyOf(row))) return true;
+    const renamed = typeof row.name === "string" && row.name.trim() !== "" && row.name.trim() !== old.name;
+    const moved = row.amount !== undefined && moneyInSatang(parseMoney(row.amount)) !== toSatang(Number(old.amount) || 0);
+    return renamed || moved;
+  });
+}
 
 type RouteContext = { params: Promise<{ billId: string }> };
 
@@ -146,6 +165,7 @@ export async function GET(_req: NextRequest, ctx: RouteContext) {
         guestId: idOf(p.guestId),
         name: p.name ?? "",
         amount: Number(p.amount ?? 0),
+        parts: p.parts,
         paymentStatus: isParticipantPaid(p.paymentStatus) ? "paid" : "unpaid",
         ...paidAndDue(p, isOwnerRow(p, ownerId)),
         slipInfo: normalizeSlipInfo(p.slipInfo),
@@ -154,18 +174,7 @@ export async function GET(_req: NextRequest, ctx: RouteContext) {
       })),
     };
 
-    if (isOwner) {
-      return NextResponse.json({ bill: normalizedBill }, { status: 200 });
-    }
-
-    const safeBill = {
-      ...normalizedBill,
-      participants: normalizedBill.participants.map((p) =>
-        p.userId === String(sessionUserId) ? p : { ...p, slipInfo: undefined },
-      ),
-    };
-
-    return NextResponse.json({ bill: safeBill }, { status: 200 });
+    return NextResponse.json({ bill: redactForViewer(normalizedBill, String(sessionUserId)) }, { status: 200 });
   } catch (error) {
     console.error("❌ Error GET bill:", error);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
@@ -178,9 +187,10 @@ const EDIT_ATTEMPTS = 3;
 // Editing a published bill. Two rules keep the money right:
 //  - a person who has paid stays on the bill, and what they paid stays counted:
 //    a changed share leaves them owing, or owed, the difference;
-//  - on a bill split by item, or one with guests, the shares come from the
-//    create page, so only the title and the note can change here. Changing the
-//    items or the total there would leave shares that no longer add up to it.
+//  - on a bill split by item, one with guests, or one with Charge lines, the
+//    shares come from the create page, so only the title and the note can
+//    change here. Changing the items or the total there would leave shares that
+//    no longer add up to it.
 export async function PATCH(req: NextRequest, ctx: RouteContext) {
   try {
     const sessionUser = await requireUser();
@@ -282,7 +292,8 @@ async function editBill(billId: string, body: UpdateBillBody, sessionUser: Sessi
   const hasGuests = oldParticipants.some(
     (p) => idOf(p.guestId) !== "" || p.kind === "guest" || p.kind === "guest_placeholder",
   );
-  const sharesFixed = hasGuests || prevSplit === "personal";
+  const withCharges = hasCharges(billDoc);
+  const sharesFixed = hasGuests || prevSplit === "personal" || withCharges;
 
   // ----- items and total -----
   const bodyItems = Array.isArray(body.items) ? body.items.slice(0, MAX_ITEMS) : null;
@@ -322,12 +333,15 @@ async function editBill(billId: string, body: UpdateBillBody, sessionUser: Sessi
     // Such a bill's edit writes no share, so it never starts over because of one.
     if (editedMeanwhile) return NextResponse.json({ error: BILL_CHANGED_TEXT }, { status: 409 });
 
-    if (itemsChanged || totalChanged || requestedSplit !== prevSplit) {
+    const peopleChanged = withCharges && peopleDiffer(body.participants, oldParticipants);
+    if (itemsChanged || totalChanged || requestedSplit !== prevSplit || peopleChanged) {
       return NextResponse.json(
         {
           error: hasGuests
             ? "บิลนี้มีผู้ร่วมบิลแบบ Guest จึงแก้ได้เฉพาะชื่อบิลและหมายเหตุ หากรายการหรือยอดผิด ให้ลบบิลแล้วสร้างใหม่"
-            : "บิลแบบตามรายการแก้ได้เฉพาะชื่อบิลและหมายเหตุ หากรายการหรือยอดผิด ให้ลบบิลแล้วสร้างใหม่",
+            : withCharges
+              ? CHARGES_FIXED_TEXT
+              : "บิลแบบตามรายการแก้ได้เฉพาะชื่อบิลและหมายเหตุ หากรายการหรือยอดผิด ให้ลบบิลแล้วสร้างใหม่",
         },
         { status: 409 },
       );

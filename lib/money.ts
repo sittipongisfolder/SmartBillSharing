@@ -201,6 +201,13 @@ export function sharesMatchTotal(amounts: unknown[], total: number): boolean {
 // Satang arithmetic. Whole satang in, whole satang out, so a caller outside this
 // file never adds, multiplies or caps money with its own operators.
 
+/** A signed amount of money in whole satang; NaN when it is not a number, or has more than two decimals. */
+export function moneyInSatang(baht: unknown): number {
+  if (typeof baht !== "number" || !Number.isFinite(baht)) return NaN;
+  const satang = Math.round(baht * 100);
+  return Math.abs(baht * 100 - satang) > 1e-6 ? NaN : satang;
+}
+
 /** The sum of whole satang amounts (0 for none). */
 export function addSatang(...values: number[]): number {
   return values.reduce((sum, value) => sum + value, 0);
