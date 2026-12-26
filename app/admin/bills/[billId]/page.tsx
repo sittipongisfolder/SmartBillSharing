@@ -4,13 +4,16 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { use, useCallback, useEffect, useState } from 'react';
 import { Spinner } from '@/components/ui/Bits';
-import { BillStamp, Leader, Receipt, ShareStamp } from '@/components/ui/Receipt';
+import { BillStamp, ChargeLines, Leader, PaidSoFar, Receipt, ShareStamp } from '@/components/ui/Receipt';
 import { useFeedback } from '@/components/ui/Feedback';
 import ActivityList, { type ActivityRow } from '@/components/admin/ActivityList';
+import { receiptLines, type ShownChargeLine } from '@/lib/chargeView';
 import { api, errorText } from '@/lib/client/api';
+import { isParticipantPaid } from '@/lib/billStatus';
 import { formatThaiDateTime } from '@/lib/dates';
 import { splitTypeLabel } from '@/lib/labels';
 import { formatAmount } from '@/lib/money';
+import { shareMoney } from '@/lib/shareMoney';
 
 type Participant = {
   _id: string;
@@ -18,6 +21,7 @@ type Participant = {
   userId?: string | null;
   name: string;
   amount: number;
+  paidAmount?: number;
   paymentStatus?: string;
   slipInfo?: { imageUrl?: string; verified?: boolean } | null;
 };
@@ -32,12 +36,11 @@ type Bill = {
   stage?: string;
   createdAt?: string;
   items?: Array<{ items: string; price: number }>;
+  chargeLines?: ShownChargeLine[];
   participants: Participant[];
   receiptImageUrl?: string;
   owner: { id: string; name: string | null; email: string | null } | null;
 };
-
-const isPaid = (p: Participant) => p.paymentStatus === 'paid' || p.paymentStatus === 'pending';
 
 export default function AdminBillPage({ params }: { params: Promise<{ billId: string }> }) {
   const { billId } = use(params);
@@ -119,6 +122,7 @@ export default function AdminBillPage({ params }: { params: Promise<{ billId: st
               {(bill.items ?? []).map((it, i) => (
                 <Leader key={i} label={it.items} amount={it.price} />
               ))}
+              <ChargeLines lines={receiptLines({ ...bill, totalPrice: bill.total })?.lines} />
             </div>
             <hr className="perforation my-3" />
             <Leader label="รวม" amount={bill.total} strong />
@@ -138,6 +142,7 @@ export default function AdminBillPage({ params }: { params: Promise<{ billId: st
             <ul className="divide-y divide-line-soft">
               {bill.participants.map((p) => {
                 const isOwnerRow = !!p.userId && p.userId === ownerId;
+                const paid = isParticipantPaid(p.paymentStatus);
                 return (
                   <li key={p._id} className="flex flex-wrap items-center gap-3 py-3">
                     <div className="min-w-0 flex-1">
@@ -152,6 +157,7 @@ export default function AdminBillPage({ params }: { params: Promise<{ billId: st
                         {isOwnerRow ? <span className="text-ink-soft"> · เจ้าของ</span> : p.kind === 'guest' ? <span className="text-ink-soft"> · Guest</span> : null}
                       </p>
                       <p className="amount text-sm text-ink-soft">{formatAmount(p.amount)}</p>
+                      <PaidSoFar money={shareMoney(p, isOwnerRow)} />
                     </div>
                     {p.slipInfo?.imageUrl ? (
                       <a href={p.slipInfo.imageUrl} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
@@ -160,13 +166,13 @@ export default function AdminBillPage({ params }: { params: Promise<{ billId: st
                     ) : null}
                     {!isOwnerRow ? (
                       <>
-                        <ShareStamp paid={isPaid(p)} />
+                        <ShareStamp paid={paid} />
                         <button
                           type="button"
                           className="btn btn-quiet btn-sm"
                           disabled={busy || bill.stage === 'draft'}
                           onClick={async () => {
-                            const toPaid = !isPaid(p);
+                            const toPaid = !paid;
                             if (
                               await confirm({
                                 title: toPaid ? `บันทึกว่า ${p.name} จ่ายแล้ว?` : `เปลี่ยน ${p.name} เป็นยังไม่จ่าย?`,
@@ -181,7 +187,7 @@ export default function AdminBillPage({ params }: { params: Promise<{ billId: st
                               );
                           }}
                         >
-                          {isPaid(p) ? 'เป็นยังไม่จ่าย' : 'จ่ายแล้ว'}
+                          {paid ? 'เป็นยังไม่จ่าย' : 'จ่ายแล้ว'}
                         </button>
                       </>
                     ) : null}
