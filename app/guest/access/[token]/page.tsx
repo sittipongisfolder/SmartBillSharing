@@ -81,6 +81,7 @@ export default async function GuestAccessPage({
 
   const billStage = bill.stage === 'draft' ? 'draft' : 'active';
   const paid = me.paymentStatus === 'paid';
+  const share = Number(me.amount) || 0;
 
   return (
     <GuestFrame>
@@ -93,13 +94,13 @@ export default async function GuestAccessPage({
             <Leader label="ยอดรวมทั้งบิล" amount={Number(bill.totalPrice) || 0} muted />
             <Leader
               label="ยอดของคุณ"
-              amount={billStage === 'draft' ? <span className="text-ink-soft">รอเจ้าของบิล</span> : Number(me.amount) || 0}
+              amount={billStage === 'draft' ? <span className="text-ink-soft">รอเจ้าของบิล</span> : share}
               strong
             />
           </div>
           {billStage === 'active' ? (
             <div className="mt-3 flex justify-end">
-              <ShareStamp paid={paid} amount={Number(me.amount) || 0} />
+              <ShareStamp paid={paid} amount={share} />
             </div>
           ) : null}
         </div>
@@ -109,6 +110,7 @@ export default async function GuestAccessPage({
         rawToken={rawToken}
         billStage={billStage}
         paid={paid}
+        share={share}
         inviteToken={rawInviteToken || undefined}
       />
     </GuestFrame>
