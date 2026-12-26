@@ -13,6 +13,9 @@ const slipInfoSchema = new Schema(
     reference: { type: String, default: "" },
     checkedAt: { type: Date },
     verified: { type: Boolean, default: false },
+    // SlipOK's receiver was this bill's owner and the slip was not too old, so it
+    // could have paid this bill, passed or not. Missing means false.
+    receiverMatched: { type: Boolean },
   },
   { _id: false },
 );
@@ -36,6 +39,10 @@ const participantSchema = new Schema(
 
     // จำนวนเงินสุดท้ายของ participant คนนี้
     amount: { type: Number, required: true, default: 0 },
+
+    // The part of `amount` counted as received, in baht. Missing on a row
+    // written before it existed: read it through paidAmountOf (lib/billStatus.ts).
+    paidAmount: { type: Number, min: 0 },
 
     // "pending" is only in rows written before payments became paid or unpaid;
     // it is read as paid. Kept in the list so saving a bill that still holds
