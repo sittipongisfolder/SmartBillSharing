@@ -163,6 +163,7 @@ describe("isOwnerRow", () => {
     ["a user row, creator missing", { userId: ANN }, null, false],
   ])("%s", (_name, row, createdBy, is) => {
     expect(isOwnerRow(row, createdBy)).toBe(is);
+  });
 });
 
 describe("isZeroShare", () => {
