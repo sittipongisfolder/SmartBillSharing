@@ -20,7 +20,8 @@ import { PATCH as updateDraft } from "@/app/api/bills/[billId]/draft/route";
 import { PATCH as publishBill } from "@/app/api/bills/[billId]/publish/route";
 import { POST as saveDraft } from "@/app/api/bills/draft/route";
 import { buildDraftBody, buildPublishBody, computeBill, type SplitType } from "@/lib/createBill";
-import { QUICK_CHARGES } from "@/lib/createBill/charges";
+import { QUICK_CHARGES, SUGGESTED_CHARGES, chargeName, namedCharge } from "@/lib/createBill/charges";
+import { rowsBeforeTotal, shareRows } from "@/lib/chargeView";
 import { formProblems, formReducer, initialFormState, type FormAction, type FormState } from "@/lib/createBill/formState";
 import { percentView } from "@/lib/createBill/percentRows";
 import { stateFromDraft, type SavedDraft } from "@/lib/createBill/reopenDraft";
@@ -47,6 +48,10 @@ const run = (start: FormState, ...actions: FormAction[]) => actions.reduce(formR
 const line = (kind: string, value: string): FormAction[] => [
   { type: "addCharge", id: kind, charge: QUICK_CHARGES.find((c) => c.kind === kind)! },
   { type: "typeCharge", id: kind, text: value },
+];
+const own = (id: string, name: string, value: string, lowers = false): FormAction[] => [
+  { type: "addCharge", id, charge: namedCharge(name, lowers) },
+  { type: "typeCharge", id, text: value },
 ];
 const typed = (splitType: SplitType) =>
   run(
@@ -99,6 +104,9 @@ const FORMS: Array<[string, (type: SplitType) => FormState]> = [
   ["a typed total above, its rule switched", (type) => run(withLines(type), { type: "typeTotal", value: 1100 }, { type: "setAdjustmentRule", rule: "equally" })],
   ["a typed total below, the fee in proportion", (type) => run(withLines(type), { type: "typeTotal", value: 1099 }, { type: "setChargeRule", id: "fee", rule: "in_proportion" })],
   ["a typed total alone", (type) => run(typed(type), { type: "typeTotal", value: 1100 })],
+  // #90: names of the Owner's own, a discount larger than the fees (45.50), and all ten lines beside an adjustment.
+  ["named lines, more off the fees than they are", (type) => run(typed(type), ...own("p", "ค่าแพลตฟอร์ม", "5.5"), ...own("s", "ส่วนลดค่าส่ง", "100", true), ...line("fee", "40"), { type: "setChargeRule", id: "p", rule: "in_proportion" })],
+  ["ten lines and a typed total", (type) => run(withLines(type), ...own("n0", "🍜".repeat(20), "3"), ...own("n1", chargeName("ที่".repeat(14)), "7.77"), ...own("n2", "off", "12", true), ...SUGGESTED_CHARGES.slice(0, 3).flatMap((c, i) => own(`g${i}`, c.name, "1.01")), { type: "typeTotal", value: 1200 })],
   ["a discount in percent alone", (type) => run(typed(type), ...line("food_discount", "12.5"), { type: "setChargeUnit", id: "food_discount", unit: "percent" })],
 ];
 
@@ -267,6 +275,17 @@ describe("names on a draft", () => {
   });
 });
 
+it("a shared item keeps the order its people were tapped in: the spare satang stays with the same person", async () => {
+  // 100.00 over three: the first one tapped, Bob, has 33.34.
+  const only: FormAction[] = [{ type: "removeItem", id: "i2" }, { type: "removeItem", id: "i3" }, { type: "updateItem", id: "i1", patch: { price: "100", qty: "1" } }, { type: "clearAssign", itemId: "i1" }];
+  const s = run(typed("personal"), ...only, ...["b", "a", "o"].map((localId): FormAction => ({ type: "toggleAssign", itemId: "i1", localId })), ...line("fee", "40"));
+  expect(shown(s).people.map((p) => p[2])).toEqual([33.33, 33.33, 33.34]);
+  const { body } = await answer(await saveDraft(request("POST", buildDraftBody(s))));
+  const again = reopen(await read(body.bill._id));
+  expect(contents(again)).toEqual(contents(s));
+  expect(shown(again)).toEqual(shown(s));
+});
+
 // Whatever a person types within the limits: shown and stored are one.
 it("100 random forms, each split type in turn", async () => {
   let seed = 89;
@@ -288,4 +307,45 @@ it("100 random forms, each split type in turn", async () => {
     expect(res.body.error, `form ${i}`).toBeUndefined();
     expect(stored(await read(res.body.bill._id)), `form ${i}`).toEqual(shown(s));
   }
+});
+
+// #90: the name the Owner gave, wherever the opened bill's lines are read.
+describe("a bill opened with a named line", () => {
+  it("has the name on the receipt, in Ann's parts and in her LINE notice, and is told apart from the food", async () => {
+    const name = "ค่าจอดรถ <b> 🍜";
+    const s = run(typed("personal"), { type: "addPreset", preset: "restaurant", ids: ["r1", "r2"] }, ...own("n", name, "40"), ...own("d", "คูปองวันเกิด", "10", true));
+    const { body } = await answer(await createBill(request("POST", buildPublishBody(s))));
+    expect(body.error).toBeUndefined();
+    const bill = await read(body.bill._id);
+    // 1,000 + 100 + 77 + 40 - 10; Ann: 300 + 30 + 23.10 + 13.33 - 3.33
+    expect(bill.totalPrice).toBe(1207);
+    expect(rowsBeforeTotal(bill as never)).toEqual([{ label: "ค่าบริการ 10%", amount: 100 }, { label: "VAT 7%", amount: 77 }, { label: name, amount: 40 }, { label: "คูปองวันเกิด", amount: -10 }]);
+    const ann = bill.participants.find((p) => p.name === "Ann")!;
+    expect(shareRows(bill.chargeLines as never, ann).slice(3)).toEqual([{ label: name, amount: 13.33 }, { label: "คูปองวันเกิด", amount: -3.33 }]);
+
+    const texts: string[] = [];
+    vi.stubEnv("LINE_CHANNEL_ACCESS_TOKEN", "test-token");
+    vi.stubEnv("PUBLIC_APP_URL", "https://app.example.com");
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {
+      texts.push(JSON.parse(init.body).messages[0].text);
+      return { ok: true, text: async () => "" };
+    });
+    await t.db().collection("users").updateOne({ _id: t.ann }, { $set: { line: { userId: "Ann", linkedAt: t.LONG_AGO }, lineNotifyEnabled: true } });
+    const { notifyBillAddedYou } = await vi.importActual<typeof import("@/lib/notify")>("@/lib/notify");
+    await notifyBillAddedYou({ billId: bill._id as never, actorUserId: t.olive });
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    expect(texts).toHaveLength(1);
+    expect(texts[0]).toContain(`• ${name}: ฿13.33\n• คูปองวันเกิด: `);
+  });
+
+  it("the server keeps ten lines and refuses the eleventh the form never sends, and nothing is written", async () => {
+    const s = run(typed("equal"), ...Array.from({ length: 10 }, (_, i) => own(`f${i}`, `Fee ${i}`, "3")).flat());
+    const more = buildPublishBody(s);
+    const line11 = { ...more.chargeLines![0], name: "Fee x" };
+    const refused = await answer(await createBill(request("POST", { ...more, totalPrice: 1033, chargeLines: [...more.chargeLines!, line11] })));
+    expect(refused.body.error).toContain("10 บรรทัด");
+    expect(await bills()).toHaveLength(0);
+    expect((await answer(await createBill(request("POST", more)))).body.error).toBeUndefined();
+  });
 });

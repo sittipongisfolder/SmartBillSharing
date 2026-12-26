@@ -26,7 +26,7 @@ function FieldErrors({ problems, field }: { problems: Problem[]; field: string }
   return (
     <div id={`err-${field}`}>
       {mine.map((p) => (
-        <p key={p.message} className="error-text">
+        <p key={p.message} className="error-text wrap-anywhere">
           {p.message}
         </p>
       ))}
@@ -128,7 +128,7 @@ export default function CreateBillForm({ initialType, draftId = "" }: { initialT
             </div>
           ) : null}
           {problems.length > 0 && !refusal ? (
-            <ul className="mt-1 list-disc pl-5">
+            <ul className="mt-1 list-disc pl-5 wrap-anywhere">
               {problems.map((p) => (
                 <li key={p.message}>{p.message}</li>
               ))}
@@ -283,7 +283,7 @@ export default function CreateBillForm({ initialType, draftId = "" }: { initialT
               lines={state.lines}
               amounts={computed.lineAmounts}
               byItem={byItem}
-              discountTooLarge={computed.chargeProblem !== null && computed.chargeProblem.code !== "amount_too_large"}
+              problem={computed.chargeProblem}
               newId={actions.newId}
               dispatch={dispatch}
             />

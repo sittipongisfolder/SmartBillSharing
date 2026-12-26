@@ -1,7 +1,8 @@
 // Who pays how much, for the three ways of splitting. Every money rule, the
 // percent figures included, comes from lib/money.ts.
-import type { ChargeLine, ChargesProblem } from "@/lib/charges";
+import type { ChargeLine } from "@/lib/charges";
 import { addSatang, fromSatang, splitByItems, splitEqually, toSatang } from "@/lib/money";
+import type { FormChargeProblem } from "./chargeProblem";
 import { chargesOf } from "./charges";
 import { isSelectableParticipant } from "./draftRows";
 import { percentShares } from "./percentShares";
@@ -34,7 +35,7 @@ export type Computed = {
   /** Whether the bill has any line, an adjustment alone included, and is sent with them. Any other bill is sent as before Charge lines. */
   charged: boolean;
   /** Why the lines leave no bill that can be opened. */
-  chargeProblem: ChargesProblem | null;
+  chargeProblem: FormChargeProblem | null;
 };
 
 /** The people an item is really on: its picks that are still on the bill, once each. */

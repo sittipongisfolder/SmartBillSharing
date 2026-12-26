@@ -6,7 +6,7 @@ import { isSelectableParticipant, type DraftDbParticipant } from "./draftRows";
 import { applyDraftRows, nextGuestName, waitingGuests } from "./draft";
 import { clampPercent, formatAmount, parseMoney } from "@/lib/money";
 import type { ChargeUnit, SplitRule } from "@/lib/charges/types";
-import { chargeText, hasCharge } from "./charges";
+import { PRESETS, chargeText, withNewCharge, withPreset, type Preset } from "./charges";
 import { computeBill, pickedIds } from "./shares";
 import { percentView } from "./percentRows";
 import { validateBill } from "./validate";
@@ -29,8 +29,10 @@ export type FormAction =
   | { type: "typeTotal"; value: number }
   /** Back to the computed total: the items and the Charge lines. */
   | { type: "useItemsTotal" }
-  /** A Charge line's card; one of the same kind and name is not added twice. */
+  /** A Charge line's card: not under a blank name or one that is there already, and no more than ten. */
   | { type: "addCharge"; id: string; charge: Omit<ChargeRow, "id"> }
+  /** The lines of a preset that are not there yet, all or none; `ids`: one for each line it can add. */
+  | { type: "addPreset"; preset: Preset["id"]; ids: string[] }
   /** The text of a line's field ("" = emptied: the card stays, the line does not count). */
   | { type: "typeCharge"; id: string; text: string }
   /** Percent or baht: a discount only. */
@@ -89,6 +91,11 @@ function withAssignment(state: FormState, itemId: string, change: (picked: strin
   return { ...state, items: state.items.map((row) => (row.id === itemId ? { ...row, assignedTo: change(row.assignedTo) } : row)) };
 }
 
+/** The same state when the lines are the same list. */
+function withLines(state: FormState, lines: ChargeRow[]): FormState {
+  return lines === state.lines ? state : { ...state, lines };
+}
+
 /** Change one Charge line's card; the others stay. */
 function withCharge(state: FormState, id: string, change: (line: ChargeRow) => ChargeRow): FormState {
   return { ...state, lines: state.lines.map((line) => (line.id === id ? change(line) : line)) };
@@ -116,8 +123,11 @@ export function formReducer(state: FormState, action: FormAction): FormState {
     case "useItemsTotal":
       return { ...state, typedTotal: null };
     case "addCharge":
-      if (hasCharge(state.lines, action.charge)) return state;
-      return { ...state, lines: [...state.lines, { ...action.charge, id: action.id }] };
+      return withLines(state, withNewCharge(state.lines, action.charge, action.id));
+    case "addPreset": {
+      const preset = PRESETS.find((p) => p.id === action.preset);
+      return preset ? withLines(state, withPreset(state.lines, preset, action.ids)) : state;
+    }
     case "typeCharge":
       return withCharge(state, action.id, (line) => ({ ...line, value: chargeText(line.unit, action.text, line.value) }));
     case "setChargeUnit":

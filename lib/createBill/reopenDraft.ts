@@ -79,7 +79,8 @@ export function stateFromDraft(bill: SavedDraft, newId: () => string): FormState
       name: it.splitMode === "single" || it.splitMode === "shared" ? withoutTag(it.items) || `รายการที่ ${index + 1}` : it.items,
       qty: String(it.qty ?? 1),
       price: text(it.unitPrice ?? it.price),
-      assignedTo: participants.filter((p) => picked.includes(p.participantId ?? "")).map((p) => p.localId),
+      // In the stored order, the one they were tapped in: the spare satang go by it.
+      assignedTo: picked.flatMap((id) => participants.find((p) => p.participantId === id)?.localId ?? []),
     };
   });
 

@@ -2,7 +2,6 @@
 // with the field it belongs to and today's sentence for the person.
 import { formatAmount } from "@/lib/money";
 import { isSelectableParticipant } from "./draftRows";
-import { chargeProblemText } from "./charges";
 import { computeBill } from "./shares";
 import { MAX_BILL_ITEMS, type BillInput, type Problem } from "./types";
 
@@ -34,7 +33,7 @@ export function validateBill(input: BillInput): Problem[] {
     problems.push({ field: "items", message: "ต้องมีรายการที่ใส่ราคาแล้วอย่างน้อย 1 รายการ" });
   }
   if (computed.chargeProblem) {
-    problems.push({ field: "charges", message: chargeProblemText(computed.chargeProblem, people) });
+    problems.push({ field: "charges", message: computed.chargeProblem.message });
   }
   const hasTotal = computed.total.total > 0;
   if (!hasTotal && !computed.chargeProblem) problems.push({ field: "total", message: "ยอดรวมต้องมากกว่า 0 บาท" });

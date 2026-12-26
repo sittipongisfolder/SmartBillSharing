@@ -40,7 +40,8 @@ export * from "./types";
 export const MAX_CHARGE_LINES = 10;
 /** The most characters in a line's name. */
 export const MAX_CHARGE_NAME = 40;
-const ADJUSTMENT_NAME = "ปรับยอด";
+/** The name of the line a typed Bill total makes. */
+export const ADJUSTMENT_NAME = "ปรับยอด";
 const MAX_SATANG = toSatang(MAX_AMOUNT);
 
 /** Per kind: the units it can be typed in, and its Split rule on a by-item bill until the Owner switches it. */
