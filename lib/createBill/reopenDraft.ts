@@ -2,7 +2,7 @@
 // what the bill is, not every key that was pressed: a card without a value and an
 // item without a name were never sent, and a percent bill holds amounts only.
 import type { StoredChargeLine } from "@/lib/billCharges";
-import { fromSatang, percentOfSatang, toSatang } from "@/lib/money";
+import { fromSatang, percentOfSatang, subtractSatang, toSatang, moneyInSatang } from "@/lib/money";
 import { isDefaultDraftTitle } from "./draft";
 import type { DraftDbParticipant } from "./draftRows";
 import { newItem, type FormState } from "./formState";
@@ -22,6 +22,7 @@ export type SavedDraft = {
   items: Array<{ items: string; qty?: number; unitPrice?: number; price: number; splitMode?: string; assignedParticipantIds?: string[] }>;
   participants: DraftDbParticipant[];
   chargeLines?: StoredChargeLine[];
+  wholeBaht?: boolean;
   receiptImageUrl?: string;
   receiptImagePublicId?: string;
 };
@@ -34,6 +35,9 @@ const text = (value: number) => (value > 0 ? String(value) : "");
  * nothing but the tag, or a piece of it, is left, the name is "".
  */
 const withoutTag = (name: string) => name.replace(/^\[.*?(\] |\]?$)/, "");
+
+/** The Share before whole-baht rounding: many percents round to the same baht, and only these tell which was typed. */
+const beforeRounding = ({ amount = 0, parts }: DraftDbParticipant) => fromSatang(subtractSatang(toSatang(amount), moneyInSatang(parts?.rounding ?? 0)));
 
 /**
  * The percents that give the stored Shares back; where none do, the Shares
@@ -100,8 +104,9 @@ export function stateFromDraft(bill: SavedDraft, newId: () => string): FormState
     ),
     typedTotal: isTyped ? bill.totalPrice : null,
     ...(adjustment?.rule === "equally" ? { adjustmentRule: adjustment.rule } : {}),
+    wholeBaht: bill.wholeBaht === true,
     percent: {},
     ownerKey: participants[0]?.localId,
   };
-  return bill.splitType === "percentage" ? { ...state, percent: percentEntries(state, bill.participants.map((p) => fromSatang(toSatang(p.amount ?? 0)))) } : state;
+  return bill.splitType === "percentage" ? { ...state, percent: percentEntries({ ...state, wholeBaht: false }, bill.participants.map(beforeRounding)) } : state;
 }

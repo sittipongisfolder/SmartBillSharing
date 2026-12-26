@@ -12,6 +12,7 @@ A Charge line is stored with the value as typed (10%) and the amount it came to 
 
 - The form and the server call one calculation module (`lib/charges`), so their line amounts agree to the satang.
 - On a percent or by-item bill, a body whose sums hold but whose split is unfair is accepted, as it is today.
+- With whole-baht rounding on, the server also checks the rounding: every Share but the Owner's is the whole baht nearest to that person's own parts, and the Owner's takes the difference. A percent or by-item draft sent without parts is unfinished: it is stored unchecked, and checked when it is opened.
 - Bills from before have no lines and no parts; they are read as before, with no migration.
 - A bill sent without lines keeps the Shares it had before Charge lines, also with a typed Bill total: each person's part of the adjustment is their Share less their items, unless the Owner switches the adjustment's Split rule.
 - Food discounts over the Items total are refused, also when a fee or a typed Bill total would keep the Bill total above zero.

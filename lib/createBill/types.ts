@@ -65,6 +65,8 @@ export type BillInput = {
   typedTotal: number | null;
   /** By item: how the difference a typed total leaves is split; missing = the default. */
   adjustmentRule?: SplitRule;
+  /** Every Share but the owner's is rounded to whole baht; missing = off. */
+  wholeBaht?: boolean;
   /** Percent rows by participant localId (percentage only). */
   percent: Record<string, PercentEntry>;
   /** localId of the bill's owner (by-item: who takes an unassigned item). */

@@ -178,8 +178,8 @@ export function useCreateBill(initialType: SplitType, draftId = "") {
   const allProblems = useMemo(() => formProblems(state), [state]);
   // Problems show once the person has tried to save, and follow edits after that.
   const problems = attempted ? allProblems : [];
-  // A discount that leaves no bill is said under the lines at once.
-  const chargeProblems = useMemo(() => allProblems.filter((p) => p.field === "charges"), [allProblems]);
+  // A discount or a rounding that leaves no bill is said at once, under the lines or under the switch.
+  const chargeProblems = useMemo(() => allProblems.filter((p) => p.field === "charges" || p.field === "wholeBaht"), [allProblems]);
 
   const save = useCallback(async () => {
     // An invite saves the draft itself: a save beside it could make a second one.

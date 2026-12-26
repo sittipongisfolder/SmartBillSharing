@@ -76,12 +76,13 @@ const withLines = (splitType: SplitType) => run(typed(splitType), ...line("food_
 /** What the screen shows of the money. */
 const shown = (s: FormState) => {
   const c = computeBill(s);
-  return { total: c.total.total, lines: c.lines.map((l) => [l.kind, l.name, l.value, l.unit, l.rule ?? undefined, l.amount]), people: c.rows.map((r) => [r.participant.name, r.amount, r.parts?.items, r.parts?.lines]) };
+  return { wholeBaht: s.wholeBaht, total: c.total.total, lines: c.lines.map((l) => [l.kind, l.name, l.value, l.unit, l.rule ?? undefined, l.amount]), people: c.rows.map((r) => [r.participant.name, r.amount, r.parts?.items, r.parts?.lines, r.parts?.rounding]) };
 };
 const stored = (b: Stored) => ({
+  wholeBaht: b.wholeBaht === true,
   total: b.totalPrice,
   lines: (b.chargeLines ?? []).map((l) => [l.kind, l.name, l.value, l.unit, l.rule ?? undefined, l.amount]),
-  people: b.participants.map((p) => [p.name, p.amount, p.parts?.items, p.parts?.lines]),
+  people: b.participants.map((p) => [p.name, p.amount, p.parts?.items, p.parts?.lines, p.parts?.rounding]),
 });
 /** What the Owner typed, without the ids a form makes up for itself. */
 const contents = (s: FormState) => {
@@ -98,6 +99,7 @@ const contents = (s: FormState) => {
 let n = 0;
 const reopen = (b: SavedDraft) => stateFromDraft(b, () => `new${n++}`);
 
+const WHOLE: FormAction = { type: "setWholeBaht", on: true };
 const TYPES: SplitType[] = ["equal", "personal", "percentage"];
 const FORMS: Array<[string, (type: SplitType) => FormState]> = [
   ["the reference case", withLines],
@@ -107,6 +109,10 @@ const FORMS: Array<[string, (type: SplitType) => FormState]> = [
   // #90: names of the Owner's own, a discount larger than the fees (45.50), and all ten lines beside an adjustment.
   ["named lines, more off the fees than they are", (type) => run(typed(type), ...own("p", "ค่าแพลตฟอร์ม", "5.5"), ...own("s", "ส่วนลดค่าส่ง", "100", true), ...line("fee", "40"), { type: "setChargeRule", id: "p", rule: "in_proportion" })],
   ["ten lines and a typed total", (type) => run(withLines(type), ...own("n0", "🍜".repeat(20), "3"), ...own("n1", chargeName("ที่".repeat(14)), "7.77"), ...own("n2", "off", "12", true), ...SUGGESTED_CHARGES.slice(0, 3).flatMap((c, i) => own(`g${i}`, c.name, "1.01")), { type: "typeTotal", value: 1200 })],
+  // #91
+  ["whole baht", (type) => run(withLines(type), WHOLE)],
+  ["whole baht and a typed total", (type) => run(withLines(type), { type: "typeTotal", value: 1100 }, WHOLE)],
+  ["whole baht without a line", (type) => run(typed(type), { type: "updateItem", id: "i2", patch: { price: "300.4" } }, WHOLE)],
   ["a discount in percent alone", (type) => run(typed(type), ...line("food_discount", "12.5"), { type: "setChargeUnit", id: "food_discount", unit: "percent" })],
 ];
 
@@ -192,6 +198,56 @@ describe("a draft that is half done", () => {
   it("an amount typed in baht for a person is the same Share again", async () => {
     const s = run(withLines("percentage"), { type: "typeAmount", localId: "o", text: "333.33" }, { type: "typeAmount", localId: "a", text: "0.01" }, { type: "typeAmount", localId: "b", text: "765.96" });
     expect(computeBill(await keep(s)).rows.map((r) => r.amount)).toEqual([333.33, 0.01, 765.96]);
+  });
+});
+
+describe("a draft with whole baht (#91)", () => {
+  const save = async (s: FormState) => (await answer(await saveDraft(request("POST", buildDraftBody(s))))).body;
+  const again = async (s: FormState) => reopen(await read((await save(s)).bill._id));
+
+  it("percents typed come back as typed, not as those of the rounded Shares, and so do amounts in baht", async () => {
+    const s = run(withLines("percentage"), WHOLE);
+    expect(Object.values((await again(s)).percent).map((e) => e.percent)).toEqual([50, 30, 20]);
+    // Rounding hides which amounts were typed: 333.33, 0.60 and 765.37 are 333.30, 1.00 and 765.00.
+    const baht = run(s, ...(["333.33", "0.6", "765.37"].map((text, i) => ({ type: "typeAmount", localId: "oab"[i], text })) as FormAction[]));
+    expect(computeBill(baht).rows.map((r) => r.amount)).toEqual([333.3, 1, 765]);
+    expect(shown(await again(baht))).toEqual(shown(baht));
+  });
+
+  it("percents not finished: the switch and the percents typed come back", async () => {
+    const s = run(withLines("percentage"), WHOLE, { type: "typePercent", localId: "b", text: "" });
+    const back = await again(s);
+    expect([back.wholeBaht, Object.values(back.percent).map((e) => e.percent)]).toEqual([true, [50, 30, ""]]);
+  });
+
+  it("switched off and saved again: the option and the rounding parts are gone", async () => {
+    const id = (await save(run(typed("personal"), WHOLE))).bill._id;
+    const off = run(reopen(await read(id)), { type: "setWholeBaht", on: false });
+    expect((await answer(await updateDraft(request("PATCH", buildDraftBody(off)), at(id)))).status).toBe(200);
+    const [row] = await bills();
+    expect(row).not.toHaveProperty("wholeBaht");
+    expect(row).not.toHaveProperty("chargeLines");
+    expect(row.participants.some((p: object) => "parts" in p)).toBe(false);
+  });
+
+  it("the switch alone, before any item", async () => {
+    expect((await again(run(initialFormState("equal", "o", "i1"), { type: "setOwner", userId: String(t.olive), name: "Olive" }, WHOLE))).wholeBaht).toBe(true);
+  });
+
+  it.each(TYPES)("%s: rounding that takes the Owner below zero can be saved, says so again, and cannot be opened", async (type) => {
+    // 0.53 or 0.54 each; at 1.00 for Ann and for Bob the Owner is at -0.40.
+    const prices = ["0.53", "0.54", "0.53"].map((price, i): FormAction => ({ type: "updateItem", id: `i${i + 1}`, patch: { price, qty: "1" } }));
+    const percents = ["33.33", "33.33", "33.34"].map((text, i): FormAction => ({ type: "typePercent", localId: "oab"[i], text }));
+    const s = run(typed(type), ...prices, ...percents, WHOLE);
+    const { error, bill } = await save(s);
+    expect(error).toBeUndefined();
+    const back = reopen(await read(bill._id));
+    for (const form of [s, back]) expect(formProblems(form)).toMatchObject([{ field: "wholeBaht", message: expect.stringContaining("0.40") }]);
+    expect(shown(back)).toEqual(shown(s));
+    const before = await bills();
+    expect((await answer(await publishBill(request("PATCH", buildPublishBody(back)), at(bill._id)))).status).toBe(400);
+    expect(await bills()).toEqual(before);
+    expect(formProblems(run(back, { type: "setWholeBaht", on: false }))).toEqual([]);
   });
 });
 

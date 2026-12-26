@@ -1,7 +1,7 @@
 // The bodies the create form sends: the draft (POST/PATCH /api/bills/draft) and
 // the publish (POST /api/bills, PATCH /api/bills/{id}/publish). A bill with
-// Charge lines sends them and everyone's parts as computeBill shows them; any
-// other bill is sent as before there were lines, field for field.
+// Charge lines or whole-baht rounding sends them and everyone's parts as
+// computeBill shows them; any other bill is sent as before, field for field.
 import { isSelectableParticipant } from "./draftRows";
 import type { ChargeLine } from "@/lib/charges/types";
 import { computeBill, pickedIds, type ShareRow } from "./shares";
@@ -40,8 +40,10 @@ export type DraftBody = {
   participants: BodyParticipant[];
   description: string;
   items: BodyItem[];
-  /** Only on a bill with Charge lines. */
+  /** Only on a bill with Charge lines or whole-baht rounding. */
   chargeLines?: BodyChargeLine[];
+  /** Only when it is on. */
+  wholeBaht?: true;
   receiptImageUrl?: string;
   receiptImagePublicId?: string;
 };
@@ -127,6 +129,7 @@ function buildDraft(input: BillInput): DraftBody {
     ...(computed.charged
       ? { chargeLines: computed.lines.map(({ kind, name, value, unit, rule, amount }) => ({ kind, name, value, unit, ...(rule ? { rule } : {}), amount })) }
       : {}),
+    ...(input.wholeBaht ? { wholeBaht: true } : {}),
     ...(input.receiptImageUrl ? { receiptImageUrl: input.receiptImageUrl } : {}),
     ...(input.receiptImagePublicId ? { receiptImagePublicId: input.receiptImagePublicId } : {}),
   };

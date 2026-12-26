@@ -293,6 +293,84 @@ const refusals: Array<[string, Body, string]> = [
     }),
     PARTS_OFF,
   ],
+  // #91: whole baht. In every row below all the sums hold; only the rounding is not the one of the calculation.
+  ["whole baht is claimed and no Share is rounded", byItem({ wholeBaht: true }), PARTS_OFF],
+  [
+    "whole baht is claimed and the rounding parts are all 0, on a percent bill",
+    byPercent({ wholeBaht: true, participants: byPercent().participants.map((p) => ({ ...p, parts: { ...p.parts!, rounding: 0 } })) }),
+    PARTS_OFF,
+  ],
+  [
+    "whole baht up to the wrong baht (Ann's 331.12 as 332.00, the Owner gains it)",
+    byItem({
+      wholeBaht: true,
+      participants: people([
+        [542.3, { items: 500, lines: [-50, 45, 34.65, 13.34], rounding: -0.69 }],
+        [332, { items: 300, lines: [-30, 27, 20.79, 13.33], rounding: 0.88 }],
+        [225, { items: 200, lines: [-20, 18, 13.86, 13.33], rounding: -0.19 }],
+      ]),
+    }),
+    PARTS_OFF,
+  ],
+  [
+    "whole baht with Bob taking the difference in place of the Owner",
+    byItem({
+      wholeBaht: true,
+      participants: people([
+        [543, { items: 500, lines: [-50, 45, 34.65, 13.34], rounding: 0.01 }],
+        [331, { items: 300, lines: [-30, 27, 20.79, 13.33], rounding: -0.12 }],
+        [225.3, { items: 200, lines: [-20, 18, 13.86, 13.33], rounding: 0.11 }],
+      ]),
+    }),
+    PARTS_OFF,
+  ],
+  [
+    "whole baht with a half rounded down (Ann's 1.50 as 1.00)",
+    byItem({
+      wholeBaht: true,
+      totalPrice: 3,
+      items: [formItem("Ice", 1.5, t.olive), formItem("Tea", 1.5, t.ann)],
+      chargeLines: [],
+      participants: people([
+        [2, { items: 1.5, lines: [], rounding: 0.5 }],
+        [1, { items: 1.5, lines: [], rounding: -0.5 }],
+        [0, { items: 0, lines: [], rounding: 0 }],
+      ]),
+    }),
+    PARTS_OFF,
+  ],
+  [
+    // 0.53, 0.54, 0.53: Ann and Bob at 1.00 leave the Owner -0.40, so Bob is sent at 0.60.
+    "whole baht that would take the Owner below zero, hidden in Bob's Share",
+    byItem({
+      wholeBaht: true,
+      totalPrice: 1.6,
+      items: [formItem("Ice", 0.53, t.olive), formItem("Tea", 0.54, t.ann), formItem("Gum", 0.53, t.bob)],
+      chargeLines: [],
+      participants: people([
+        [0, { items: 0.53, lines: [], rounding: -0.53 }],
+        [1, { items: 0.54, lines: [], rounding: 0.46 }],
+        [0.6, { items: 0.53, lines: [], rounding: 0.07 }],
+      ]),
+    }),
+    PARTS_OFF,
+  ],
+  [
+    // 0.90 off equally: Ann and Bob, who had nothing, stand at -0.30 before rounding.
+    "whole baht that hides a Share below zero",
+    byItem({
+      wholeBaht: true,
+      totalPrice: 99.1,
+      items: [formItem("Crab", 100, t.olive)],
+      chargeLines: [{ kind: "food_discount", name: "ส่วนลด", value: 0.9, unit: "baht", rule: "equally", amount: 0.9 }],
+      participants: people([
+        [99.1, { items: 100, lines: [-0.3], rounding: -0.6 }],
+        [0, { items: 0, lines: [-0.3], rounding: 0.3 }],
+        [0, { items: 0, lines: [-0.3], rounding: 0.3 }],
+      ]),
+    }),
+    PARTS_OFF,
+  ],
   [
     "one person has no parts",
     byItem({

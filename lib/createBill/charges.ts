@@ -147,7 +147,7 @@ export function chargeText(unit: ChargeUnit, raw: string, before: string): strin
 
 export type FormCharges = {
   result: ChargesResult;
-  /** Whether the bill has any line, so is sent with them. */
+  /** Whether the bill has any line or whole-baht rounding, so is sent with lines and parts. */
   charged: boolean;
   lines: ChargeLine[];
   lineAmounts: Record<string, number>;
@@ -156,8 +156,8 @@ export type FormCharges = {
   problem: FormChargeProblem | null;
 };
 
-/** The ones that are about the lines; the others belong to the people and the percents. */
-const LINE_PROBLEMS: Array<ChargesProblem["code"]> = ["total_not_positive", "food_discount_over_items", "negative_share", "amount_too_large"];
+/** The ones that are about the lines or the rounding; the others belong to the people and the percents. */
+const LINE_PROBLEMS: Array<ChargesProblem["code"]> = ["total_not_positive", "food_discount_over_items", "negative_share", "rounding_negative_owner", "amount_too_large"];
 
 /** The form's lines worked out for the people on the bill, from the items that will be saved. */
 export function chargesOf(input: BillInput, people: Participant[]): FormCharges {
@@ -171,14 +171,14 @@ export function chargesOf(input: BillInput, people: Participant[]): FormCharges 
     ...(input.adjustmentRule ? { adjustmentRule: input.adjustmentRule } : {}),
     participants: people.map((p) => ({ key: p.localId, percent: input.percent[p.localId] })),
     ownerKey: owner?.localId ?? "",
-    wholeBaht: false,
+    wholeBaht: input.wholeBaht === true,
   };
   const result = calculateCharges(calculated);
 
   const lines = result.lines ?? [];
   const adjustment = lines.find((line) => line.kind === "adjustment");
   // The adjustment of a typed total is a line too, also when it is the only one.
-  const charged = filled.length > 0 || adjustment !== undefined;
+  const charged = filled.length > 0 || adjustment !== undefined || calculated.wholeBaht;
   const first = result.ok ? null : result.problems[0];
   const isAboutLines = charged && first !== null && LINE_PROBLEMS.includes(first.code);
   // With no priced item yet the bill is empty, not over-discounted.

@@ -26,14 +26,16 @@ export function validateBill(input: BillInput): Problem[] {
   }
   // More would not all be kept, and the lines would no longer match the items.
   if (computed.charged && input.items.filter((row) => row.name.trim()).length > MAX_BILL_ITEMS) {
-    problems.push({ field: "items", message: `บิลที่มีค่าใช้จ่ายเพิ่มเติม ส่วนลด หรือยอดที่ปรับ มีรายการได้ไม่เกิน ${MAX_BILL_ITEMS} รายการ` });
+    problems.push({ field: "items", message: `บิลที่มีค่าใช้จ่ายเพิ่มเติม ส่วนลด ยอดที่ปรับ หรือการปัดเศษ มีรายการได้ไม่เกิน ${MAX_BILL_ITEMS} รายการ` });
   }
   // The server keeps no bill without a priced item, whatever a fee or a typed total adds.
   if (computed.total.total > 0 && !(computed.total.itemsSum > 0) && input.items.some((row) => row.name.trim())) {
     problems.push({ field: "items", message: "ต้องมีรายการที่ใส่ราคาแล้วอย่างน้อย 1 รายการ" });
   }
   if (computed.chargeProblem) {
-    problems.push({ field: "charges", message: computed.chargeProblem.message });
+    // Rounding has its switch under the Bill total: its sentence stands there.
+    const field = computed.chargeProblem.code === "rounding_negative_owner" ? "wholeBaht" : "charges";
+    problems.push({ field, message: computed.chargeProblem.message });
   }
   const hasTotal = computed.total.total > 0;
   if (!hasTotal && !computed.chargeProblem) problems.push({ field: "total", message: "ยอดรวมต้องมากกว่า 0 บาท" });

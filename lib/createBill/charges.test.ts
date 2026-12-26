@@ -3,7 +3,7 @@ import { MAX_ITEMS } from "@/lib/billParticipants";
 import { MAX_CHARGE_LINES, MAX_CHARGE_NAME, type ChargeInputKind } from "@/lib/charges";
 import { PRESETS, QUICK_CHARGES, SUGGESTED_CHARGES, chargeName, chargeText, isCutToFees, isFull, isNameCut, namedCharge, nameProblem, roomNote, withPreset } from "./charges";
 import { formProblems, formReducer, initialFormState, isDirty, statusPill, type FormAction, type FormState } from "./formState";
-import { MAX_BILL_ITEMS, buildDraftBody, buildPublishBody, computeBill, type SplitType } from "./index";
+import { MAX_BILL_ITEMS, buildDraftBody, buildPublishBody, computeBill, roundedToZero, type SplitType } from "./index";
 
 // Ticket #89, seam 3 of spec #86: the form's state and the body it sends.
 // Amounts are the spec's reference case, or worked by hand beside the row.
@@ -578,5 +578,93 @@ describe("the ten lines a bill can have", () => {
     const s = run(dinner("equal"), add("vat"), ...fees(8));
     expect(roomNote(s.lines)).not.toContain("ร้านอาหาร");
     expect(withPreset(s.lines, PRESETS[0], ["x", "y"])).toHaveLength(10);
+  });
+});
+
+// Ticket #91: every Share but the Owner's in whole baht.
+describe("whole baht", () => {
+  const whole = (on = true): FormAction => ({ type: "setWholeBaht", on });
+  const roundings = (s: FormState) => computeBill(s).rows.map((r) => r.parts?.rounding);
+  const prices = (...list: string[]) => list.map((price, i): FormAction => ({ type: "updateItem", id: `i${i + 1}`, patch: { price } }));
+
+  it("is off until the Owner turns it on", () => {
+    expect(initialFormState("equal", "a", "i1").wholeBaht).toBe(false);
+    expect(run(dinner("equal"), whole()).wholeBaht).toBe(true);
+    expect(run(dinner("equal"), whole(), whole(false))).toEqual(dinner("equal"));
+  });
+
+  // By hand from REFERENCE: B and C to the nearest baht, A what is left of 1,099.30.
+  it.each<[SplitType, number[], number[]]>([
+    ["personal", [543.3, 331, 225], [0.31, -0.12, -0.19]],
+    ["percentage", [549.3, 330, 220], [-0.35, 0.21, 0.14]],
+    ["equal", [367.3, 366, 366], [0.86, -0.43, -0.43]],
+  ])("%s: the reference case, its parts and its body; the Bill total stays 1,099.30", (type, want, rounding) => {
+    const s = reference(type, whole());
+    const shown = computeBill(s);
+    expect([shown.total.total, shares(s), roundings(s)]).toEqual([1099.3, want, rounding]);
+    expect(shown.rows.map((r) => [r.parts?.items, r.parts?.lines])).toEqual(REFERENCE[type].map(([, items, lines]) => [items, lines]));
+    expect(formProblems(s)).toEqual([]);
+    for (const body of [buildPublishBody(s), buildDraftBody(s)]) {
+      expect(body).toMatchObject({ wholeBaht: true, totalPrice: 1099.3 });
+      expect(body.participants.map(({ amount, parts }) => [amount, parts?.rounding])).toEqual(want.map((amount, i) => [amount, rounding[i]]));
+    }
+  });
+
+  it("without a line: 100.00 over three is 34, 33, 33, sent with parts and an empty list of lines", () => {
+    const s = run(dinner("equal"), ...prices("50", "30", "20"), whole());
+    expect([shares(s), roundings(s)]).toEqual([[34, 33, 33], [0.66, -0.33, -0.33]]);
+    expect(wire(buildPublishBody(s))).toMatchObject({ wholeBaht: true, chargeLines: [], participants: [{ amount: 34, parts: { items: 33.34, lines: [], rounding: 0.66 } }, {}, {}] });
+  });
+
+  it("off, the body does not name it, with lines or without", () => {
+    for (const s of [dinner("equal"), reference("equal"), run(reference("equal"), whole(), whole(false))]) expect(wire(buildPublishBody(s))).not.toHaveProperty("wholeBaht");
+  });
+
+  it("stays on when the split type changes, a receipt is read, the draft is lost or the total is typed", () => {
+    const s = reference("personal", whole());
+    const read: FormAction = { type: "applyRead", title: null, items: [{ id: "r1", name: "Set", qty: "1", price: "500", assignedTo: [] }] };
+    for (const action of [{ type: "setSplitType", splitType: "equal" }, read, { type: "restartKeepingItems" }, { type: "typeTotal", value: 1100 }, { type: "useItemsTotal" }] as FormAction[]) expect(run(s, action).wholeBaht).toBe(true);
+    expect(shares(run(s, { type: "typeTotal", value: 1100 }))).toEqual([544, 331, 225]);
+  });
+
+  it("that takes the Owner below zero is said under the switch, with the way out, and stops the bill", () => {
+    // 0.53, 0.54, 0.53: B and C at 1.00 leave A -0.40.
+    const s = run(dinner("personal"), ...prices("0.53", "0.54", "0.53"), whole());
+    expect(formProblems(s)).toEqual([{ field: "wholeBaht", message: expect.stringContaining("0.40") }]);
+    expect(statusPill(s).tone).toBe("bad");
+    expect(buildDraftBody(s).participants.every((p) => p.parts === undefined)).toBe(true);
+    expect(formProblems(run(s, whole(false)))).toEqual([]);
+  });
+
+  it("that takes a Share to 0 opens, and says who then pays nothing; never the Owner", () => {
+    const zero = (s: FormState) => roundedToZero(computeBill(s), s.ownerKey);
+    // C's 0.49 is 0.00; A gets it.
+    const s = run(dinner("personal"), ...prices("500", "300", "0.49"), whole());
+    expect([shares(s), zero(s), formProblems(s)]).toEqual([[500.49, 300, 0], ["C"], []]);
+    // 0.50 is 1.00; a person with nothing has nothing rounded; off, nobody.
+    expect(zero(run(s, ...prices("500", "300", "0.5")))).toEqual([]);
+    expect(zero(run(s, ...prices("500", "300", "")))).toEqual([]);
+    expect(zero(run(s, whole(false)))).toEqual([]);
+    // A has 0.40, B 0.60 to 1.00: A is at 0.
+    const owner = run(dinner("personal"), ...prices("0.4", "0.6", "7"), whole());
+    expect([shares(owner), zero(owner)]).toEqual([[0, 1, 7], []]);
+  });
+
+  it("a discount that takes a person below zero still names its way out", () => {
+    // 900.00 equally is 300 each; C had 200.
+    const rule: FormAction = { type: "setChargeRule", id: "food_discount", rule: "equally" };
+    const s = run(dinner("personal"), add("food_discount"), ...keys("food_discount", "900"), rule);
+    expect(formProblems(run(s, whole()))).toEqual(formProblems(s));
+    // Also where the way out leaves a rounding that is a problem of its own: the discount in proportion
+    // gives 0.40, 0.50 and 0.50 back, and B and C at 1.00 take A to -0.60.
+    const small = run(dinner("personal"), ...prices("0.4", "0.5", "0.5"), add("fee"), ...keys("fee", "90"), named("off", "ลดค่าส่ง", true), ...keys("off", "90"), { type: "setChargeRule", id: "fee", rule: "in_proportion" });
+    expect(formProblems(small)[0].message).toContain('"ลดค่าส่ง" เป็นตามสัดส่วน');
+    expect(formProblems(run(small, whole()))).toEqual(formProblems(small));
+    expect(formProblems(run(small, whole(), { type: "setChargeRule", id: "off", rule: "in_proportion" })).map((p) => p.field)).toEqual(["wholeBaht"]);
+  });
+
+  it("the most items a bill keeps hold for it too", () => {
+    const many = Array.from({ length: MAX_ITEMS + 1 }, (_, i) => ({ id: `m${i}`, name: `m${i}`, qty: "1", price: "1", assignedTo: [] }));
+    expect(formProblems({ ...dinner("equal"), items: many, wholeBaht: true }).map((p) => p.field)).toEqual(["items"]);
   });
 });

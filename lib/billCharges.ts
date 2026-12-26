@@ -22,7 +22,7 @@ import {
   type ShareParts,
   type SplitRule,
 } from "@/lib/charges";
-import { absSatang, addSatang, formatAmount, fromSatang, moneyInSatang, toSatang } from "@/lib/money";
+import { absSatang, addSatang, formatAmount, fromSatang, moneyInSatang, nearestBahtSatang, toSatang } from "@/lib/money";
 
 /** The fields of a request body that make up the money beside its items and people. */
 export type MoneyBody = { totalPrice?: unknown; chargeLines?: unknown; wholeBaht?: unknown };
@@ -179,10 +179,19 @@ function isPartOfLine(satang: number, line: ChargeLine, against: number): boolea
   return absSatang(satang) <= against;
 }
 
-type SentSplit = { lines: ChargeLine[]; wholeBaht: boolean; against: number };
+type SentSplit = { lines: ChargeLine[]; wholeBaht: boolean; against: number; ownerId: string };
+
+/**
+ * Whether a person's Share is whole baht as lib/charges rounds it: nobody is
+ * below zero before it, and everyone but the Owner has the nearest baht. The
+ * Owner's rounding is what the others leave: the sums of the bill hold it.
+ */
+function isRounded(beforeRounding: number, share: number, isOwner: boolean): boolean {
+  return beforeRounding >= 0 && (isOwner || share === nearestBahtSatang(beforeRounding));
+}
 
 /** The sent parts of one person, to the satang, when they have the right shape and sum to their Share. */
-function readParts(sent: unknown, amount: number, split: SentSplit): StoredParts | null {
+function readParts({ sentParts: sent, amount, userId }: Person, split: SentSplit): StoredParts | null {
   if (typeof sent !== "object" || sent === null) return null;
   const row = sent as { items?: unknown; lines?: unknown; rounding?: unknown };
   if (!Array.isArray(row.lines) || row.lines.length !== split.lines.length) return null;
@@ -195,15 +204,17 @@ function readParts(sent: unknown, amount: number, split: SentSplit): StoredParts
   const rounding = rounded ? moneyInSatang(row.rounding) : 0;
   if (!(items >= 0 && items <= MAX_SATANG && absSatang(rounding) <= MAX_SATANG)) return null;
   if (!lines.every((part, index) => isPartOfLine(part, split.lines[index], split.against))) return null;
-  if (addSatang(items, ...lines, rounding) !== toSatang(amount)) return null;
-  return { items: fromSatang(items), lines: lines.map(fromSatang), ...(rounded ? { rounding: fromSatang(rounding) } : {}) };
+  const share = toSatang(amount);
+  if (addSatang(items, ...lines, rounding) !== share) return null;
+  if (split.wholeBaht && !isRounded(addSatang(items, ...lines), share, userId === split.ownerId)) return null;
+  return { items: fromSatang(items), lines: lines.map(fromSatang), ...(split.wholeBaht ? { rounding: fromSatang(rounding) } : {}) };
 }
 
 /** Checks the split a page sent for a percent or by-item bill, and takes it over. */
 function checkSentParts<P extends Person>(participants: P[], split: SentSplit, foodTotal: number): Settled<P>[] | null {
   const people: Array<Settled<P> & { parts: StoredParts }> = [];
   for (const person of participants) {
-    const parts = readParts(person.sentParts, person.amount, split);
+    const parts = readParts(person, split);
     if (!parts) return null;
     people.push({ ...withoutSentParts(person), parts });
   }
@@ -283,7 +294,7 @@ export function settleBillMoney<P extends Person>(args: {
     if (!check.ok) return { ok: false, message: check.message };
   }
   const against = splitType === "percentage" && lines.length === 0 ? participants.length : 0;
-  const people = checkSentParts(participants, { lines: amounts.lines, wholeBaht: stored.wholeBaht, against }, amounts.itemsTotal);
+  const people = checkSentParts(participants, { lines: amounts.lines, wholeBaht: stored.wholeBaht, against, ownerId: args.ownerId }, amounts.itemsTotal);
   return people ? { ok: true, ...stored, participants: people } : { ok: false, message: PARTS_OFF };
 }
 

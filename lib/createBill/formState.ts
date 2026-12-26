@@ -6,6 +6,7 @@ import { isSelectableParticipant, type DraftDbParticipant } from "./draftRows";
 import { applyDraftRows, nextGuestName, waitingGuests } from "./draft";
 import { clampPercent, formatAmount, parseMoney } from "@/lib/money";
 import type { ChargeUnit, SplitRule } from "@/lib/charges/types";
+import type { FormChargeProblem } from "./chargeProblem";
 import { PRESETS, chargeText, withNewCharge, withPreset, type Preset } from "./charges";
 import { computeBill, pickedIds } from "./shares";
 import { percentView } from "./percentRows";
@@ -16,7 +17,7 @@ import type { BillInput, ChargeRow, ItemRow, Participant, PercentEntry, Problem,
 export type FormState = Pick<
   BillInput,
   "splitType" | "title" | "description" | "items" | "participants" | "typedTotal" | "adjustmentRule" | "percent" | "ownerKey"
-> & { lines: ChargeRow[] };
+> & { lines: ChargeRow[]; wholeBaht: boolean };
 
 export type FormAction =
   | { type: "setSplitType"; splitType: SplitType }
@@ -40,6 +41,8 @@ export type FormAction =
   | { type: "setChargeRule"; id: string; rule: SplitRule }
   | { type: "removeCharge"; id: string }
   | { type: "setAdjustmentRule"; rule: SplitRule }
+  /** The switch that rounds every Share but the owner's to whole baht. */
+  | { type: "setWholeBaht"; on: boolean }
   /** A percent was typed on a row (the text of the field; "" = emptied): that row now holds a percent. */
   | { type: "typePercent"; localId: string; text: string }
   /** A baht amount was typed on a row: that row now holds the amount. */
@@ -80,6 +83,7 @@ export function initialFormState(splitType: SplitType, ownerLocalId: string, fir
     participants: [{ localId: ownerLocalId, kind: "user", name: "" }],
     lines: [],
     typedTotal: null,
+    wholeBaht: false,
     percent: {},
     ownerKey: ownerLocalId,
   };
@@ -139,6 +143,8 @@ export function formReducer(state: FormState, action: FormAction): FormState {
       return { ...state, lines: state.lines.filter((line) => line.id !== action.id) };
     case "setAdjustmentRule":
       return { ...state, adjustmentRule: action.rule };
+    case "setWholeBaht":
+      return { ...state, wholeBaht: action.on };
     case "openDraft":
       return action.state;
     case "typePercent": {
@@ -239,7 +245,7 @@ export function isDirty(state: FormState, extra: { hasReceipt?: boolean } = {}):
 }
 
 /** Top to bottom on the page: the summary and the scroll follow this order. */
-const SCREEN_ORDER = ["title", "participants", "items", "charges", "total", "split", "percent", "shares"];
+const SCREEN_ORDER = ["title", "participants", "items", "charges", "total", "wholeBaht", "split", "percent", "shares"];
 
 /** Every problem that stops a save, in the order the fields sit on the screen. */
 export function formProblems(state: FormState): Problem[] {
@@ -253,11 +259,17 @@ export function formProblems(state: FormState): Problem[] {
 
 export type StatusTone = "ok" | "wait" | "bad";
 
+/** What the pill says of a problem of the lines; any other one is a discount's. */
+const PROBLEM_PILLS: Partial<Record<FormChargeProblem["code"], string>> = {
+  amount_too_large: "ยอดรวมสูงเกินไป",
+  rounding_negative_owner: "ปัดเศษไม่ได้",
+};
+
 /** The one pill in the bottom bar. */
 export function statusPill(state: FormState): { tone: StatusTone; text: string } {
   const computed = computeBill(state);
   const people = state.participants.filter(isSelectableParticipant).length;
-  if (computed.chargeProblem) return { tone: "bad", text: computed.chargeProblem.code === "amount_too_large" ? "ยอดรวมสูงเกินไป" : "ส่วนลดมากเกินไป" };
+  if (computed.chargeProblem) return { tone: "bad", text: PROBLEM_PILLS[computed.chargeProblem.code] ?? "ส่วนลดมากเกินไป" };
   if (!(computed.total.total > 0 && computed.total.itemsSum > 0)) return { tone: "wait", text: "ใส่รายการและราคาก่อน" };
   if (people < 2) return { tone: "wait", text: "เพิ่มเพื่อนก่อน" };
   const waiting = waitingGuests(state.participants);

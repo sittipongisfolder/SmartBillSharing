@@ -74,7 +74,11 @@ function negativeShare(problem: NegativeShare, input: ChargesInput, lines: Charg
 /** `lines` are those of the result, `ids` the cards of the input's lines, in their order. */
 export function explainProblem(problem: ChargesProblem, input: ChargesInput, lines: ChargeLine[], ids: string[], nameOf: (key: string) => string): FormChargeProblem {
   const { code } = problem;
-  if (code === "negative_share") return negativeShare(problem, input, lines, ids, nameOf(problem.participantKey));
+  // A Share is below zero before any rounding: the ways out are tried without it.
+  if (code === "negative_share") return negativeShare(problem, { ...input, wholeBaht: false }, lines, ids, nameOf(problem.participantKey));
+  if (code === "rounding_negative_owner") {
+    return { code, message: `ปัดเป็นบาทเต็มแล้วยอดของเจ้าของบิลติดลบ ${formatAmount(-problem.amount)} บาท กรุณาปิดการปัดเศษ`, marked: [] };
+  }
   if (code === "amount_too_large") return { code, message: "ยอดรวมสูงเกินกว่าที่ระบบรองรับ", marked: [] };
   // A discount on the fees never takes from the food.
   const marked = ids.filter((_, place) => lines[place]?.kind === "food_discount" && lines[place].signedAmount < 0);

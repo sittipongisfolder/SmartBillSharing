@@ -15,7 +15,7 @@ export type ShareRow = {
   /** Percentage split only: the row's share of the total, to two decimals. */
   percent?: number;
   /** What the Share is made of, one signed amount per entry of `Computed.lines`; missing while the split has a problem. */
-  parts?: { items: number; lines: number[] };
+  parts?: { items: number; lines: number[]; rounding?: number };
 };
 
 export type Computed = {
@@ -32,7 +32,7 @@ export type Computed = {
   lines: ChargeLine[];
   /** What each card adds to the Bill total, by its id: a discount is negative. */
   lineAmounts: Record<string, number>;
-  /** Whether the bill has any line, an adjustment alone included, and is sent with them. Any other bill is sent as before Charge lines. */
+  /** Whether the bill has any line (an adjustment alone included) or whole-baht rounding, and is sent with lines and parts. Any other bill is sent as before Charge lines. */
   charged: boolean;
   /** Why the lines leave no bill that can be opened. */
   chargeProblem: FormChargeProblem | null;
@@ -145,8 +145,15 @@ export function computeBill(input: BillInput): Computed {
   }
   if (!charged) return { ...shown, ...split };
   const rows = split.rows.map((row, index): ShareRow => {
-    const { items, lines: parts, share } = result.participants[index];
-    return { ...row, amount: share, parts: { items, lines: parts } };
+    const { items, lines: parts, rounding, share } = result.participants[index];
+    return { ...row, amount: share, parts: { items, lines: parts, ...(rounding === undefined ? {} : { rounding }) } };
   });
   return { ...shown, ...split, rows };
+}
+
+/** The names of the people whose Share whole-baht rounding took to 0. The owner only takes what is left, so is never one. */
+export function roundedToZero({ rows }: Pick<Computed, "rows">, ownerKey?: string): string[] {
+  return rows
+    .filter(({ participant, amount, parts }) => participant.localId !== ownerKey && amount === 0 && (parts?.rounding ?? 0) < 0)
+    .map(({ participant }) => participant.name);
 }

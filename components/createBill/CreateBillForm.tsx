@@ -7,13 +7,14 @@ import { Avatar, EmptyState } from "@/components/ui/Bits";
 import { Leader, MoneyLines, Receipt } from "@/components/ui/Receipt";
 import { shareRows } from "@/lib/chargeView";
 import { formatAmount, parseMoney } from "@/lib/money";
-import { DRAFT_EXPIRY_LINE, isSelectableParticipant, lineTotal, quantity, waitingGuests, type Computed, type Problem, type ShareRow, type SplitType } from "@/lib/createBill";
+import { DRAFT_EXPIRY_LINE, isSelectableParticipant, lineTotal, quantity, roundedToZero, waitingGuests, type Computed, type Problem, type ShareRow, type SplitType } from "@/lib/createBill";
 import { useCreateBill } from "@/lib/createBill/useCreateBill";
 import { MoneyField, QtyStepper, StepHeader, SummaryBar, TypeSwitch } from "./kit";
 import { PeopleSheet } from "./PeopleSheet";
 import { PercentRows } from "./PercentRows";
 import { AssignChips } from "./AssignChips";
 import { AdjustmentLine, ChargeLines } from "./ChargeLines";
+import { WholeBahtSwitch } from "./WholeBahtSwitch";
 import { percentView } from "@/lib/createBill/percentRows";
 import { ReceiptCard } from "./ReceiptCard";
 import { OcrReviewSheet } from "./OcrReviewSheet";
@@ -34,9 +35,9 @@ function FieldErrors({ problems, field }: { problems: Problem[]; field: string }
   );
 }
 
-/** One person of the summary: their Share, which opens to its parts when the bill has lines or an adjustment. */
+/** One person of the summary: their Share, which opens to its parts when the bill has any: lines, an adjustment or whole-baht rounding. */
 function PersonShare({ row, lines }: { row: ShareRow; lines: Computed["lines"] }) {
-  const parts = lines.length > 0 ? shareRows(lines, row) : [];
+  const parts = shareRows(lines, row);
   const { name } = row.participant;
   if (parts.length === 0) return <Leader label={name} amount={row.amount} />;
   return (
@@ -305,6 +306,17 @@ export default function CreateBillForm({ initialType, draftId = "" }: { initialT
             />
             {adjustment ? <AdjustmentLine line={adjustment} byItem={byItem} onReset={() => totalBox.current?.focus({ preventScroll: true })} dispatch={dispatch} /> : null}
             <FieldErrors problems={problems} field="total" />
+          </div>
+          <div id="field-wholeBaht">
+            <WholeBahtSwitch
+              on={state.wholeBaht}
+              toZero={roundedToZero(computed, ownerKey)}
+              invalid={chargeProblems.some((p) => p.field === "wholeBaht")}
+              onChange={(on) => dispatch({ type: "setWholeBaht", on })}
+            />
+            <div role="status">
+              <FieldErrors problems={chargeProblems} field="wholeBaht" />
+            </div>
           </div>
         </div>
         <FieldErrors problems={problems} field="split" />
