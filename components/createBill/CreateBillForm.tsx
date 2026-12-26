@@ -39,7 +39,7 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
   const [adding, setAdding] = useState(false);
   const [viewing, setViewing] = useState(false);
   const openPicker = useRef<((mode: PickMode) => void) | null>(null);
-  const { card, review, photoUrl } = receiptStep;
+  const { card, held, review, photoUrl } = receiptStep;
   const { total, computed, pill, contacts, meId } = derived;
   const missingNote = "ใส่เปอร์เซ็นต์หรือจำนวนเงินให้ครบทุกคน";
 
@@ -110,6 +110,7 @@ export default function CreateBillForm({ initialType }: { initialType: SplitType
         <StepHeader n={1} title="ใบเสร็จและชื่อบิล" done={card.phase === "done"} />
         <ReceiptCard
           card={card}
+          held={held}
           photoUrl={photoUrl}
           onChoose={(file, mode) => void receiptStep.actions.choose(file, mode)}
           onManual={receiptStep.actions.manual}
