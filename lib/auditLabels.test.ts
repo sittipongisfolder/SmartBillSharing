@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { auditReasonLabel } from "@/lib/auditLabels";
+import { AUDIT_GROUPS, auditActionLabel, auditReasonLabel } from "@/lib/auditLabels";
+
+describe("the data export action", () => {
+  it("has a Thai label and is found under the admin group", () => {
+    expect(auditActionLabel("ADMIN_USER_EXPORTED")).toMatch(/^[฀-๿]+$/);
+    expect(AUDIT_GROUPS.find((g) => (g.actions as string[]).includes("ADMIN_USER_EXPORTED"))?.key).toBe("admin");
+  });
+});
 
 describe("auditReasonLabel", () => {
   it("shows the rate-limit refusal in Thai, not the stored English text", () => {
