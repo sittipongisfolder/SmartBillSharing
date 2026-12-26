@@ -7,7 +7,7 @@ import { MinusIcon, PlusIcon } from "@heroicons/react/24/outline";
 import MoneyInput from "@/components/MoneyInput";
 import { normalizeMoneyText } from "@/lib/money";
 import type { SplitType } from "@/lib/createBill";
-import { splitTypeLabel } from "@/lib/labels";
+import { SPLIT_TYPE_ORDER, splitTypeLabel } from "@/lib/labels";
 
 /** A money field: 48 px, right-aligned, tabular figures, "฿" inside, decimal keypad. */
 export function MoneyField({
@@ -86,17 +86,11 @@ export function StepHeader({ n, title, aside, done }: { n: number; title: string
   );
 }
 
-const TYPES: Array<[SplitType, string]> = [
-  ["equal", splitTypeLabel("equal")],
-  ["percentage", splitTypeLabel("percentage")],
-  ["personal", splitTypeLabel("personal")],
-];
-
 /** Changes the way of splitting; nothing typed is lost. */
 export function TypeSwitch({ value, onChange }: { value: SplitType; onChange: (t: SplitType) => void }) {
   return (
     <div className="grid grid-cols-3 gap-1 rounded-xl bg-table p-1" role="radiogroup" aria-label="วิธีหาร">
-      {TYPES.map(([type, label]) => (
+      {SPLIT_TYPE_ORDER.map((type) => (
         <button
           key={type}
           type="button"
@@ -107,7 +101,7 @@ export function TypeSwitch({ value, onChange }: { value: SplitType; onChange: (t
             value === type ? "bg-paper text-ink shadow-sm" : "text-ink-soft"
           }`}
         >
-          {label}
+          {splitTypeLabel(type)}
         </button>
       ))}
     </div>
