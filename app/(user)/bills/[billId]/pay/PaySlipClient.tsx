@@ -372,13 +372,8 @@ export default function PaySlipClient({
               </>
             ) : null}
             <div className="mt-3 flex justify-end">
-              {/* Issue #60: a guest sees "unpaid" only when something is owed. */}
-              <ShareStamp
-                paid={paid}
-                fresh={justPaid}
-                amount={isGuestMode ? myShare : undefined}
-                stage={isGuestMode ? (isDraft ? 'draft' : 'active') : undefined}
-              />
+              {/* Issues #60, #72: "unpaid" shows only when something is owed, to a Guest and a User alike. */}
+              <ShareStamp paid={paid} fresh={justPaid} amount={myShare} stage={isDraft ? 'draft' : 'active'} />
             </div>
           </div>
         </Receipt>
