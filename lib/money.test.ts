@@ -8,12 +8,16 @@ import {
   formatAmount,
   formatBaht,
   multiplySatang,
+  nearestBahtSatang,
   normalizeMoneyText,
   parseMoney,
   percentOfSatang,
+  percentPartOfSatang,
+  proRataSatang,
   sharesMatchTotal,
   splitByItems,
   splitEqually,
+  splitWithinCaps,
   subtractSatang,
   toSatang,
 } from "@/lib/money";
@@ -286,5 +290,40 @@ describe("satang helpers (ticket #49)", () => {
     expect(clampPercent(-5)).toBe(0);
     expect(clampPercent(130)).toBe(100);
     expect(clampPercent(42.5)).toBe(42.5);
+  });
+
+  it("percentPartOfSatang takes a percent of an amount, half a satang rounded up", () => {
+    expect(percentPartOfSatang(99000, 7)).toBe(6930);
+    expect(percentPartOfSatang(1050, 7)).toBe(74); // 73.5
+    expect(percentPartOfSatang(1000, 7.35)).toBe(74); // 73.5, and 7.35 has no exact float
+    expect(percentPartOfSatang(1000, 7.34)).toBe(73); // 73.4
+    expect(percentPartOfSatang(1000, 0)).toBe(0);
+  });
+
+  it("nearestBahtSatang rounds to whole baht, half a baht up", () => {
+    expect([33112, 22519, 150, 149, 49, 0].map(nearestBahtSatang)).toEqual([33100, 22500, 200, 100, 0, 0]);
+  });
+
+  it("splitWithinCaps splits as allocateByWeights while nobody reaches their cap", () => {
+    expect(splitWithinCaps(10000, [1, 1, 1], [9999, 9999, 9999])).toEqual([3334, 3333, 3333]);
+    expect(splitWithinCaps(100, [1, 2, 0], [100, 100, 100])).toEqual([33, 67, 0]);
+  });
+
+  it("splitWithinCaps passes what a person cannot carry to the next in line, never to a weight of zero", () => {
+    // 35.00 over three: 1166 each and two spare; the second has no room for one
+    expect(splitWithinCaps(3500, [1, 1, 1], [11168, 1166, 11166])).toEqual([1167, 1166, 1167]);
+    // 1 each, but two people have nothing
+    expect(splitWithinCaps(3, [1, 1, 1], [10, 0, 0])).toEqual([3, 0, 0]);
+    expect(splitWithinCaps(3, [1, 1, 0], [10, 0, 10])).toEqual([3, 0, 0]);
+  });
+
+  it("splitWithinCaps keeps the sum when the caps are too small, going over them", () => {
+    expect(splitWithinCaps(5, [1, 1], [1, 1])).toEqual([3, 2]);
+    expect(splitWithinCaps(5, [0, 0], [9, 9])).toEqual([0, 0]);
+  });
+
+  it("proRataSatang is the unrounded part of a weight", () => {
+    expect(proRataSatang(100, 1, [1, 1, 2])).toBe(25);
+    expect(proRataSatang(-3, 1, [1, 1])).toBe(-1.5);
   });
 });
