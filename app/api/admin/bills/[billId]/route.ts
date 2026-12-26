@@ -10,6 +10,7 @@ import SlipReference from "@/models/slipReference";
 import { isObjectIdString } from "@/lib/validation";
 import { computeBillStatus, isParticipantPaid } from "@/lib/billStatus";
 import { sharesMatchTotal } from "@/lib/money";
+import { keepDeletedName } from "@/lib/billParticipants";
 
 type SplitType = "equal" | "percentage" | "personal";
 type BillStatus = "unpaid" | "pending" | "paid";
@@ -249,12 +250,15 @@ export async function PUT(
 
   let moneyChanged = false;
   if (Array.isArray(payload.participants)) {
+    const keepsName = await keepDeletedName(stored);
     for (const raw of payload.participants) {
       if (!isRecord(raw) || typeof raw._id !== "string") continue;
       const row = stored.find((p) => String(p._id ?? "") === raw._id);
       if (!row) continue;
 
-      if (typeof raw.name === "string" && raw.name.trim()) row.name = raw.name.trim().slice(0, 80);
+      if (typeof raw.name === "string" && raw.name.trim() && !keepsName.has(String(row.userId ?? ""))) {
+        row.name = raw.name.trim().slice(0, 80);
+      }
       if (typeof raw.amount === "number" && Number.isFinite(raw.amount) && raw.amount >= 0) {
         if (round2(raw.amount) !== round2(row.amount)) moneyChanged = true;
         row.amount = round2(raw.amount);

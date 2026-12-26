@@ -1,5 +1,8 @@
 /** Helpers the admin API routes share for reading filters and writing exports. */
 
+/** The most audit rows one download holds, the newest first. */
+export const AUDIT_EXPORT_LIMIT = 5000;
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;

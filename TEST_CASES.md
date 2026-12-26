@@ -25,8 +25,9 @@
 4. คลิก Register
 
 **Expected Result:**
-- ✅ Account สร้างสำเร็จ
-- ✅ ถูกเปลี่ยนไปหน้า login
+- ✅ หน้า register แสดง "เช็กอีเมลของคุณ" และยังไม่มี account
+- ✅ เปิดลิงก์จากอีเมล (หรือ server logs) แล้วกดยืนยัน จึงสร้าง account และเข้าสู่ระบบได้
+- ✅ ลิงก์ใช้ได้ครั้งเดียว ภายใน 24 ชั่วโมง
 - ✅ Email unique validation ทำงาน (ไม่สามารถสร้าง account ซ้ำได้)
 - ✅ Password validation ทำงาน (ต้องตรงกัน)
 - ✅ Bank info บันทึกถูกต้อง

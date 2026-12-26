@@ -11,6 +11,7 @@ import {
   MAX_PARTICIPANTS,
   checkShares,
   addableUserIds,
+  keepDeletedName,
   NOT_ADDABLE_TEXT,
   isSplitType,
   type SplitType,
@@ -18,6 +19,7 @@ import {
 import { parseMoney, splitEqually, toSatang } from "@/lib/money";
 import { isObjectIdString } from "@/lib/validation";
 import { recordAudit } from "@/lib/audit";
+import { DELETED_USER_NAME } from "@/lib/deletedUser";
 
 type PaymentStatus = "unpaid" | "paid";
 
@@ -390,6 +392,7 @@ export async function PATCH(req: NextRequest, ctx: RouteContext) {
       }
     }
 
+    const keepsName = await keepDeletedName(oldParticipants);
     const nextParticipants: ParticipantDoc[] = rows.map((p) => {
       const old = oldByUserId.get(p.userId);
       const isOwnerRow = p.userId === ownerId;
@@ -400,7 +403,7 @@ export async function PATCH(req: NextRequest, ctx: RouteContext) {
         ...(old?._id ? { _id: old._id } : {}),
         kind: "user",
         userId: p.userId,
-        name: p.name || old?.name || "",
+        name: keepsName.has(p.userId) ? DELETED_USER_NAME : p.name || old?.name || "",
         amount: p.amount,
         paymentStatus: status,
         slipInfo: old?.slipInfo,

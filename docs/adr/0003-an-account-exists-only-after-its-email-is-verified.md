@@ -1,0 +1,20 @@
+# An account exists only after its email is verified
+
+Registering creates no account. The form is held as a pending registration, with the password already hashed, and a link is mailed to the address; opening the link and pressing its button creates the account. We chose this over an account with an "unverified" flag, because an account that does not exist needs no rules: it cannot sign in, be found, befriended or added to a bill, and it holds nobody's username, account number, PromptPay number or address.
+
+## Considered Options
+
+- **Create the account at once, flagged unverified, and refuse its sign-in.** Rejected: the row takes a username, an account number and a PromptPay number for an address nobody proved, every place that finds or adds a person has to leave it out, and a stranger could hold somebody's address with a password the stranger knows.
+- **Let an unverified account sign in but not receive money.** Rejected: every way to be paid would need the check.
+- **Confirm as soon as the link is opened.** Rejected: programs that scan mail open links, and would use the link up or confirm an address its owner never confirmed.
+
+## Consequences
+
+- Registration depends on mail. In production without SMTP it is refused before anything is stored; a mail that fails is logged, the page still says to check the mail, and registering again sends a new link.
+- The link works once, for 24 hours, and only its hash is stored. The latest registration for an address replaces the earlier one and its link.
+- Nothing is reserved while a registration is pending. If the username, account number, PromptPay number or address was taken by the time the button is pressed, no account is created, the page names what was taken, and the person registers again.
+- Pressing creates the account first and removes the pending registration last. A press that stops in between loses nothing: the next one finishes. Every registration carries the id its account will get, so two presses at once, or a second one after a lost answer, find the same account and never make another. Because a deleted account keeps its row under that id (ADR 0002), an old link cannot bring it back.
+- Two presses at the same moment can both be told that it worked. The one that removed the pending registration writes the audit rows.
+- An address is accepted only if mail goes to exactly the text that is stored. Otherwise the link would prove one address and the account would hold another.
+- Accounts from before have no `emailVerifiedAt`. They keep working in full, and nothing at sign-in asks for it.
+- A pending registration is personal data of somebody without an account, so no erasure is asked for it: it goes when the link is used or after 24 hours.

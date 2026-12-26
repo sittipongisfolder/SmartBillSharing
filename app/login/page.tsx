@@ -20,6 +20,8 @@ function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const sessionExpired = searchParams.get('sessionExpired') === '1';
+  // Only a register page opened before #6 went live still comes here with this.
+  // Once that is a few days ago, this and its line below can go.
   const justRegistered = searchParams.get('registered') === '1';
   const passwordReset = searchParams.get('reset') === '1';
   const signedOutAfter = searchParams.get('signedOut');
@@ -88,7 +90,9 @@ function LoginContent() {
       ) : signedOutAfter === 'sessions' ? (
         <p className="note note-warn mb-4">ออกจากระบบที่อุปกรณ์อื่นแล้ว แต่เครื่องนี้ถูกออกจากระบบด้วย กรุณาเข้าสู่ระบบอีกครั้ง</p>
       ) : null}
-      {justRegistered ? <p className="note note-ok mb-4">สมัครสมาชิกแล้ว เข้าสู่ระบบได้เลย</p> : null}
+      {justRegistered ? (
+        <p className="note note-warn mb-4">เช็กอีเมลของคุณ แล้วเปิดลิงก์เพื่อยืนยันก่อน จึงจะเข้าสู่ระบบได้</p>
+      ) : null}
       {passwordReset ? (
         <p className="note note-ok mb-4">ตั้งรหัสผ่านใหม่แล้ว เข้าสู่ระบบด้วยรหัสผ่านใหม่ได้เลย</p>
       ) : null}
