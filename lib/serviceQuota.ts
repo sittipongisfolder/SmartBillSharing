@@ -66,7 +66,10 @@ function count(value: unknown): number {
 
 /** The field names of an answer and their types, two levels deep, without any value. */
 function shapeOf(body: unknown, depth = 2): unknown {
-  if (body === null || typeof body !== "object" || Array.isArray(body)) return Array.isArray(body) ? "array" : body === null ? "null" : typeof body;
+  if (body === null) return "null";
+  if (Array.isArray(body)) return "array";
+  if (typeof body === "number") return body < 0 ? "negative number" : body > MAX ? "huge number" : "number";
+  if (typeof body !== "object") return typeof body;
   if (depth === 0) return "object";
   return Object.fromEntries(Object.entries(body).slice(0, 40).map(([key, value]) => [key, shapeOf(value, depth - 1)]));
 }
@@ -105,12 +108,16 @@ const READERS: Record<QuotaService, (signal: AbortSignal) => Promise<Quota>> = {
       | { credits?: { usage?: unknown; limit?: unknown } | null }
       | null
       | undefined;
-    // Production's answer did not hold it on 27 December 2026 (#134): its shape is what is missing.
-    if (typeof body?.credits?.usage !== "number") console.warn("[quota] cloudinary answer has no credits.usage", JSON.stringify(shapeOf(body)));
-    const used = amount(body?.credits?.usage);
-    const limit = body?.credits?.limit;
-    // A plan without a limit has none in its answer.
-    return limit === undefined || limit === null ? { used, unit: "credits" } : { used, limit: amount(limit), unit: "credits" };
+    try {
+      const used = amount(body?.credits?.usage);
+      const limit = body?.credits?.limit;
+      // A plan without a limit has none in its answer.
+      return limit === undefined || limit === null ? { used, unit: "credits" } : { used, limit: amount(limit), unit: "credits" };
+    } catch (error) {
+      // Production's answer could not be read on 27 December 2026 (#134): this shows which field is not as documented.
+      console.warn("[quota] cloudinary answer unreadable", JSON.stringify(shapeOf({ credits: body?.credits, answer: body })));
+      throw error;
+    }
   },
 };
 
