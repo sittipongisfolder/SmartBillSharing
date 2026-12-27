@@ -11,12 +11,14 @@ import {
   receiptPhoto,
   resolveItems,
 } from "@/lib/billDraft";
-import { addableUserIds, goneMeanwhile, openAccount, NO_ACCOUNT_TEXT,
+import { addableUserIds, deletedAmong, goneMeanwhile, openAccount, NO_ACCOUNT_TEXT,
   NOT_ADDABLE_TEXT, isSplitType } from "@/lib/billParticipants";
 import { defaultDraftTitle } from "@/lib/createBill/draft";
 import { settleBillMoney } from "@/lib/billCharges";
 import { isObjectIdString } from "@/lib/validation";
 import { recordAudit } from "@/lib/audit";
+import { idOf } from "@/lib/billAccess";
+import type { DraftSummary } from "@/lib/client/draftSummary";
 
 type CreateDraftBillBody = {
   title?: unknown;
@@ -30,6 +32,53 @@ type CreateDraftBillBody = {
   receiptImageUrl?: unknown;
   receiptImagePublicId?: unknown;
 };
+
+type StoredDraft = {
+  _id: unknown;
+  title?: string;
+  totalPrice?: number;
+  draftExpiresAt?: Date;
+  participants?: Array<{ kind?: string; userId?: unknown }>;
+};
+
+/** The caller's own drafts, the newest first: the home page's way back to them. */
+export async function GET() {
+  try {
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    const ownerId = sessionUser.id;
+    if (!isObjectIdString(ownerId)) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    await connectMongoDB();
+
+    // MongoDB removes an expired draft up to a minute late.
+    const stored = await Bill.find({ createdBy: ownerId, stage: "draft", draftExpiresAt: { $not: { $lte: new Date() } } })
+      .select("title totalPrice draftExpiresAt participants.kind participants.userId")
+      .sort({ createdAt: -1 })
+      .lean<StoredDraft[]>();
+
+    const people = (draft: StoredDraft) => draft.participants ?? [];
+    const deleted = await deletedAmong(stored.flatMap((draft) => people(draft).map((p) => idOf(p.userId))));
+
+    const drafts = stored.map(
+      (draft): DraftSummary => ({
+        _id: String(draft._id),
+        title: draft.title ?? "",
+        totalPrice: Number(draft.totalPrice ?? 0),
+        people: people(draft).length,
+        waitingGuests: people(draft).filter((p) => p.kind === "guest_placeholder").length,
+        hasDeleted: people(draft).some((p) => deleted.has(idOf(p.userId))),
+        expiresAt: draft.draftExpiresAt ? draft.draftExpiresAt.toISOString() : null,
+      }),
+    );
+    return NextResponse.json({ drafts });
+  } catch (error) {
+    console.error("LIST DRAFT BILLS ERROR:", error);
+    return NextResponse.json({ error: "โหลดฉบับร่างไม่สำเร็จ" }, { status: 500 });
+  }
+}
 
 // A draft holds a bill while its owner is still filling it in, so guests can
 // be invited before the bill is opened. Nobody owes anything on a draft.
