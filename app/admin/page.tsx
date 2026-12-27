@@ -4,8 +4,11 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { Spinner } from '@/components/ui/Bits';
 import ActivityList, { type ActivityRow } from '@/components/admin/ActivityList';
+import { ServiceHealthBanner, ServiceHealthPanel, withQuotas, type QuotaView } from '@/components/admin/ServiceHealth';
 import { api, errorText } from '@/lib/client/api';
 import { formatAmount } from '@/lib/money';
+import type { HealthAnswer } from '@/lib/serviceHealth';
+import type { QuotaCheck } from '@/lib/serviceQuota';
 
 type Overview = {
   stats: {
@@ -70,46 +73,10 @@ function DailyBars({ days }: { days: Overview['days'] }) {
   );
 }
 
-export default function AdminOverviewPage() {
-  const [data, setData] = useState<Overview | null>(null);
-  const [error, setError] = useState('');
-
-  const load = useCallback(async () => {
-    try {
-      setData(await api<Overview>('/api/admin/overview'));
-      setError('');
-    } catch (e) {
-      setError(errorText(e));
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  if (error) {
-    return (
-      <div className="note note-error">
-        {error}{' '}
-        <button type="button" className="font-semibold underline" onClick={() => void load()}>
-          ลองอีกครั้ง
-        </button>
-      </div>
-    );
-  }
-  if (!data) {
-    return (
-      <div className="py-12 text-center">
-        <Spinner />
-      </div>
-    );
-  }
-
-  const s = data.stats;
+/** The numbers of the overview, with what needs a look above them. */
+function Figures({ stats: s }: { stats: Overview['stats'] }) {
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl font-bold text-ink">ภาพรวม</h1>
-
+    <>
       {s.attentionLastDay > 0 ? (
         <Link href="/admin/activity?group=security" className="note note-warn block">
           24 ชั่วโมงที่ผ่านมามี {n(s.attentionLastDay)} เหตุการณ์ที่ควรดู (เข้าสู่ระบบไม่สำเร็จ หรือสลิปไม่ผ่าน) ·{' '}
@@ -138,28 +105,118 @@ export default function AdminOverviewPage() {
           href="/admin/users?state=suspended"
         />
       </div>
+    </>
+  );
+}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-        <section className="panel p-4" aria-labelledby="days-title">
-          <h2 id="days-title" className="font-bold text-ink">
-            บิลที่เปิด 14 วันล่าสุด
+function BillsAndActivity({ data }: { data: Overview }) {
+  return (
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+      <section className="panel p-4" aria-labelledby="days-title">
+        <h2 id="days-title" className="font-bold text-ink">
+          บิลที่เปิด 14 วันล่าสุด
+        </h2>
+        <div className="mt-3">
+          <DailyBars days={data.days} />
+        </div>
+      </section>
+      <section className="panel px-4 py-3" aria-labelledby="recent-title">
+        <div className="flex items-baseline justify-between">
+          <h2 id="recent-title" className="font-bold text-ink">
+            กิจกรรมล่าสุด
           </h2>
-          <div className="mt-3">
-            <DailyBars days={data.days} />
-          </div>
-        </section>
-        <section className="panel px-4 py-3" aria-labelledby="recent-title">
-          <div className="flex items-baseline justify-between">
-            <h2 id="recent-title" className="font-bold text-ink">
-              กิจกรรมล่าสุด
-            </h2>
-            <Link href="/admin/activity" className="touch-target text-sm font-semibold text-ink-soft underline underline-offset-4">
-              ดูทั้งหมด
-            </Link>
-          </div>
-          <ActivityList rows={data.recent} compact />
-        </section>
+          <Link href="/admin/activity" className="touch-target text-sm font-semibold text-ink-soft underline underline-offset-4">
+            ดูทั้งหมด
+          </Link>
+        </div>
+        <ActivityList rows={data.recent} compact />
+      </section>
+    </div>
+  );
+}
+
+export default function AdminOverviewPage() {
+  const [data, setData] = useState<Overview | null>(null);
+  const [error, setError] = useState('');
+  const [health, setHealth] = useState<HealthAnswer | null>(null);
+  const [healthError, setHealthError] = useState('');
+  const [healthBusy, setHealthBusy] = useState(false);
+  const [quota, setQuota] = useState<QuotaView>({ busy: false, error: '', checks: null });
+
+  const load = useCallback(async () => {
+    try {
+      setData(await api<Overview>('/api/admin/overview'));
+      setError('');
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, []);
+
+  // Read apart from the figures: neither waits for the other or hides it.
+  const loadHealth = useCallback(async () => {
+    setHealthBusy(true);
+    try {
+      setHealth(await api<HealthAnswer>('/api/admin/service-health'));
+      setHealthError('');
+    } catch (e) {
+      setHealthError(errorText(e));
+    } finally {
+      setHealthBusy(false);
+    }
+  }, []);
+
+  const checkQuota = useCallback(async () => {
+    setQuota((q) => ({ ...q, busy: true, error: '' }));
+    try {
+      const { checks } = await api<{ checks: QuotaCheck[] }>('/api/admin/service-health/quota', { method: 'POST' });
+      setHealth((h) => h && withQuotas(h, checks));
+      setQuota({ busy: false, error: '', checks });
+    } catch (e) {
+      setQuota((q) => ({ ...q, busy: false, error: errorText(e) }));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    void loadHealth();
+  }, [load, loadHealth]);
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-ink">ภาพรวม</h1>
+        {/* On the page from the first render and empty until the services are read,
+            so a screen reader hears the banner when it comes. */}
+        <div role="status" className="[&>*]:mt-4">
+          <ServiceHealthBanner health={health} />
+        </div>
       </div>
+
+      {error ? (
+        <div className="note note-error">
+          {error}{' '}
+          <button type="button" className="font-semibold underline" onClick={() => void load()}>
+            ลองอีกครั้ง
+          </button>
+        </div>
+      ) : data ? (
+        <Figures stats={data.stats} />
+      ) : (
+        <div className="py-12 text-center">
+          <Spinner />
+        </div>
+      )}
+
+      <ServiceHealthPanel
+        health={health}
+        error={healthError}
+        busy={healthBusy}
+        onRetry={() => void loadHealth()}
+        quota={quota}
+        onCheckQuota={() => void checkQuota()}
+      />
+
+      {data && !error ? <BillsAndActivity data={data} /> : null}
     </div>
   );
 }

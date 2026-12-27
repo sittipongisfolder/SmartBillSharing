@@ -1,4 +1,5 @@
 import { v2 as cloudinary } from "cloudinary";
+import { recordUpload } from "@/lib/serviceHealth";
 import { ownCloudinaryUrl } from "@/lib/validation";
 
 cloudinary.config({
@@ -10,7 +11,7 @@ cloudinary.config({
 export { cloudinary };
 
 export function uploadSlipBuffer(buffer: Buffer, opts?: { folder?: string; publicId?: string }) {
-  return new Promise<{ secure_url: string; public_id: string }>((resolve, reject) => {
+  return recordUpload(() => new Promise<{ secure_url: string; public_id: string }>((resolve, reject) => {
     cloudinary.uploader
       .upload_stream(
         {
@@ -24,11 +25,11 @@ export function uploadSlipBuffer(buffer: Buffer, opts?: { folder?: string; publi
         }
       )
       .end(buffer);
-  });
+  }));
 }
 
 export function uploadBillReceiptBuffer(buffer: Buffer, opts?: { folder?: string; publicId?: string }) {
-  return new Promise<{ secure_url: string; public_id: string }>((resolve, reject) => {
+  return recordUpload(() => new Promise<{ secure_url: string; public_id: string }>((resolve, reject) => {
     cloudinary.uploader
       .upload_stream(
         {
@@ -42,7 +43,7 @@ export function uploadBillReceiptBuffer(buffer: Buffer, opts?: { folder?: string
         }
       )
       .end(buffer);
-  });
+  }));
 }
 
 export async function deleteByPublicId(publicId?: string) {

@@ -94,8 +94,8 @@ async function expectEveryHandlerRefuses(session: unknown, status: number, error
 
 describe("every admin route", () => {
   it("finds the admin routes on disk", () => {
-    // Eleven handlers today; fewer means the search above is broken, not that routes went away.
-    expect(handlers.length).toBeGreaterThanOrEqual(11);
+    // Thirteen handlers today; fewer means the search above is broken, not that routes went away.
+    expect(handlers.length).toBeGreaterThanOrEqual(13);
   });
 
   it("refuses a signed-in User with 403 and changes nothing", async () => {

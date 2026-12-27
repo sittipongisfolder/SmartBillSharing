@@ -15,7 +15,7 @@ import {
   TrashIcon,
 } from '@heroicons/react/24/outline';
 import { Avatar, EmptyState, PageHeader, Spinner } from '@/components/ui/Bits';
-import { BillStamp, Leader, Receipt, ShareStamp } from '@/components/ui/Receipt';
+import { BillStamp, Leader, PaidSoFar, Receipt, ShareStamp } from '@/components/ui/Receipt';
 import { Sheet } from '@/components/ui/Sheet';
 import { useFeedback } from '@/components/ui/Feedback';
 import { api, errorText } from '@/lib/client/api';
@@ -23,6 +23,7 @@ import { formatThaiDate, formatThaiDateTime } from '@/lib/dates';
 import { splitTypeLabel } from '@/lib/labels';
 import { formatAmount } from '@/lib/money';
 import { isParticipantPaid, isZeroShare } from '@/lib/billStatus';
+import { shareMoney } from '@/lib/shareMoney';
 import EditBillSheet, { type EditableBill } from './EditBillSheet';
 
 type IdRef = string | { _id: string; name?: string; email?: string } | undefined | null;
@@ -41,6 +42,7 @@ interface Participant {
   kind?: 'user' | 'guest_placeholder' | 'guest';
   name: string;
   amount: number;
+  paidAmount?: number;
   paymentStatus?: string;
   slipInfo?: SlipInfo | null;
   paidAt?: string | null;
@@ -99,7 +101,7 @@ function BillDetail({
   const ownerId = idOf(bill.createdBy);
   const isOwner = ownerId === myId;
   const me = bill.participants.find((p) => idOf(p.userId) === myId);
-  const iOwe = !isOwner && me && !isPaid(me) && me.amount > 0;
+  const myMoney = !isOwner && me ? shareMoney(me) : null;
   const items = bill.items ?? [];
   const itemsTotal = items.reduce((s, it) => s + Math.round(it.price * 100), 0) / 100;
   const extra = Math.round((bill.totalPrice - itemsTotal) * 100) / 100;
@@ -138,11 +140,11 @@ function BillDetail({
       </Receipt>
 
       <div className="space-y-4">
-        {iOwe ? (
+        {myMoney && myMoney.due > 0 ? (
           <div className="panel flex items-center justify-between gap-3 p-4">
             <div>
-              <p className="text-sm text-ink-soft">ส่วนของคุณ</p>
-              <p className="amount text-2xl font-bold text-owe">{formatAmount(me!.amount)}</p>
+              <p className="text-sm text-ink-soft">{myMoney.partlyPaid ? 'ส่วนของคุณที่ยังค้าง' : 'ส่วนของคุณ'}</p>
+              <p className="amount text-2xl font-bold text-owe">{formatAmount(myMoney.due)}</p>
             </div>
             <Link href={`/bills/${bill._id}/pay`} className="btn btn-primary">
               จ่ายส่วนของฉัน
@@ -158,6 +160,9 @@ function BillDetail({
               const guest = isGuestRow(p) && !rowIsOwner;
               const key = `${bill._id}:${p._id}`;
               const slip = p.slipInfo?.imageUrl ? p.slipInfo : null;
+              const money = shareMoney(p, rowIsOwner);
+              // What has to be handed back is between the owner and the person.
+              const showsPaid = money.partlyPaid || isOwner || idOf(p.userId) === myId;
               return (
                 <li key={p._id || p.name} className="py-3">
                   <div className="flex items-center gap-3">
@@ -168,6 +173,7 @@ function BillDetail({
                         {rowIsOwner ? <span className="text-ink-soft"> · เจ้าของบิล</span> : guest ? <span className="text-ink-soft"> · Guest</span> : null}
                       </p>
                       <p className="amount text-sm text-ink-soft">{formatAmount(p.amount)}</p>
+                      {showsPaid ? <PaidSoFar money={money} /> : null}
                     </div>
                     {rowIsOwner ? null : <ShareStamp paid={paid} amount={p.amount} />}
                   </div>
@@ -361,7 +367,7 @@ function HistoryPageContent() {
     if (paid) {
       const yes = await confirm({
         title: `บันทึกว่า ${p.name} จ่ายแล้ว?`,
-        body: `ใช้เมื่อได้รับ ${formatAmount(p.amount)} บาทแล้วโดยไม่ผ่านการตรวจสลิป เช่น เงินสด`,
+        body: `ใช้เมื่อได้รับ ${formatAmount(shareMoney(p).due)} บาทแล้วโดยไม่ผ่านการตรวจสลิป เช่น เงินสด`,
         confirmText: 'บันทึกว่าจ่ายแล้ว',
       });
       if (!yes) return;
@@ -395,7 +401,7 @@ function HistoryPageContent() {
   };
 
   const deleteBill = async (bill: Bill) => {
-    const paidSomeone = bill.participants.some((p) => idOf(p.userId) !== idOf(bill.createdBy) && isPaid(p) && p.amount > 0);
+    const paidSomeone = bill.participants.some((p) => idOf(p.userId) !== idOf(bill.createdBy) && shareMoney(p).paidAmount > 0);
     const yes = await confirm({
       title: `ลบบิล "${bill.title}"?`,
       body: paidSomeone
@@ -508,6 +514,7 @@ function HistoryPageContent() {
             {filtered.slice(0, shown).map((bill) => {
               const isOwner = idOf(bill.createdBy) === myId;
               const me = bill.participants.find((p) => idOf(p.userId) === myId);
+              const myMoney = me ? shareMoney(me) : null;
               const open = openId === bill._id;
               const detail = details[bill._id];
               return (
@@ -529,7 +536,7 @@ function HistoryPageContent() {
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1">
                       <span className="amount font-bold text-ink">
-                        {isOwner || !me ? formatAmount(bill.totalPrice) : formatAmount(me.amount)}
+                        {formatAmount(isOwner || !me ? bill.totalPrice : myMoney?.partlyPaid ? myMoney.due : me.amount)}
                       </span>
                       {isOwner || !me ? (
                         <BillStamp status={bill.billStatus} />

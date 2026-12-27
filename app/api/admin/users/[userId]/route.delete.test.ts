@@ -850,7 +850,9 @@ describe("requests that were under way when the account was deleted", () => {
     const people = [{ userId: String(bob), name: "Bob", amount: 150 }, { userId: ANN, name: "Ann", amount: 150 }];
     await Bill.collection.updateOne({ _id: dinner }, { $set: { "participants.0.amount": 150, "participants.1.amount": 150 } });
     const res = await editBill(new NextRequest("http://localhost", { method: "PATCH", body: JSON.stringify({ participants: people }) }), { params: Promise.resolve({ billId: String(dinner) }) });
-    expect(res.status).toBeGreaterThanOrEqual(400);
+    // The save lost to the deletion, and the edit was worked out again on what is stored now.
+    expect(res.status).toBe(200);
+    expect((await Bill.findById(dinner).lean())?.participants.map((p) => p.name)).toEqual(["Bob", DELETED_NAME]);
     await noTrace();
   });
 });
