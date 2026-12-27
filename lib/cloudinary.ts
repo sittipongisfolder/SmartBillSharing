@@ -1,4 +1,5 @@
 import { v2 as cloudinary } from "cloudinary";
+import { ownCloudinaryUrl } from "@/lib/validation";
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME!,
@@ -50,5 +51,36 @@ export async function deleteByPublicId(publicId?: string) {
     await cloudinary.uploader.destroy(publicId, { resource_type: "image" });
   } catch {
     // เงียบไว้ ไม่ให้พังตอนลบไม่สำเร็จ
+  }
+}
+
+/**
+ * Removes a picture for good, or throws, so the caller knows when it is still
+ * there (deleteByPublicId above hides that). A picture that is already gone
+ * counts as removed: a run that stopped half way can be repeated.
+ * `invalidate` clears the copies cached for delivery too; without it the old
+ * address can go on showing the picture.
+ */
+export async function destroyPicture(publicId: string): Promise<void> {
+  const answer = (await cloudinary.uploader.destroy(publicId, { resource_type: "image", invalidate: true })) as
+    | { result?: string }
+    | undefined;
+  if (answer?.result !== "ok" && answer?.result !== "not found") {
+    throw new Error(`Cloudinary did not remove a picture: ${answer?.result ?? "no answer"}`);
+  }
+}
+
+/**
+ * The public id inside an address this app's uploads were given
+ * (".../image/upload/v<number>/<public id>.<type>"), or "" for any other text.
+ */
+export function publicIdFromUrl(url: unknown): string {
+  const own = ownCloudinaryUrl(url);
+  const id = own && /^\/[^/]+\/image\/upload\/v\d+\/(.+)\.[a-z0-9]+$/i.exec(new URL(own).pathname)?.[1];
+  if (!id) return "";
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return "";
   }
 }
