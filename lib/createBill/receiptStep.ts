@@ -3,8 +3,7 @@
 import { messageFrom } from "@/lib/client/api";
 import { unitsOf } from "@/lib/charges";
 import type { OcrItem } from "@/lib/ocrItems";
-import type { NewCharge } from "./charges";
-import type { OcrRead } from "./ocrReview";
+import type { OcrRead, ReadCharge } from "./ocrReview";
 
 export type PickMode = "scan" | "keep";
 
@@ -107,11 +106,11 @@ function toItem(raw: unknown): OcrItem | null {
   return { name: typeof r.name === "string" ? r.name : "", qty: num(r.qty), unit_price: num(r.unit_price), line_total: num(r.line_total) };
 }
 
-function toCharge(raw: unknown): NewCharge[] {
+function toCharge(raw: unknown): ReadCharge[] {
   if (!raw || typeof raw !== "object") return [];
-  const { kind, name, value, unit } = raw as Partial<NewCharge>;
+  const { kind, name, value, unit, printedPercent } = raw as Partial<ReadCharge>;
   if (!kind || !unit || typeof name !== "string" || typeof value !== "string" || !unitsOf(kind).includes(unit)) return [];
-  return [{ kind, name, value, unit }];
+  return [{ kind, name, value, unit, ...(typeof printedPercent === "number" ? { printedPercent } : {}) }];
 }
 
 /** The OCR route's answer: the read, or the reason it cannot be used. */

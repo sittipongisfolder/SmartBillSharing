@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { OcrItem } from "@/lib/ocrItems";
 import { readToFormPatch } from "./ocrAccept";
 import { formReducer, initialFormState } from "./formState";
-import { reviewBill, reviewRows, tickedRows, totalSource, withUnreadDish, type OcrRead } from "./ocrReview";
+import { chargeLabel, reviewBill, reviewRows, tickedRows, totalSource, withCharges, withUnreadDish, type OcrRead } from "./ocrReview";
 import { computeBill } from "./shares";
 import { resolveTotal } from "./total";
 
@@ -137,6 +137,25 @@ describe("a read with the receipt's charges", () => {
     const { form, shown } = accept(rows);
     expect(shown.total).toBe(3933.06);
     expect(computeBill(form).total.total).toBe(3933.06);
+  });
+
+  it("lists each charge with the printed percent, which never reaches the form", () => {
+    const read: OcrRead = { ...CHARGED, charges: [{ ...CHARGED.charges[0], printedPercent: 10 }, { kind: "vat", name: "VAT", value: "7", unit: "percent" }, CHARGED.charges[1]] };
+    expect(read.charges.map(chargeLabel)).toEqual(["ค่าบริการ 10%", "VAT 7%", "VAT"]);
+    expect(withCharges(read, [true, false, false]).charges).toEqual([CHARGED.charges[0]]);
+  });
+
+  it("a charge taken off is off the bill, and an old preset does not come back", () => {
+    const preset = formReducer(initialFormState("equal", "owner", "first"), { type: "addPreset", preset: "restaurant", ids: ["a", "b"] });
+    const rows = reviewRows(CHARGED.items, newId);
+    for (const [ticked, total] of [[[true, false], 3744.68], [[false, false], 3405]] as Array<[boolean[], number]>) {
+      const read = withCharges(CHARGED, ticked);
+      const source = totalSource(rows, read, true);
+      const patch = readToFormPatch({ title: null, rawText: "", rows: tickedRows(rows), charges: read.charges, total: null, hadCharges: true }, newId);
+      expect(source).toBe("items");
+      expect(reviewBill(rows, read, source).total).toBe(total);
+      expect(computeBill(formReducer(preset, { type: "applyRead", ...patch })).total.total).toBe(total);
+    }
   });
 
   it("a dish the reader lost: says how much food is missing, and one tap makes the bill whole", () => {

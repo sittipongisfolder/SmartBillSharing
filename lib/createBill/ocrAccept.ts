@@ -16,9 +16,11 @@ export type AcceptedRead = {
   charges?: NewCharge[];
   /** The Bill total to use; null or missing = follow the items and the charges. */
   total?: number | null;
+  /** The receipt has charges, also when the person took them all off. */
+  hadCharges?: boolean;
 };
 
-export type FormPatch = { title: string | null; items: ItemRow[]; lines: ChargeRow[]; total: number | null };
+export type FormPatch = { title: string | null; items: ItemRow[]; lines: ChargeRow[]; total: number | null; hadCharges: boolean };
 
 export function readToFormPatch(accepted: AcceptedRead, newId: () => string): FormPatch {
   let items = accepted.rows;
@@ -36,5 +38,6 @@ export function readToFormPatch(accepted: AcceptedRead, newId: () => string): Fo
     items: items.length > 0 ? items : [newItem(newId())],
     lines: (accepted.charges ?? []).map((charge) => ({ ...charge, id: newId() })),
     total: accepted.total ?? null,
+    hadCharges: accepted.hadCharges ?? false,
   };
 }

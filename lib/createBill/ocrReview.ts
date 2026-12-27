@@ -8,12 +8,15 @@ import { linesAfterRead, type NewCharge } from "./charges";
 import { itemsSum, lineTotal } from "./total";
 import type { ItemRow } from "./types";
 
+/** A charge read from the receipt; `printedPercent` is only shown ("10%" beside an amount that is not quite 10%). */
+export type ReadCharge = NewCharge & { printedPercent?: number };
+
 /** What the receipt reader answered, as the form uses it. */
 export type OcrRead = {
   title: string | null;
   items: OcrItem[];
   /** The service charge, VAT, discounts and fees that make the items add up to the total. */
-  charges: NewCharge[];
+  charges: ReadCharge[];
   /** The total printed on the receipt; null when none was read. */
   printedTotal: number | null;
   /** The food's printed total, when a dish was lost or misread but the charges were read right. */
@@ -48,16 +51,28 @@ export function reviewRows(items: OcrItem[], newId: () => string): ReviewRow[] {
   }));
 }
 
+/** A charge as the sheet lists it: under its own name, with the percent the receipt prints. */
+export function chargeLabel(charge: ReadCharge): string {
+  const percent = charge.unit === "percent" ? charge.value : charge.printedPercent;
+  return percent === undefined ? charge.name : `${charge.name} ${percent}%`;
+}
+
+/** The read with only the charges the person left ticked, as Charge lines of the form. */
+export function withCharges(read: OcrRead, ticked: boolean[]): OcrRead {
+  const charges = read.charges.filter((_, i) => ticked[i]).map(({ kind, name, value, unit }) => ({ kind, name, value, unit }));
+  return { ...read, charges };
+}
+
 /** What the bill's total follows: the receipt's printed total, or the ticked rows and the charges. */
 export type TotalSource = "receipt" | "items";
 
 /**
- * The printed total, until the person takes a dish off that was read as one:
+ * The printed total, until the person takes a charge off, or a dish that was read as one:
  * then the bill is no longer the whole receipt.
  */
-export function totalSource(rows: ReviewRow[], read: OcrRead): TotalSource {
+export function totalSource(rows: ReviewRow[], read: OcrRead, tookChargeOff = false): TotalSource {
   const tookOneOff = rows.some((r) => !r.checked && tickedByDefault(r.row.name));
-  return read.printedTotal === null || tookOneOff ? "items" : "receipt";
+  return read.printedTotal === null || tookOneOff || tookChargeOff ? "items" : "receipt";
 }
 
 export type ReviewBill = {

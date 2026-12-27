@@ -14,7 +14,7 @@ import { summaryReadings, type SummaryCharge } from "./summary";
 export type VoidRow = { name: string; amount: number };
 
 /** A Charge line as the create form adds it. */
-export type ReceiptCharge = { kind: ChargeInputKind; name: string; value: string; unit: ChargeUnit };
+export type ReceiptCharge = { kind: ChargeInputKind; name: string; value: string; unit: ChargeUnit; /** The percent the receipt prints beside an amount it does not quite give. */ printedPercent?: number };
 
 export type ProvenRead = { items: ReceiptItem[]; charges: ReceiptCharge[]; total: number };
 
@@ -66,7 +66,7 @@ function asLines(charges: SummaryCharge[], itemsTotal: number): ReceiptCharge[] 
     if (!amounts) return null;
     const wrong = lines.findIndex((line, i) => line.unit === "percent" && toSatang(amounts.lines[i].amount) !== toSatang(charges[i].amount));
     if (wrong === -1) return lines;
-    lines[wrong] = { ...lines[wrong], unit: "baht", value: String(charges[wrong].amount) };
+    lines[wrong] = { ...lines[wrong], unit: "baht", value: String(charges[wrong].amount), printedPercent: charges[wrong].percent };
   }
   return null;
 }

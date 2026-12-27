@@ -68,7 +68,7 @@ export type FormAction =
   /** The signed-in owner became known: the first row is theirs. */
   | { type: "setOwner"; userId: string; name: string }
   /** A read of the receipt was accepted: its title (if the form has none) and its items replace the rows. With the receipt's charges or its total, those replace the lines and the total too; without, the total follows the items. */
-  | { type: "applyRead"; title: string | null; items: ItemRow[]; lines?: ChargeRow[]; total?: number | null };
+  | { type: "applyRead"; title: string | null; items: ItemRow[]; lines?: ChargeRow[]; total?: number | null; hadCharges?: boolean };
 
 export function newItem(id: string): ItemRow {
   return { id, name: "", qty: "1", price: "", assignedTo: [] };
@@ -212,7 +212,7 @@ export function formReducer(state: FormState, action: FormAction): FormState {
         title: state.title.trim() ? state.title : (action.title ?? state.title),
         // A read replaces every row, assignments included; a pick for someone not on the bill is dropped.
         items: action.items.map((row) => ({ ...row, assignedTo: pickedIds(row, people.map((p) => p.localId)) })),
-        lines: linesAfterRead(action.lines ?? [], total, state.lines),
+        lines: linesAfterRead(action.lines ?? [], total, state.lines, action.hadCharges),
         // A total typed before is dropped, as on the old pages.
         typedTotal: null,
       };

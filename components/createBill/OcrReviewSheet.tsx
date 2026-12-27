@@ -13,7 +13,7 @@ import { Sheet } from "@/components/ui/Sheet";
 import { formatAmount, parseMoney } from "@/lib/money";
 import { lineTotal, quantity } from "@/lib/createBill";
 import type { AcceptedRead } from "@/lib/createBill/ocrAccept";
-import { reviewBill, reviewRows, tickedRows, totalSource, withUnreadDish, type OcrRead, type ReviewRow, type TotalSource } from "@/lib/createBill/ocrReview";
+import { chargeLabel, reviewBill, reviewRows, tickedRows, totalSource, withCharges, withUnreadDish, type OcrRead, type ReviewRow, type TotalSource } from "@/lib/createBill/ocrReview";
 import type { ChargeRow } from "@/lib/createBill/types";
 import { MoneyField, QtyStepper, Segmented } from "./kit";
 
@@ -23,7 +23,7 @@ const SOURCES: ReadonlyArray<{ value: TotalSource; label: string }> = [
 ];
 
 export function OcrReviewSheet({
-  read,
+  read: whole,
   formLines,
   fileName,
   imageUrl,
@@ -44,7 +44,9 @@ export function OcrReviewSheet({
   /** "ลองถ่ายใหม่" on an empty read: drop it and choose another photo. */
   onRetry: () => void;
 }) {
-  const [rows, setRows] = useState<ReviewRow[]>(() => reviewRows(read.items, newId));
+  const [rows, setRows] = useState<ReviewRow[]>(() => reviewRows(whole.items, newId));
+  const [charged, setCharged] = useState<boolean[]>(() => whole.charges.map(() => true));
+  const read = useMemo(() => withCharges(whole, charged), [whole, charged]);
   const [zoom, setZoom] = useState(false);
   // The zoom sits inside the sheet's dialog: the Escape or the tap that closes the zoom reaches
   // the dialog too, and would drop the read with it. A ref (not the state) because the state is
@@ -64,8 +66,8 @@ export function OcrReviewSheet({
     if (!zoomOpenRef.current) onReject();
   };
   const [picked, setPicked] = useState<TotalSource | null>(null);
-  const source = picked ?? totalSource(rows, read);
-  const bill = useMemo(() => reviewBill(rows, read, source, formLines), [rows, read, source, formLines]);
+  const source = picked ?? totalSource(rows, read, charged.includes(false));
+  const bill = useMemo(() => reviewBill(rows, read, source, charged.length > 0 ? [] : formLines), [rows, read, source, charged, formLines]);
 
   const patch = (index: number, next: Partial<ReviewRow["row"]>) =>
     setRows((prev) => prev.map((r, i) => (i === index ? { ...r, row: { ...r.row, ...next } } : r)));
@@ -86,6 +88,7 @@ export function OcrReviewSheet({
             rawText: read.rawText,
             rows: tickedRows(rows),
             charges: read.charges,
+            hadCharges: whole.charges.length > 0,
             total: source === "receipt" ? read.printedTotal : null,
           })
         }
@@ -178,6 +181,31 @@ export function OcrReviewSheet({
               </li>
             ))}
           </ul>
+
+          {whole.charges.length > 0 ? (
+            <section className="mt-4" aria-labelledby="ocr-charges">
+              <h3 id="ocr-charges" className="font-bold">
+                ค่าใช้จ่ายและส่วนลดบนใบเสร็จ
+              </h3>
+              <p className="text-sm text-ink-soft">เติมลงบิลให้เอง แก้ได้ในหน้าถัดไป</p>
+              <ul className="mt-2 divide-y divide-line-soft rounded-xl border border-line px-3">
+                {whole.charges.map((charge, i) => (
+                  <li key={charge.name}>
+                    <label className="flex min-h-12 cursor-pointer items-center gap-3">
+                      <input
+                        type="checkbox"
+                        className="h-6 w-6 shrink-0 accent-[var(--color-ink)]"
+                        checked={charged[i]}
+                        onChange={() => setCharged((prev) => prev.map((on, j) => (j === i ? !on : on)))}
+                      />
+                      <span className="min-w-0 flex-1 break-words font-medium">{chargeLabel(charge)}</span>
+                      <span className="amount shrink-0 font-semibold">{charged[i] ? `${formatAmount(bill.lines.find((line) => line.name === charge.name)?.amount ?? 0)} ฿` : "ไม่ใช้"}</span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
 
           <div className="panel mt-3 space-y-1.5 bg-table p-3 text-sm" data-testid="ocr-bill">
             <p className="flex justify-between text-ink-soft">

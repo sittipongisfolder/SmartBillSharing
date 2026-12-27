@@ -592,8 +592,8 @@ describe("POST /api/ocr when the read adds up to the receipt's total", () => {
       { name: "ทับทิมกรอบ", qty: 1, unit_price: 65, line_total: 65 },
     ]);
     expect(read.charges).toEqual([
-      { kind: "service_charge", name: "ค่าบริการ", value: "63.7", unit: "baht" },
-      { kind: "vat", name: "VAT", value: "47.38", unit: "baht" },
+      { kind: "service_charge", name: "ค่าบริการ", value: "63.7", unit: "baht", printedPercent: 10 },
+      { kind: "vat", name: "VAT", value: "47.38", unit: "baht", printedPercent: 7 },
     ]);
     expect(read).toMatchObject({ total: 756, total_printed: true });
     expect(calls.map((c) => c.model)).toEqual([OCR_MODEL]);

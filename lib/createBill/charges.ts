@@ -97,10 +97,10 @@ export function isFull(lines: ChargeRow[]): boolean {
 
 /**
  * The lines a bill has after a receipt was read: the receipt's own charges, none
- * when its printed total is used without any, else the ones that were there.
+ * when its printed total is used without any or the person took them all off, else the ones that were there.
  */
-export function linesAfterRead<Line>(read: Line[], total: number | null, before: Line[]): Line[] {
-  return read.length > 0 || total !== null ? read : before;
+export function linesAfterRead<Line>(read: Line[], total: number | null, before: Line[], hadCharges = false): Line[] {
+  return read.length > 0 || total !== null || hadCharges ? read : before;
 }
 
 /** The lines with one more; the same list when it cannot be added. */
