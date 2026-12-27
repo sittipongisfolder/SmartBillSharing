@@ -21,6 +21,15 @@ import {
 } from "@/lib/notify";
 import { recordAudit } from "@/lib/audit";
 import {
+  classifyHttpFailure,
+  httpFailure,
+  NOT_CONFIGURED,
+  recordServiceResult,
+  recordUpload,
+  slipOkFailure,
+  thrownFailure,
+} from "@/lib/serviceHealth";
+import {
   alreadySentForShare,
   claimSlipReference,
   readRow,
@@ -137,7 +146,7 @@ async function uploadSlipToCloudinary(args: {
 
   const publicId = `${billId}_${actorKey}_${transRef}`;
 
-  const result = await new Promise<UploadApiResponse>((resolve, reject) => {
+  const result = await recordUpload(() => new Promise<UploadApiResponse>((resolve, reject) => {
     const upload = cloudinary.uploader.upload_stream(
       {
         folder: `smartbill/slips/${billId}`,
@@ -158,7 +167,7 @@ async function uploadSlipToCloudinary(args: {
     );
 
     bufferToStream(buffer).pipe(upload);
-  });
+  }));
 
   return {
     imageUrl: result.secure_url,
@@ -340,14 +349,6 @@ function normalizeSlipOk(json: unknown): SlipOkNormalized {
   };
 }
 
-/**
- * A refusal that is about our account with the slip service, or the service
- * itself (bad key, no quota left, too many calls, down), not about the slip.
- */
-function ourSide(status: number): boolean {
-  return status >= 500 || status === 401 || status === 403 || status === 429;
-}
-
 async function slipokCheckSlip(args: {
   file: File;
   amount?: number;
@@ -356,6 +357,7 @@ async function slipokCheckSlip(args: {
   const apiKey = process.env.SLIPOK_API_KEY;
 
   if (!branchId || !apiKey) {
+    recordServiceResult("slipok", NOT_CONFIGURED);
     console.error("Slip check is not configured: SLIPOK_BRANCH_ID / SLIPOK_API_KEY missing");
     return { ok: false, unavailable: true, message: "SlipOK: not configured" };
   }
@@ -380,22 +382,28 @@ async function slipokCheckSlip(args: {
       body: fd,
       cache: "no-store",
     });
-  } catch {
+  } catch (error) {
+    recordServiceResult("slipok", thrownFailure(error));
     return { ok: false, unavailable: true, message: "SlipOK: network error" };
   }
 
   let json: unknown = null;
   try {
     json = await res.json();
-  } catch {
-    return { ok: false, unavailable: ourSide(res.status), message: `SlipOK: HTTP ${res.status} (invalid JSON)` };
+  } catch (error) {
+    // Not JSON goes by the status; an answer cut off half way is a lost call.
+    const cutOff = (error as Error | null)?.name !== "SyntaxError";
+    recordServiceResult("slipok", httpFailure(res.status) ?? (cutOff ? thrownFailure(error) : null));
+    return { ok: false, unavailable: classifyHttpFailure(res.status) !== null, message: `SlipOK: HTTP ${res.status} (invalid JSON)` };
   }
 
   const normalized = normalizeSlipOk(json);
+  // SlipOK's own code is for the status row only: what the person is told goes by the HTTP status.
+  recordServiceResult("slipok", res.ok && normalized.ok ? { ok: true } : slipOkFailure(res.status, json));
   if (!res.ok) {
     console.warn(`SlipOK answered HTTP ${res.status}:`, normalized.message);
     // `message` is SlipOK's own words only: the route may show them to the person.
-    return { ok: false, unavailable: ourSide(res.status), message: normalized.message };
+    return { ok: false, unavailable: classifyHttpFailure(res.status) !== null, message: normalized.message };
   }
   return normalized;
 }

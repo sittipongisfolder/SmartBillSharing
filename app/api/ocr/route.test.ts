@@ -13,6 +13,13 @@ vi.mock("@/lib/rateLimit", async (importOriginal) => ({
     new Promise((resolve) => setTimeout(() => resolve({ allowed: true, retryAfterSeconds: 0 }), rateLimitDelay.ms)),
 }));
 
+// What would be written about Typhoon (the write itself: app/api/serviceHealth.calls.test.ts).
+const { record } = vi.hoisted(() => ({ record: vi.fn() }));
+vi.mock("@/lib/serviceHealth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/serviceHealth")>()),
+  recordServiceResult: record,
+}));
+
 import { POST } from "@/app/api/ocr/route";
 
 const OCR_MODEL = "typhoon-ocr";
@@ -104,6 +111,7 @@ beforeEach(() => {
   warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
   calls = [];
   answers = {};
+  record.mockClear();
   rateLimitDelay.ms = 0;
 });
 
@@ -259,6 +267,44 @@ describe("POST /api/ocr's time budget", () => {
     expect(body.parsed.items).toHaveLength(4);
     const skip = warnSpy.mock.calls.find((c) => JSON.stringify(c).includes('"stage":"text"'));
     expect(skip?.[1]).toMatchObject({ model: TEXT_MODEL, reason: "deadline" });
+  });
+});
+
+describe("what POST /api/ocr records about Typhoon when time runs out", () => {
+  const recorded = () => record.mock.calls.map(([service, outcome]) => [service, outcome]);
+  const SUCCESS = ["typhoon", { ok: true }];
+  const TIMEOUT = ["typhoon", { ok: false, code: "timeout" }];
+
+  it("the text model cut off early by the scan's own deadline is no failure: the person got a result", async () => {
+    answers[OCR_MODEL] = { afterMs: 45_000, content: OCR_15_RECEIPT }; // leaves 35 s of the usual 50
+    answers[TEXT_MODEL] = { never: true };
+    expect((await scan()).status).toBe(200);
+    expect(calls).toHaveLength(2);
+    expect(recorded()).toEqual([SUCCESS]);
+  });
+
+  it("the text model given its usual time is a timeout", async () => {
+    answers[OCR_MODEL] = { afterMs: 5_000, content: OCR_15_RECEIPT };
+    answers[TEXT_MODEL] = { never: true };
+    expect((await scan()).status).toBe(200);
+    expect(recorded()).toEqual([SUCCESS, TIMEOUT]);
+  });
+
+  it("the OCR call given its usual time is a timeout; less, because the request came in slowly, is not", async () => {
+    answers[OCR_MODEL] = { never: true };
+    expect((await scan()).status).toBe(504);
+    expect(recorded()).toEqual([TIMEOUT]);
+    record.mockClear();
+    rateLimitDelay.ms = 15_000;
+    expect((await scan()).status).toBe(504);
+    expect(recorded()).toEqual([]);
+  });
+
+  it("a lost connection counts however little time was left", async () => {
+    answers[OCR_MODEL] = { afterMs: 45_000, content: OCR_15_RECEIPT };
+    answers[TEXT_MODEL] = { networkError: true };
+    await scan();
+    expect(recorded()).toEqual([SUCCESS, ["typhoon", { ok: false, code: "unreachable" }]]);
   });
 });
 

@@ -1,5 +1,6 @@
 // lib/line.ts
 import crypto from "crypto";
+import { httpFailure, NOT_CONFIGURED, recordServiceResult, thrownFailure } from "@/lib/serviceHealth";
 
 const LINE_API = "https://api.line.me/v2/bot";
 
@@ -40,7 +41,10 @@ type LinePushMessage = LineTextMessage | LineImageMessage | LineTemplateMessage;
 
 async function lineFetch(path: string, body: unknown) {
   const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
-  if (!token) throw new Error("Missing LINE_CHANNEL_ACCESS_TOKEN");
+  if (!token) {
+    recordServiceResult("line", NOT_CONFIGURED);
+    throw new Error("Missing LINE_CHANNEL_ACCESS_TOKEN");
+  }
 
   const res = await fetch(`${LINE_API}${path}`, {
     method: "POST",
@@ -49,8 +53,12 @@ async function lineFetch(path: string, body: unknown) {
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
+  }).catch((error: unknown) => {
+    recordServiceResult("line", thrownFailure(error));
+    throw error;
   });
 
+  recordServiceResult("line", res.ok ? { ok: true } : httpFailure(res.status));
   if (!res.ok) {
     const t = await res.text().catch(() => "");
     throw new Error(`LINE API error ${res.status}: ${t}`);

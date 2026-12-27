@@ -10,6 +10,8 @@ import { pushToUserLine } from '@/lib/lineNotify';
 import { canReceiveNotices } from '@/lib/noticeRecipient';
 import { amountDue } from '@/lib/billStatus';
 import { addSatang, fromSatang, toSatang } from '@/lib/money';
+import { recordCronRun } from '@/lib/serviceHealth';
+import type { CronCounts } from '@/models/serviceHealth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -70,6 +72,21 @@ export async function GET(req: Request) {
     return NextResponse.json({ ok: false, message: 'Forbidden' } satisfies Res, { status: 403 });
   }
 
+  const startedAt = new Date();
+  const counts: CronCounts = { processed: 0, failedUsers: 0, linePushFailed: 0 };
+  let answer: NextResponse;
+  try {
+    answer = await sendSummaries(counts);
+  } catch (error) {
+    await recordCronRun({ startedAt, counts, crashed: true });
+    throw error;
+  }
+  await recordCronRun({ startedAt, counts });
+  return answer;
+}
+
+/** One run. Counts into `counts`, so a run that stops half way still says how far it came. */
+async function sendSummaries(counts: CronCounts): Promise<NextResponse> {
   await connectMongoDB();
 
   const now = new Date();
@@ -80,7 +97,6 @@ export async function GET(req: Request) {
     .select('userId dailySummaryEnabled lastDailySummaryAt')
     .lean();
 
-  let processed = 0;
   let scannedUsers = 0;
   let skippedDisabled = 0;
   let skippedAlreadySentToday = 0;
@@ -89,9 +105,6 @@ export async function GET(req: Request) {
   let skippedAlreadyHasNotification = 0;
   let lineDelivered = 0;
   let lineSkippedNotLinked = 0;
-  let linePushFailed = 0;
-
-  let failedUsers = 0;
 
   for (const s of settingsList) {
     scannedUsers += 1;
@@ -198,13 +211,13 @@ export async function GET(req: Request) {
     } else if (lineResult.reason === 'not_linked' || lineResult.reason === 'not_recipient') {
       lineSkippedNotLinked += 1;
     } else {
-      linePushFailed += 1;
+      counts.linePushFailed += 1;
     }
 
     await markDone();
-    processed += 1;
+    counts.processed += 1;
     } catch (error) {
-      failedUsers += 1;
+      counts.failedUsers += 1;
       console.error('Daily summary failed for one user:', error);
     }
   }
@@ -212,7 +225,7 @@ export async function GET(req: Request) {
   return NextResponse.json({
     ok: true,
     message: 'done',
-    processed,
+    processed: counts.processed,
     scannedUsers,
     skippedDisabled,
     skippedAlreadySentToday,
@@ -221,8 +234,8 @@ export async function GET(req: Request) {
     skippedAlreadyHasNotification,
     lineDelivered,
     lineSkippedNotLinked,
-    linePushFailed,
-    failedUsers,
+    linePushFailed: counts.linePushFailed,
+    failedUsers: counts.failedUsers,
     fixedDailySummaryHourTH: DAILY_SUMMARY_HOUR_TH,
   });
 }
