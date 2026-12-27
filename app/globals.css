@@ -180,17 +180,46 @@
     transform: translateY(-0.28em);
   }
 
-  /* A strip torn off a bill, and a dark block whose lower edge is torn over the paper below it. */
-  .torn-strip {
-    clip-path: polygon(0 0, 100% 0, 97% 11%, 100% 21%, 97% 32%, 100% 43%, 97% 53%, 100% 64%, 97% 75%, 100% 85%, 98% 96%, 90% 100%, 80% 96%, 70% 100%, 60% 96%, 50% 100%, 40% 96%, 30% 100%, 20% 96%, 10% 100%, 0 96%, 4% 85%, 0 75%, 4% 64%, 0 53%, 4% 43%, 0 32%, 4% 21%, 0 11%);
+  /* One bill torn in three (the login page on a phone). The sides that were one line are torn the same way. */
+  .tear-left {
+    clip-path: polygon(0 0, 97% 0, 100% 9%, 96% 19%, 99% 30%, 95% 41%, 100% 53%, 96% 64%, 99% 76%, 95% 88%, 98% 100%, 0 100%);
+    --apart: translate(-5px, 5px) rotate(-3deg);
   }
-  .torn-foot {
+  .tear-middle {
+    clip-path: polygon(0 0, 97% 0, 99% 12%, 95% 24%, 100% 35%, 96% 47%, 99% 58%, 95% 70%, 100% 82%, 97% 100%, 3% 100%, 0 88%, 4% 76%, 1% 64%, 5% 53%, 0 41%, 4% 30%, 1% 19%, 5% 9%);
+    --apart: translate(0, 14px) rotate(0.8deg);
+  }
+  .tear-right {
+    clip-path: polygon(2% 0, 100% 0, 100% 100%, 2% 100%, 5% 82%, 0 70%, 4% 58%, 1% 47%, 5% 35%, 0 24%, 4% 12%);
+    --apart: translate(6px, 2px) rotate(3.5deg);
+  }
+  .torn-piece {
+    transform: var(--apart);
+    transform-origin: 50% 0;
+    animation: tear-apart 700ms cubic-bezier(0.3, 1.3, 0.5, 1) 350ms backwards;
+  }
+  @keyframes tear-apart {
+    from {
+      transform: none;
+    }
+  }
+
+  /* A sheet whose upper edge is torn: it lies over what is above it. */
+  .torn-head {
+    margin-top: -8px;
     -webkit-mask:
-      conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / 16px 8px repeat-x,
-      linear-gradient(#000 0 0) top / 100% calc(100% - 7.5px) no-repeat;
+      conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg) top / 16px 8px repeat-x,
+      linear-gradient(#000 0 0) bottom / 100% calc(100% - 7.5px) no-repeat;
     mask:
-      conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / 16px 8px repeat-x,
-      linear-gradient(#000 0 0) top / 100% calc(100% - 7.5px) no-repeat;
+      conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg) top / 16px 8px repeat-x,
+      linear-gradient(#000 0 0) bottom / 100% calc(100% - 7.5px) no-repeat;
+  }
+  @media (width >= 64rem) {
+    .torn-head {
+      margin-top: 0;
+      -webkit-mask: none;
+      mask: none;
+    }
   }
 
   /* The line a cashier tears along. */

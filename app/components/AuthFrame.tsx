@@ -60,35 +60,40 @@ const HEADLINE = (
 );
 const ABOUT = 'ถ่ายรูปใบเสร็จ แบ่งยอดให้แต่ละคน ส่ง QR พร้อมเพย์ให้เพื่อน แล้วดูได้ทันทีว่าใครจ่ายแล้ว';
 
-// One bill of 300 torn in three: a digit of the total on each strip, with one
-// person's own share under it. `edge` is the torn outline (app/globals.css).
-const STRIPS: Array<{ digit: string; name: string; paid: boolean; shape: string }> = [
-  { digit: '3', name: 'มายด์', paid: true, shape: 'h-44 rotate-[2.5deg]' },
-  { digit: '0', name: 'ต้น', paid: true, shape: 'h-48 -rotate-1' },
-  { digit: '0', name: 'เบส', paid: false, shape: 'h-[10.5rem] -rotate-[3.5deg]' },
+// One bill of 300, torn in three: a digit of the total on each piece, with one
+// person's own share under it. The pieces start as one sheet and come apart once
+// (.tear-* in app/globals.css).
+const PIECES: Array<{ digit: string; name: string; paid: boolean; tear: string }> = [
+  { digit: '3', name: 'มายด์', paid: true, tear: 'tear-left' },
+  { digit: '0', name: 'ต้น', paid: true, tear: 'tear-middle' },
+  { digit: '0', name: 'เบส', paid: false, tear: 'tear-right' },
 ];
 
-/** The phone's top: the headline under the torn bill, which hangs in the free corner and covers no word. */
+/**
+ * The phone's top: the headline, and under it the torn bill, whose lower end is
+ * tucked behind the sheet the form stands on. It is a picture: it covers no word.
+ */
 function PhoneIntro() {
   return (
-    <div className="torn-foot relative overflow-hidden bg-ink px-5 pb-9 pt-3 text-white sm:px-10 lg:hidden">
-      <div aria-hidden="true" className="pointer-events-none absolute -top-4 right-2 flex select-none gap-1.5 sm:right-10 short:hidden">
-        {STRIPS.map(({ digit, name, paid, shape }) => (
-          <div key={name} className={`torn-strip w-[4.25rem] origin-top bg-[#2c3c5f] pt-8 text-center text-[#dbe3f1] ${shape}`}>
-            <p className="font-display text-[3.75rem] font-bold leading-none text-[#8c9dc0]">{digit}</p>
-            <p className="mx-1.5 mt-2 border-t-2 border-dashed border-[#4a5c85] pt-1.5 text-sm leading-snug">{name}</p>
-            <p className="amount text-base font-bold leading-snug text-white">100.00</p>
-            <p className={`font-display text-xs font-bold ${paid ? 'text-[#7fd3b0]' : 'text-[#ff9f8f]'}`}>{paid ? 'จ่ายแล้ว' : 'ยังไม่จ่าย'}</p>
-          </div>
-        ))}
-      </div>
-      <div className="relative mx-auto max-w-sm">
+    <div className="overflow-hidden bg-ink px-5 pt-3 text-white sm:px-10 lg:hidden">
+      <div className="mx-auto max-w-sm">
         <div className="[&_a]:text-white">
           <Wordmark href="/" />
         </div>
-        <p className="mt-[9.25rem] font-display text-[2rem] font-bold leading-tight short:mt-3">{HEADLINE}</p>
-        <p className="mt-2 text-[0.9375rem] text-white/85">{ABOUT}</p>
+        <p className="mt-3 font-display text-[2.25rem] font-bold leading-[1.15]">{HEADLINE}</p>
+        <p className="mt-2 text-[0.9375rem] leading-relaxed text-white/85">{ABOUT}</p>
+        <div aria-hidden="true" className="-mb-6 mt-6 grid select-none grid-cols-3 text-ink short:hidden">
+          {PIECES.map(({ digit, name, paid, tear }) => (
+            <div key={name} className={`torn-piece bg-paper pb-14 pt-3 text-center ${tear}`}>
+              <p className="font-display text-[4.5rem] font-bold leading-[0.95] tracking-tight">{digit}</p>
+              <p className="mx-4 mt-2 border-t-2 border-dashed border-line pt-2 text-sm leading-snug text-ink-soft">{name}</p>
+              <p className="amount text-lg font-bold leading-snug">100.00</p>
+              <p className={`font-display text-sm font-bold leading-snug ${paid ? 'text-paid' : 'text-owe'}`}>{paid ? 'จ่ายแล้ว' : 'ยังไม่จ่าย'}</p>
+            </div>
+          ))}
+        </div>
       </div>
+      <div className="short:h-6" />
     </div>
   );
 }
@@ -108,7 +113,7 @@ export default function AuthFrame({
   intro?: boolean;
 }) {
   return (
-    <div className={`grid min-h-dvh ${intro ? "bg-paper max-lg:grid-rows-[auto_1fr] lg:bg-transparent" : ""} lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)]`}>
+    <div className={`grid min-h-dvh ${intro ? "max-lg:grid-rows-[auto_1fr]" : ""} lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)]`}>
       {/* What the app does. On a phone it would push the form off screen: there PhoneIntro takes its place. */}
       <aside className="relative hidden overflow-hidden bg-ink px-12 py-10 text-white lg:flex lg:flex-col">
         <div className="[&_a]:text-white">
@@ -127,7 +132,7 @@ export default function AuthFrame({
 
       {intro ? <PhoneIntro /> : null}
 
-      <main className={`flex flex-col px-5 sm:px-10 lg:justify-center lg:py-10 ${intro ? 'bg-paper pb-8 pt-5 lg:bg-transparent' : 'justify-center py-10'}`}>
+      <main className={`flex flex-col px-5 sm:px-10 lg:justify-center lg:py-10 ${intro ? 'torn-head relative bg-table pb-8 pt-9 lg:bg-transparent lg:pt-10' : 'justify-center py-10'}`}>
         <div className="mx-auto w-full max-w-sm">
           {intro ? null : (
             <div className="lg:hidden">
