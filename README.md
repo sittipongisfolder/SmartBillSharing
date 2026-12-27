@@ -40,6 +40,7 @@ npm run dev                    # http://localhost:3000
 | Feature | Variables |
 | --- | --- |
 | Core | `MONGODB_URI`, `NEXTAUTH_SECRET`, `NEXTAUTH_URL` (`http://localhost:3000` locally) |
+| Previews on Vercel | `PREVIEW_MONGODB_URI`: a database for previews. Without it a preview has none; it never uses `MONGODB_URI` |
 | Images | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` |
 | Receipt OCR | `TYPHOON_API_KEY`; optional `TYPHOON_BASE_URL`, `TYPHOON_OCR_MODEL`, `TYPHOON_TEXT_MODEL` |
 | Slip checks | `SLIPOK_API_KEY`, `SLIPOK_BRANCH_ID` |
