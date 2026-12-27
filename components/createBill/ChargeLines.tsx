@@ -5,7 +5,7 @@
 // bill carries. Each control is 44 px high or more.
 import { useEffect, useRef, useState, type Dispatch } from "react";
 import { PlusIcon, TrashIcon } from "@heroicons/react/24/outline";
-import { MAX_CHARGE_NAME, defaultRule, type ChargeLine, type ChargeUnit, type SplitRule } from "@/lib/charges";
+import { MAX_CHARGE_NAME, defaultRule, unitsOf, type ChargeLine, type ChargeUnit, type SplitRule } from "@/lib/charges";
 import {
   PRESETS,
   QUICK_CHARGES,
@@ -202,7 +202,7 @@ export function ChargeLines({
                     onText={(text) => dispatch({ type: "typeCharge", id: line.id, text })}
                   />
                 </div>
-                {line.kind === "food_discount" ? (
+                {unitsOf(line.kind).length > 1 ? (
                   <div className="w-28 shrink-0">
                     <Segmented label={`หน่วยของ${line.name}`} options={UNITS} value={line.unit} onChange={(unit) => dispatch({ type: "setChargeUnit", id: line.id, unit })} />
                   </div>

@@ -224,7 +224,8 @@ describe("Typhoon", () => {
   };
 
   it("a scan records a success", async () => {
-    fetchMock.mockImplementation(async () => said(RECEIPT));
+    // Without a total to add up to, the text model is asked too.
+    fetchMock.mockImplementation(async () => said(RECEIPT.replace("\nGrand Total 50.00", "")));
     expect((await send()).status).toBe(200);
     expect(leftForLater()).toBe(2); // one write for each of the two calls
     await runAfterAnswer();

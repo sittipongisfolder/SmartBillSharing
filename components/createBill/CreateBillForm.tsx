@@ -388,6 +388,7 @@ export default function CreateBillForm({ initialType, draftId = "" }: { initialT
         <OcrReviewSheet
           key={review.pick}
           read={review.read}
+          formLines={state.lines}
           fileName={review.fileName}
           imageUrl={photoUrl}
           newId={actions.newId}

@@ -2,6 +2,7 @@
 // receipt's raw OCR text when nothing was ticked in the review. Moved here
 // unchanged in what it returns (issue #52), with one guard added.
 import { parseMoney } from "@/lib/money";
+import { isReceiptLabel } from "@/lib/receipt/labels";
 
 export type FallbackItem = { name: string; qty: number; price: number };
 
@@ -13,12 +14,6 @@ export type FallbackItem = { name: string; qty: number; price: number };
  */
 const MAX_LINE = 300;
 
-const SKIP_WORDS = [
-  "total", "subtotal", "vat", "tax", "receipt", "date", "time", "cashier", "thank you",
-  "ยอดรวม", "รวมทั้งสิ้น", "ใบเสร็จ", "วันที่", "เวลา", "ภาษี", "สุทธิ", "ค่าบริการ",
-  "service", "charge", "items", "qty",
-];
-
 const ITEM_LINE = /^(?:\d+\.\s+)?(.+?)\s{2,}(\d+)\s+(\d{1,3}(?:,\d{3})*\.?\d{0,2})\s*(?:บาท|฿)?$/i;
 
 /** The items a table of receipt lines holds: "name  qty  price", two or more spaces between. */
@@ -29,15 +24,13 @@ export function parseFallbackItems(rawText: string): FallbackItem[] {
     const trimmed = line.trim();
     if (!trimmed) continue;
     if (/^[-–]\s/.test(trimmed)) continue;
-    const lower = trimmed.toLowerCase();
-    if (SKIP_WORDS.some((word) => lower.includes(word))) continue;
 
     const match = trimmed.match(ITEM_LINE);
     if (!match) continue;
 
     const [, nameRaw, qtyRaw, priceRaw] = match;
     const name = nameRaw.trim().replace(/^[0-9.\-*)\s]+/, "").trim();
-    if (name.length < 2) continue;
+    if (name.length < 2 || isReceiptLabel(name)) continue;
 
     const qty = parseInt(qtyRaw, 10);
     const price = parseMoney(priceRaw);

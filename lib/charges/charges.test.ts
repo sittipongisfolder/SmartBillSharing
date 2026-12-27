@@ -612,14 +612,17 @@ describe("problems instead of a wrong amount", () => {
     }
   });
 
-  it("a percent on a fee or a fee discount, baht on a service charge or VAT; every bad line is named", () => {
-    const lines = [
-      line("fee", 10, "percent"),
-      line("fee_discount", 10, "percent"),
-      line("service_charge", 10, "baht"),
-      line("vat", 10, "baht"),
-    ];
-    expect(problems(input({ lines }))).toEqual([0, 1, 2, 3].map((lineIndex) => ({ code: "line_unit", lineIndex })));
+  it("a percent on a fee or a fee discount; every bad line is named", () => {
+    const lines = [line("fee", 10, "percent"), line("fee_discount", 10, "percent")];
+    expect(problems(input({ lines }))).toEqual([0, 1].map((lineIndex) => ({ code: "line_unit", lineIndex })));
+  });
+
+  // A receipt's service charge need not be a clean 10% of what the bill lists (27 December).
+  it("but takes a service charge and VAT in baht, as a receipt prints them", () => {
+    const lines = [line("service_charge", "339.68", "baht"), line("vat", "253.38", "baht")];
+    const result = calculate(input({ lines, items: [{ price: 3405, assignedTo: [] }], typedTotal: 3998 }));
+    expect(result.lines?.map((l) => [l.kind, l.amount])).toEqual([["service_charge", 339.68], ["vat", 253.38], ["adjustment", -0.06]]);
+    expect(result.billTotal).toBe(3998);
   });
 
   it("a kind, unit or Split rule that does not exist, as a request body could hold", () => {

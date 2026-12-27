@@ -38,6 +38,9 @@ const OCR_15_RECEIPT = [
   "Grand Total 460.00",
 ].join("\n");
 
+// The same without its total: nothing proves the table's rows, so the text model is asked.
+const WITHOUT_TOTAL = OCR_15_RECEIPT.replace("Grand Total 460.00", "");
+
 type Item = { name: string; qty: number; unit_price: number; line_total: number };
 type OcrBody = { ok: boolean; error?: string; parsed: { title: string | null; items: Item[]; total: number | null } };
 type ContentPart = { type: string; text: string; image_url: { url: string } };
@@ -153,7 +156,7 @@ describe("POST /api/ocr's text-model step", () => {
     // OCR text so the result shows it came from the model, not the line parser.
     const rows = Array.from({ length: 19 }, (_, i) => [`เมนู ${i + 1}`, 1, 20]);
     rows.push(["น้ำเปล่า", 4, 60]);
-    answers[OCR_MODEL] = { afterMs: 5_000, content: OCR_15_RECEIPT };
+    answers[OCR_MODEL] = { afterMs: 5_000, content: WITHOUT_TOTAL };
     answers[TEXT_MODEL] = {
       // 36 s: the slowest compact answer measured on 2026-12-07 (268 tokens).
       afterMs: 36_000,
@@ -171,7 +174,7 @@ describe("POST /api/ocr's text-model step", () => {
   });
 
   it("keeps two equal rows of the model's answer as two orders", async () => {
-    answers[OCR_MODEL] = { afterMs: 5_000, content: OCR_15_RECEIPT };
+    answers[OCR_MODEL] = { afterMs: 5_000, content: WITHOUT_TOTAL };
     answers[TEXT_MODEL] = {
       afterMs: 5_000,
       content: JSON.stringify({ title: "Cafe", total: 300, items: [["ชาเย็น", 1, 25], ["ชาเย็น", 1, 25], ["เค้ก", 1, 250]] }),
@@ -206,7 +209,7 @@ const PAGE_GIVES_UP_MS = 90_000;
 
 describe("POST /api/ocr's time budget", () => {
   it("still answers in time with the table's items when the OCR is slow and the text model hangs", async () => {
-    answers[OCR_MODEL] = { afterMs: 65_000, content: OCR_15_RECEIPT };
+    answers[OCR_MODEL] = { afterMs: 65_000, content: WITHOUT_TOTAL };
     answers[TEXT_MODEL] = { never: true };
 
     const { status, body, elapsedMs } = await scan();
@@ -217,7 +220,7 @@ describe("POST /api/ocr's time budget", () => {
   });
 
   it("uses the model's rows when they arrive within what a slow OCR left", async () => {
-    answers[OCR_MODEL] = { afterMs: 45_000, content: OCR_15_RECEIPT };
+    answers[OCR_MODEL] = { afterMs: 45_000, content: WITHOUT_TOTAL };
     answers[TEXT_MODEL] = {
       afterMs: 20_000,
       content: JSON.stringify({ title: "Baan Somtam", total: 460, items: [["ส้มตำไทย", 1, 80], ["น้ำเปล่า", 4, 60], ["ไก่ย่าง", 2, 300], ["ข้าวเหนียว", 1, 20]] }),
@@ -256,7 +259,7 @@ describe("POST /api/ocr's time budget", () => {
 
   it("skips the text model, and says so in the log, when too little time is left", async () => {
     rateLimitDelay.ms = 5_000;
-    answers[OCR_MODEL] = { afterMs: 68_000, content: OCR_15_RECEIPT };
+    answers[OCR_MODEL] = { afterMs: 68_000, content: WITHOUT_TOTAL };
     answers[TEXT_MODEL] = { afterMs: 1_000, content: "{}" };
 
     const { status, body, elapsedMs } = await scan();
@@ -276,7 +279,7 @@ describe("what POST /api/ocr records about Typhoon when time runs out", () => {
   const TIMEOUT = ["typhoon", { ok: false, code: "timeout" }];
 
   it("the text model cut off early by the scan's own deadline is no failure: the person got a result", async () => {
-    answers[OCR_MODEL] = { afterMs: 45_000, content: OCR_15_RECEIPT }; // leaves 35 s of the usual 50
+    answers[OCR_MODEL] = { afterMs: 45_000, content: WITHOUT_TOTAL }; // leaves 35 s of the usual 50
     answers[TEXT_MODEL] = { never: true };
     expect((await scan()).status).toBe(200);
     expect(calls).toHaveLength(2);
@@ -284,7 +287,7 @@ describe("what POST /api/ocr records about Typhoon when time runs out", () => {
   });
 
   it("the text model given its usual time is a timeout", async () => {
-    answers[OCR_MODEL] = { afterMs: 5_000, content: OCR_15_RECEIPT };
+    answers[OCR_MODEL] = { afterMs: 5_000, content: WITHOUT_TOTAL };
     answers[TEXT_MODEL] = { never: true };
     expect((await scan()).status).toBe(200);
     expect(recorded()).toEqual([SUCCESS, TIMEOUT]);
@@ -301,7 +304,7 @@ describe("what POST /api/ocr records about Typhoon when time runs out", () => {
   });
 
   it("a lost connection counts however little time was left", async () => {
-    answers[OCR_MODEL] = { afterMs: 45_000, content: OCR_15_RECEIPT };
+    answers[OCR_MODEL] = { afterMs: 45_000, content: WITHOUT_TOTAL };
     answers[TEXT_MODEL] = { networkError: true };
     await scan();
     expect(recorded()).toEqual([SUCCESS, ["typhoon", { ok: false, code: "unreachable" }]]);
@@ -310,7 +313,7 @@ describe("what POST /api/ocr records about Typhoon when time runs out", () => {
 
 describe("POST /api/ocr when a Typhoon call fails", () => {
   it("logs a text-model timeout with the stage, the model and the elapsed time, and no receipt text", async () => {
-    answers[OCR_MODEL] = { afterMs: 5_000, content: OCR_15_RECEIPT };
+    answers[OCR_MODEL] = { afterMs: 5_000, content: WITHOUT_TOTAL };
     answers[TEXT_MODEL] = { never: true };
 
     await scan();
@@ -362,7 +365,7 @@ describe("POST /api/ocr when a Typhoon call fails", () => {
   });
 
   it("logs a text-model answer that is not JSON, without its text, and falls back", async () => {
-    answers[OCR_MODEL] = { afterMs: 5_000, content: OCR_15_RECEIPT };
+    answers[OCR_MODEL] = { afterMs: 5_000, content: WITHOUT_TOTAL };
     answers[TEXT_MODEL] = { afterMs: 5_000, content: "Sorry, I cannot read Som Tam Thai." };
 
     const { body } = await scan();
@@ -551,5 +554,169 @@ describe("POST /api/ocr when a Typhoon call fails", () => {
     const failure = errorSpy.mock.calls.find((c) => JSON.stringify(c).includes('"stage":"ocr"'));
     expect(failure?.[1]).toMatchObject({ model: OCR_MODEL, reason: "network" });
     expect(calls.map((c) => c.model)).toEqual([OCR_MODEL]);
+  });
+});
+
+// A receipt of the shape that was read as 3,470.00 for 3,998.00 (27 December): a cancelled
+// row, a service charge and VAT that are not a clean 10% and 7%, a rounding, and every
+// label under the table beside the next line's amount. Names and numbers are made up.
+const row = (...cells: string[]) => `<tr>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
+const REAL_SHAPE = [
+  "Baan Somtam Test",
+  "TABLE A1 (4)",
+  `<table>${row("1", "Vegetable Fried Rice", "160.00")}${row("2", "Omelette", "300.00")}${row("4", "Water", "120.00")}${row("2", "ทับทิมกรอบ", "130.00")}${row("-1", "ทับทิมกรอบ", "-65.00")}</table>`,
+  "ITEMS :8",
+  "Service charge 10% 645.00",
+  "Exclude VAT 7% 63.70",
+  "Before Rounding 47.38",
+  "Rounding 756.08",
+  "Total Vat Included -0.08",
+  "Signature 756.00",
+].join("\n");
+
+describe("POST /api/ocr when the read adds up to the receipt's total", () => {
+  type Full = { items: Item[]; charges: unknown[]; total: number; total_printed: boolean };
+
+  it("gives the real total: the cancelled dish off, the charges as printed, and no second call", async () => {
+    answers[OCR_MODEL] = { afterMs: 6_000, content: REAL_SHAPE };
+    answers[TEXT_MODEL] = { never: true };
+
+    const { status, body, elapsedMs } = await scan();
+
+    const read = body.parsed as unknown as Full;
+    expect(status).toBe(200);
+    expect(read.items).toEqual([
+      { name: "Vegetable Fried Rice", qty: 1, unit_price: 160, line_total: 160 },
+      { name: "Omelette", qty: 2, unit_price: 150, line_total: 300 },
+      { name: "Water", qty: 4, unit_price: 30, line_total: 120 },
+      { name: "ทับทิมกรอบ", qty: 1, unit_price: 65, line_total: 65 },
+    ]);
+    expect(read.charges).toEqual([
+      { kind: "service_charge", name: "ค่าบริการ", value: "63.7", unit: "baht", printedPercent: 10 },
+      { kind: "vat", name: "VAT", value: "47.38", unit: "baht", printedPercent: 7 },
+    ]);
+    expect(read).toMatchObject({ total: 756, total_printed: true });
+    expect(calls.map((c) => c.model)).toEqual([OCR_MODEL]);
+    expect(elapsedMs).toBeLessThan(8_000);
+  });
+
+  it("asks the text model when a dish was read wrong, and keeps its answer when that one adds up", async () => {
+    answers[OCR_MODEL] = { afterMs: 5_000, content: REAL_SHAPE.replace("300.00", "800.00") };
+    answers[TEXT_MODEL] = { afterMs: 5_000, content: JSON.stringify({ title: "Baan", total: 756, items: [["ข้าวผัดผัก", 1, 160], ["ไข่เจียว", 2, 300], ["น้ำ", 4, 120], ["ทับทิมกรอบ", 1, 65]] }) };
+
+    const { body } = await scan();
+
+    const read = body.parsed as unknown as Full;
+    expect(calls.map((c) => c.model)).toEqual([OCR_MODEL, TEXT_MODEL]);
+    expect(read.items.map((it) => it.name)).toEqual(["ข้าวผัดผัก", "ไข่เจียว", "น้ำ", "ทับทิมกรอบ"]);
+    expect(read.charges).toHaveLength(2);
+    expect(read.total).toBe(756);
+  });
+
+  it("invents no charge when nothing adds up: the printed total goes along for the person to compare", async () => {
+    const wrong = OCR_15_RECEIPT.replace("Grand Total 460.00", "Service charge 10% 46.00\nGrand Total 900.00");
+    answers[OCR_MODEL] = { afterMs: 5_000, content: wrong };
+    answers[TEXT_MODEL] = { status: 500 };
+
+    const { body } = await scan();
+
+    expect(body.parsed).toMatchObject({ charges: [], total: 900, total_printed: true });
+    expect(body.parsed.items).toHaveLength(4);
+  });
+
+  it.each([[756, { total: 756, total_printed: true }], [999, { total: 1445, total_printed: false }]])("keeps the model's total beside rows that do not fit it only when the receipt prints it (%d)", async (total, want) => {
+    // A dish read wrong, the labels shifted: no total line reads cleanly here.
+    answers[OCR_MODEL] = { afterMs: 5_000, content: REAL_SHAPE.replace("120.00", "855.00") };
+    answers[TEXT_MODEL] = { afterMs: 5_000, content: JSON.stringify({ title: "Baan", total, items: [["ข้าวผัดผัก", 1, 160]] }) };
+    expect((await scan()).body.parsed).toMatchObject({ charges: [], ...want });
+  });
+
+  it("says when the total is only the items' own sum", async () => {
+    answers[OCR_MODEL] = { afterMs: 5_000, content: WITHOUT_TOTAL };
+    answers[TEXT_MODEL] = { status: 500 };
+    expect((await scan()).body.parsed).toMatchObject({ total: 460, total_printed: false });
+  });
+
+  it.each([
+    ["rows numbered 1, 2, 3 beside a total that fits", `<table>${row("1", "Rice", "100.00")}${row("2", "Soup", "80.00")}${row("3", "Tea", "40.00")}</table>\nTotal 220.00`],
+    ["two rows numbered 1, 2", `<table>${row("1", "Rice", "100.00")}${row("2", "Soup", "200.00")}</table>\nTotal 300.00`],
+    ["rows numbered 1, 2, 4", `<table>${row("1", "Rice", "100.00")}${row("2", "Soup", "200.00")}${row("4", "Tea", "200.00")}</table>\nTotal 500.00`],
+    ["codes before the names", `<table>${row("205", "Rice", "205.00")}${row("101", "Soup", "101.00")}</table>\nTotal 306.00`],
+    ["a name first and two whole numbers", `<table>${row("Rice", "50", "2", "100.00")}</table>\nTotal 100.00`],
+    ["numbered lines without a table", "Baan Test\n1  Rice  100.00\n2  Soup  80.00\n3  Tea  45.00\nTotal 225.00"],
+    ["a number, a name, a quantity and an amount", `<table>${row("1", "Rice", "2", "100.00")}${row("4", "Soup", "1", "80.00")}</table>\nTotal 180.00`],
+  ])("still asks the text model for %s: the quantity is not sure", async (_what, content) => {
+    answers[OCR_MODEL] = { afterMs: 5_000, content };
+    answers[TEXT_MODEL] = { status: 500 };
+    await scan();
+    expect(calls.map((c) => c.model)).toEqual([OCR_MODEL, TEXT_MODEL]);
+  });
+
+  it.each([
+    ["a name, a quantity and an amount", `<table>${row("Item", "Qty", "Amount")}${row("Rice", "2", "100.00")}${row("Soup", "1", "80.00")}</table>\nTotal 180.00`, "Rice"],
+    ["a name, a quantity, a price and an amount", `<table>${row("Rice", "2", "50.00", "100.00")}${row("Soup", "1", "80.00", "80.00")}</table>\nTotal 180.00`, "Rice"],
+    ["lines without a table, the shop's name above them", "Baan Test\n2  Rice  100.00\n1  Soup  80.00\nTotal 180.00", "Rice"],
+  ])("reads %s without a second call", async (_what, content, name) => {
+    answers[OCR_MODEL] = { afterMs: 5_000, content };
+    answers[TEXT_MODEL] = { status: 500 };
+    const { body } = await scan();
+    expect(calls.map((c) => c.model)).toEqual([OCR_MODEL]);
+    expect(body.parsed.items.map((it) => [it.name, it.qty, it.line_total])).toEqual([[name, 2, 100], ["Soup", 1, 80]]);
+  });
+
+  it("without a table, a line is a dish or a charge, never both", async () => {
+    answers[OCR_MODEL] = { afterMs: 5_000, content: "Baan Test\n3  Rice  405.00\n1  Soup  25.00\nSubtotal 430.00\nส่วนลด 86.00\nTotal 344.00\nVISA 344.00" };
+    answers[TEXT_MODEL] = { status: 500 };
+    const { body } = await scan();
+    const read = body.parsed as unknown as Full;
+    expect(read.items.map((it) => it.name)).toEqual(["Rice", "Soup"]);
+    expect(read.charges).toEqual([{ kind: "food_discount", name: "ส่วนลด", value: "86", unit: "baht" }]);
+    expect(read.total).toBe(344);
+  });
+
+  it("without a table and without a total under a discount, nothing is proven", async () => {
+    answers[OCR_MODEL] = { afterMs: 5_000, content: "Baan Test\n3  Rice  405.00\n1  Soup  25.00\nSubtotal 430.00\nส่วนลด 86.00\nVISA 344.00" };
+    answers[TEXT_MODEL] = { status: 500 };
+    await scan();
+    expect(calls.map((c) => c.model)).toEqual([OCR_MODEL, TEXT_MODEL]);
+  });
+
+  it("a dish the OCR lost: the charges are read, and the food's printed total goes along", async () => {
+    answers[OCR_MODEL] = { afterMs: 5_000, content: REAL_SHAPE.replace(row("2", "Omelette", "300.00"), "") };
+    answers[TEXT_MODEL] = { status: 500 };
+    const { body } = await scan();
+    const read = body.parsed as unknown as Full;
+    expect(read).toMatchObject({ total: 756, total_printed: true, items_total: 645 });
+    expect(read.charges).toHaveLength(2);
+    // 160 + 120 + 65, the cancelled dessert off: 300 of food is missing.
+    expect(read.items.map((it) => it.line_total)).toEqual([160, 120, 65]);
+  });
+
+  it("takes a cancelled row off once, also when the model did so already", async () => {
+    answers[OCR_MODEL] = { afterMs: 5_000, content: REAL_SHAPE.replace(row("4", "Water", "120.00"), "") };
+    answers[TEXT_MODEL] = { afterMs: 5_000, content: JSON.stringify({ title: "Baan", total: 756, items: [["Vegetable Fried Rice", 1, 160], ["Omelette", 2, 300], ["ทับทิมกรอบ", 1, 65]] }) };
+    const read = (await scan()).body.parsed as unknown as Full;
+    expect(read.items.map((it) => [it.name, it.qty])).toEqual([["Vegetable Fried Rice", 1], ["Omelette", 2], ["ทับทิมกรอบ", 1]]);
+    // 645 - 525: the water.
+    expect(read).toMatchObject({ total: 756, items_total: 645 });
+  });
+
+  it.each([
+    ["a cancelled row whose dish was lost", REAL_SHAPE.replace(row("2", "ทับทิมกรอบ", "130.00"), "")],
+    ["a VAT alone, which the prices may hold", `<table>${row("2", "Rice", "400.00")}</table>\nSub Total 953.27\nVAT 7% 66.73\nTotal 1020.00`],
+  ])("does not say how much food is missing for %s", async (_what, content) => {
+    answers[OCR_MODEL] = { afterMs: 5_000, content };
+    answers[TEXT_MODEL] = { status: 500 };
+    expect((await scan()).body.parsed).toMatchObject({ items_total: null, charges: [] });
+  });
+
+  it.each([
+    ["an unnumbered charge among numbered dishes", "Baan Test\n1  Rice  100.00\n2  Soup  80.00\nCorkage  40.00\nTotal 220.00"],
+    ["บริการ by itself is a charge, not a dish", "Baan Test\n2  Rice  100.00\n1  Soup  80.00\nบริการ  18.00\nTotal 180.00"],
+  ])("asks the text model for %s", async (_what, content) => {
+    answers[OCR_MODEL] = { afterMs: 5_000, content };
+    answers[TEXT_MODEL] = { status: 500 };
+    await scan();
+    expect(calls.map((c) => c.model)).toEqual([OCR_MODEL, TEXT_MODEL]);
   });
 });
