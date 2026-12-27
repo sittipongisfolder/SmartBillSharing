@@ -165,7 +165,8 @@ describe("POST /api/admin/service-health/quota", () => {
     ...[...BAD, 1.5].map((v): [string, string, string, unknown] => ["line", LINE_USED, "totalUsage", { totalUsage: v }]),
     ...[...BAD, 1.5].map((v): [string, string, string, unknown] => ["slipok", SLIPOK, "quota", { success: true, data: { quota: v, overQuota: 0 } }]),
     ...BAD.map((v): [string, string, string, unknown] => ["slipok", SLIPOK, "overQuota", { success: true, data: { quota: 5, overQuota: v } }]),
-    ...BAD.map((v): [string, string, string, unknown] => ["cloudinary", CLOUDINARY, "usage", { credits: { usage: v, limit: 25 } }]),
+    // Usage below zero is what production answers (#134); only an absurd one is a mistake.
+    ...BAD.map((v) => (v === -1 ? -1e300 : v)).map((v): [string, string, string, unknown] => ["cloudinary", CLOUDINARY, "usage", { credits: { usage: v, limit: 25 } }]),
     ...BAD.filter((v) => v !== null).map((v): [string, string, string, unknown] => ["cloudinary", CLOUDINARY, "limit", { credits: { usage: 1, limit: v } }]),
     ["line", LINE_QUOTA, "no value", { type: "limited" }],
     ["line", LINE_QUOTA, "unknown type", { type: SAID, value: 200 }],
@@ -209,6 +210,12 @@ describe("POST /api/admin/service-health/quota", () => {
     const all = JSON.stringify([body, await rows().find().toArray(), logs.map((l) => l.mock.calls)]);
     expect(all).toContain("slips");
     for (const secret of [SAID, ...Object.values(KEYS), "https://"]) expect(all).not.toContain(secret);
+  });
+
+  it("Cloudinary's usage below zero, as production answers: nothing is used", async () => {
+    replies[CLOUDINARY] = () => json({ plan: "Free", credits: { usage: -0.02, limit: 25, used_percent: -0.08 } });
+    expect((await press()).of("cloudinary")).toMatchObject({ ok: true, quota: { used: 0, limit: 25, unit: "credits" } });
+    expect((await stored("cloudinary"))?.quota).toEqual({ used: 0, limit: 25, unit: "credits" });
   });
 
   it("Cloudinary's limit null: a plan without a limit, no figure for it", async () => {
