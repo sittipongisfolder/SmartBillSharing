@@ -201,7 +201,7 @@ describe("POST /api/admin/service-health/quota", () => {
   it("no provider text, key or address in the answer, the rows or the log", async () => {
     // A key that a header refuses: fetch's own error quotes it.
     vi.stubEnv("LINE_CHANNEL_ACCESS_TOKEN", "env-line\nbroken");
-    vi.stubGlobal("fetch", (url: string, init: RequestInit) => (url.startsWith("https://api.line.me") ? realFetch(url, init) : fetchMock(url, init)));
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => (url.startsWith("https://api.line.me/") ? realFetch(url, init) : fetchMock(url, init)));
     replies[SLIPOK] = () => json({ success: true, message: SAID, data: { quota: 5, overQuota: 0, note: SAID } });
     replies[CLOUDINARY] = () => Promise.reject(new Error(`${SAID} env-cloud-secret`));
     const { body, of } = await press();
