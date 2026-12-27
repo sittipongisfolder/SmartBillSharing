@@ -45,9 +45,14 @@ const SLIPOK_FAILURES: Record<number, ServiceFailure["code"]> = {
 };
 
 /** httpFailure for an answer of SlipOK: its own code first, then the shared rule. */
-export function slipOkFailure(status: number, body: unknown): ServiceFailure | null {
+/** SlipOK's own code in an answer; NaN when there is none. */
+export function slipOkCode(body: unknown): number {
   const answer = body as { code?: unknown; data?: { code?: unknown } | null } | null | undefined;
-  const code = SLIPOK_FAILURES[Number(answer?.code ?? answer?.data?.code)];
+  return Number(answer?.code ?? answer?.data?.code ?? NaN);
+}
+
+export function slipOkFailure(status: number, body: unknown): ServiceFailure | null {
+  const code = SLIPOK_FAILURES[slipOkCode(body)];
   if (!code) return httpFailure(status);
   return status >= 400 ? { ok: false, code, status } : { ok: false, code };
 }

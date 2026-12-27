@@ -128,28 +128,47 @@ describe("SlipOK", () => {
     [429, undefined, "limit_reached", 502],
     [500, undefined, "provider_error", 502],
     [503, undefined, "provider_error", 502],
-    [400, 1001, "key_rejected", 400],
-    [400, 1002, "key_rejected", 400],
-    [400, 1003, "limit_reached", 400],
-    [400, 1004, "limit_reached", 400],
-    [400, 1009, "provider_error", 400],
+    // Nothing is wrong with the slip here, whatever the HTTP status (#130).
+    [400, 1001, "key_rejected", 502],
+    [400, 1002, "key_rejected", 502],
+    [400, 1003, "limit_reached", 502],
+    [400, 1004, "limit_reached", 502],
+    [400, 1009, "provider_error", 502],
   ];
-  it.each(ours)("HTTP %i with code %s is %s; the person still gets %i", async (status, code, want, answered) => {
+  it.each(ours)("HTTP %i with code %s is %s; the person gets %i", async (status, code, want, answered) => {
     fetchMock.mockResolvedValue(Response.json(refusal(code), { status }));
-    expect(await send()).toEqual({ status: answered, message: answered === 502 ? DOWN : BAD_SLIP });
+    expect(await send()).toEqual({ status: answered, message: DOWN });
     await runAfterAnswer();
     expect(await rows()).toEqual(failure("slipok", want, status));
+    expect((await t.storedRow("ann")).paymentStatus).toBe("unpaid");
     await expectNoLeak();
   });
 
   it.each([[1003, "limit_reached"], [1004, "limit_reached"]])("code %i inside a 200 is %s, with no status", async (code, want) => {
     fetchMock.mockResolvedValue(Response.json({ success: false, ...refusal(code) }));
-    expect(await send()).toEqual({ status: 400, message: BAD_SLIP });
+    expect(await send()).toEqual({ status: 502, message: DOWN });
     await runAfterAnswer();
     expect(await rows()).toEqual(failure("slipok", want));
   });
 
-  it.each([1000, 1005, 1006, 1007, 1008, 1010, 1011, 1012, 1013, 1014])("a slip refused with code %i writes nothing", async (code) => {
+  it.each([400, 200])("a bank that needs some minutes (1010, HTTP %i): the person is told to send the same slip later", async (status) => {
+    fetchMock.mockResolvedValue(Response.json({ success: false, ...refusal(1010) }, { status }));
+    expect(await send()).toEqual({ status: 400, message: "ธนาคารยังไม่ยืนยันรายการนี้ กรุณารอสักครู่แล้วส่งสลิปเดิมอีกครั้ง" });
+    expect(leftForLater()).toBe(0);
+  });
+
+  it("gives SlipOK 25 s, also for the answer's body", async () => {
+    const limit = vi.spyOn(AbortSignal, "timeout");
+    const late = new ReadableStream({ start: (c) => { c.enqueue(new TextEncoder().encode('{"succ')); c.error(new DOMException("late", "TimeoutError")); } });
+    fetchMock.mockResolvedValue(new Response(late));
+    expect(await send()).toEqual({ status: 502, message: DOWN });
+    expect(limit).toHaveBeenCalledWith(25_000);
+    expect(fetchMock.mock.calls[0][1]?.signal).toBe(limit.mock.results[0].value);
+    await runAfterAnswer();
+    expect(await rows()).toEqual(failure("slipok", "timeout"));
+  });
+
+  it.each([1000, 1005, 1006, 1007, 1008, 1011, 1012, 1013, 1014])("a slip refused with code %i writes nothing", async (code) => {
     fetchMock.mockResolvedValue(Response.json(refusal(code), { status: 400 }));
     expect(await send()).toEqual({ status: 400, message: BAD_SLIP });
     expect(leftForLater()).toBe(0);
@@ -312,6 +331,14 @@ describe("LINE", () => {
     await runAfterAnswer();
     expect(await rows()).toEqual(failure("line", want));
     await expectNoLeak();
+  });
+
+  it("gives each message 10 s", async () => {
+    const limit = vi.spyOn(AbortSignal, "timeout");
+    fetchMock.mockResolvedValue(Response.json({}));
+    await push();
+    expect(limit).toHaveBeenCalledWith(10_000);
+    expect(fetchMock.mock.calls[0][1]?.signal).toBe(limit.mock.results[0].value);
   });
 
   it("no token: not_configured", async () => {
