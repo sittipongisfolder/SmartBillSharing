@@ -3,11 +3,11 @@ import { requireUser, isSessionUser, ADMIN_NOT_A_USER } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import { maskedMatch } from "@/lib/slipMatch";
 import { RATE_LIMITS, consumeRateLimit, minutesText } from "@/lib/rateLimit";
-import { bodyTooLarge, checkImageUpload, isDuplicateKeyError, isObjectIdString } from "@/lib/validation";
-import { computeBillStatus, isParticipantPaid } from "@/lib/billStatus";
+import { bodyTooLarge, checkImageUpload, isObjectIdString } from "@/lib/validation";
+import { amountDue, isOwnerRow, isParticipantPaid, paidAmountOf, paidAndDue, reconcilePaid } from "@/lib/billStatus";
+import { addSatang, fromSatang, toSatang } from "@/lib/money";
 import { hashToken } from "@/lib/tokens";
 import Bill from "@/models/bill";
-import SlipReference from "@/models/slipReference";
 import Guest from "@/models/guest";
 import GuestAccessLink from "@/models/guestAccessLink";
 import type { HydratedDocument } from "mongoose";
@@ -20,26 +20,34 @@ import {
   notifyBillClosed,
 } from "@/lib/notify";
 import { recordAudit } from "@/lib/audit";
+import {
+  classifyHttpFailure,
+  httpFailure,
+  NOT_CONFIGURED,
+  recordServiceResult,
+  recordUpload,
+  slipOkFailure,
+  thrownFailure,
+} from "@/lib/serviceHealth";
+import {
+  alreadySentForShare,
+  claimSlipReference,
+  readRow,
+  releaseSlipReference,
+  writeRow,
+  type ParticipantDoc,
+  type ParticipantStatus,
+  type RowWrite,
+  type SlipInfoDb,
+} from "@/lib/slipWrite";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// What this route writes. Older rows may still hold "pending", read as paid
-// (lib/billStatus.ts isParticipantPaid).
-type ParticipantStatus = "unpaid" | "paid";
 // ✅ billStatus มี pending ได้
 type BillStatus = "unpaid" | "pending" | "paid";
 
 type IdLike = string | { toString(): string };
-
-type SlipInfoDb = {
-  imageUrl: string;
-  publicId: string;
-  provider: "slipok";
-  reference: string; // ใช้ transRef กันซ้ำ
-  checkedAt: Date;
-  verified: boolean;
-};
 
 type SlipInfoRes = {
   imageUrl: string;
@@ -48,17 +56,6 @@ type SlipInfoRes = {
   reference: string;
   checkedAt: string; // ISO
   verified: boolean;
-};
-
-type ParticipantDoc = {
-  userId?: IdLike;
-  guestId?: IdLike;
-  kind?: "user" | "guest_placeholder" | "guest";
-  name?: string;
-  amount: number;
-  paymentStatus: ParticipantStatus;
-  slipInfo?: SlipInfoDb;
-  paidAt?: Date;
 };
 
 type OwnerPopulated = {
@@ -106,7 +103,8 @@ type SlipCheckOk = {
   };
 };
 
-type SlipCheckErr = { ok: false; message: string };
+/** `counted`: the money was counted, and a part is still due. */
+type SlipCheckErr = { ok: false; message: string; counted?: true };
 type SlipCheckResponse = SlipCheckOk | SlipCheckErr;
 
 type GuestAccessLinkLean = {
@@ -148,7 +146,7 @@ async function uploadSlipToCloudinary(args: {
 
   const publicId = `${billId}_${actorKey}_${transRef}`;
 
-  const result = await new Promise<UploadApiResponse>((resolve, reject) => {
+  const result = await recordUpload(() => new Promise<UploadApiResponse>((resolve, reject) => {
     const upload = cloudinary.uploader.upload_stream(
       {
         folder: `smartbill/slips/${billId}`,
@@ -169,7 +167,7 @@ async function uploadSlipToCloudinary(args: {
     );
 
     bufferToStream(buffer).pipe(upload);
-  });
+  }));
 
   return {
     imageUrl: result.secure_url,
@@ -234,28 +232,20 @@ function slipPredatesBill(transTimestamp: string | undefined, billCreatedAt: unk
   return slipTime < billTime - SLIP_AGE_GRACE_MS;
 }
 
-/**
- * Records that this transfer paid this participant. False when the transfer
- * is already recorded for someone else: the unique index decides, so two
- * requests sent together cannot both win.
- */
-async function claimSlipReference(
-  reference: string,
-  billId: string,
-  participantKey: string,
-): Promise<"new" | "already-mine" | false> {
-  try {
-    await SlipReference.create({ reference, billId, participantKey });
-    return "new";
-  } catch (error) {
-    if (!isDuplicateKeyError(error)) throw error;
-    const existing = await SlipReference.findOne({ reference }).lean();
-    const mine =
-      !!existing && String(existing.billId) === String(billId) && existing.participantKey === participantKey;
-    // "already-mine": the same slip sent twice for the same share (a double tap).
-    // That request did not create the row, so it must never remove it.
-    return mine ? "already-mine" : false;
-  }
+/** Why a slip that passed was not counted, in the words a check started now would use. */
+function notWrittenText(write: Extract<RowWrite, { done: false }>, actorMode: "user" | "guest"): string {
+  if (write.gone === "bill") return "ไม่พบบิลนี้";
+  if (write.gone === "row") return actorMode === "guest" ? "คุณไม่ได้อยู่ในบิลนี้แล้ว" : "ไม่พบผู้ร่วมบิลคนนี้ในบิล";
+  if (write.row && isParticipantPaid(write.row.paymentStatus)) return "รายการนี้จ่ายแล้ว";
+  return SEND_AGAIN_TEXT;
+}
+
+const SEND_AGAIN_TEXT = "บิลนี้เพิ่งถูกแก้ไขจากที่อื่น กรุณาส่งสลิปอีกครั้ง";
+
+/** A payment was counted, and the share was changed meanwhile so that a part is still due. */
+function countedAndDue(counted: number, due: number): SlipCheckErr {
+  const message = `รับสลิปแล้ว นับให้ ${counted.toFixed(2)} บาท แต่เจ้าของบิลเพิ่งแก้ยอดของคุณ จึงยังค้างอีก ${due.toFixed(2)} บาท กรุณาโอนส่วนที่ค้างแล้วแนบสลิปใหม่`;
+  return { ok: false, message, counted: true };
 }
 
 // ---------- SlipOK normalize ----------
@@ -359,14 +349,6 @@ function normalizeSlipOk(json: unknown): SlipOkNormalized {
   };
 }
 
-/**
- * A refusal that is about our account with the slip service, or the service
- * itself (bad key, no quota left, too many calls, down), not about the slip.
- */
-function ourSide(status: number): boolean {
-  return status >= 500 || status === 401 || status === 403 || status === 429;
-}
-
 async function slipokCheckSlip(args: {
   file: File;
   amount?: number;
@@ -375,6 +357,7 @@ async function slipokCheckSlip(args: {
   const apiKey = process.env.SLIPOK_API_KEY;
 
   if (!branchId || !apiKey) {
+    recordServiceResult("slipok", NOT_CONFIGURED);
     console.error("Slip check is not configured: SLIPOK_BRANCH_ID / SLIPOK_API_KEY missing");
     return { ok: false, unavailable: true, message: "SlipOK: not configured" };
   }
@@ -399,22 +382,28 @@ async function slipokCheckSlip(args: {
       body: fd,
       cache: "no-store",
     });
-  } catch {
+  } catch (error) {
+    recordServiceResult("slipok", thrownFailure(error));
     return { ok: false, unavailable: true, message: "SlipOK: network error" };
   }
 
   let json: unknown = null;
   try {
     json = await res.json();
-  } catch {
-    return { ok: false, unavailable: ourSide(res.status), message: `SlipOK: HTTP ${res.status} (invalid JSON)` };
+  } catch (error) {
+    // Not JSON goes by the status; an answer cut off half way is a lost call.
+    const cutOff = (error as Error | null)?.name !== "SyntaxError";
+    recordServiceResult("slipok", httpFailure(res.status) ?? (cutOff ? thrownFailure(error) : null));
+    return { ok: false, unavailable: classifyHttpFailure(res.status) !== null, message: `SlipOK: HTTP ${res.status} (invalid JSON)` };
   }
 
   const normalized = normalizeSlipOk(json);
+  // SlipOK's own code is for the status row only: what the person is told goes by the HTTP status.
+  recordServiceResult("slipok", res.ok && normalized.ok ? { ok: true } : slipOkFailure(res.status, json));
   if (!res.ok) {
     console.warn(`SlipOK answered HTTP ${res.status}:`, normalized.message);
     // `message` is SlipOK's own words only: the route may show them to the person.
-    return { ok: false, unavailable: ourSide(res.status), message: normalized.message };
+    return { ok: false, unavailable: classifyHttpFailure(res.status) !== null, message: normalized.message };
   }
   return normalized;
 }
@@ -696,7 +685,12 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
       );
     }
 
-    const expectedAmount = Number(participant.amount) || 0;
+    // What is still due, not the whole share: a part may have been counted
+    // before the share was raised. Read once: the slip is checked against this
+    // amount and counts for this amount, whatever the share is by then.
+    const expectedAmount = amountDue(participant);
+    const countedBefore = paidAmountOf(participant);
+    const shareAsChecked = fromSatang(addSatang(toSatang(countedBefore), toSatang(expectedAmount)));
     if (!(expectedAmount > 0)) {
       return NextResponse.json<SlipCheckResponse>(
         { ok: false, message: "ไม่มียอดที่ต้องจ่ายในบิลนี้" },
@@ -787,17 +781,22 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
       );
     }
 
+    const participantKey =
+      actorMode === "guest" ? `guest:${targetGuestId}` : `user:${targetUserId}`;
+
+    // The money of this slip is counted already: the difference needs a new
+    // transfer. With nothing counted, sending the same slip again is a double tap.
+    if (countedBefore > 0 && (await alreadySentForShare(transRef, billId, participantKey, participant))) {
+      return NextResponse.json<SlipCheckResponse>(
+        { ok: false, message: "สลิปนี้ถูกใช้ไปแล้ว ใช้สลิปซ้ำไม่ได้" },
+        { status: 409 },
+      );
+    }
+
     const actorKey =
       actorMode === "guest"
         ? `guest_${targetGuestId ?? "unknown"}`
         : `user_${targetUserId ?? "unknown"}`;
-
-    const { imageUrl, publicId } = await uploadSlipToCloudinary({
-      file,
-      billId,
-      actorKey,
-      transRef,
-    });
 
     const qrValid = true;
 
@@ -817,7 +816,7 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
     // A slip without an amount proves no amount.
     const amountMatched =
       typeof slip.amount === "number" && Number.isFinite(slip.amount)
-        ? Math.round(slip.amount * 100) >= Math.round(expectedAmount * 100) - 1
+        ? toSatang(slip.amount) >= toSatang(expectedAmount)
         : false;
 
     const tooOld = slipPredatesBill(
@@ -825,10 +824,15 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
       (billDoc as unknown as { createdAt?: Date }).createdAt,
     );
 
-    let verified = qrValid && receiverMatched && amountMatched && !tooOld;
+    const verified = qrValid && receiverMatched && amountMatched && !tooOld;
 
-    const participantKey =
-      actorMode === "guest" ? `guest:${targetGuestId}` : `user:${targetUserId}`;
+    // A slip that is not counted (refused, or autoPaid false) is kept for the
+    // owner to look at, but never in place of the slip that paid the part
+    // already counted.
+    const keepsSlip = (verified && autoPaid) || countedBefore === 0;
+    const { imageUrl, publicId } = keepsSlip
+      ? await uploadSlipToCloudinary({ file, billId, actorKey, transRef })
+      : { imageUrl: "", publicId: "" };
 
     // Only a slip that passed every check is recorded as used, so a slip sent
     // to the wrong bill by mistake can still pay its own bill later.
@@ -842,7 +846,6 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
         );
       }
     }
-    verified = verified && claim !== false;
 
     const slipInfoDb: SlipInfoDb = {
       imageUrl,
@@ -851,34 +854,77 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
       reference: transRef,
       checkedAt: new Date(),
       verified,
+      receiverMatched: receiverMatched && !tooOld,
     };
 
-    const nextParticipantStatus: ParticipantStatus =
-      verified && autoPaid ? "paid" : "unpaid";
+    const referenceAsChecked = participant.slipInfo?.reference ?? "";
     const prevParticipantStatus = participant.paymentStatus;
-    const prevBillStatus = billDoc.billStatus;
+    const isTheirs = (p: ParticipantDoc) =>
+      targetGuestId ? toIdString(p.guestId) === targetGuestId : toIdString(p.userId) === String(targetUserId);
 
-    billDoc.participants[idx].slipInfo = slipInfoDb;
-    billDoc.participants[idx].paymentStatus = nextParticipantStatus;
-
-    if (nextParticipantStatus === "paid") {
-      billDoc.participants[idx].paidAt = new Date();
-    } else {
-      billDoc.participants[idx].paidAt = undefined;
-    }
-
-    billDoc.billStatus = computeBillStatus(billDoc.participants, ownerId);
-    billDoc.markModified("participants");
-    try {
-      await billDoc.save();
-    } catch (saveError) {
-      // The payment was not recorded, so the transfer is free to be used again,
-      // but only a row this request created is removed.
-      if (claim === "new") {
-        await SlipReference.deleteOne({ reference: transRef, billId, participantKey }).catch(() => undefined);
+    const change = (row: ParticipantDoc, ownersOwn: boolean): ParticipantDoc | null => {
+      // Someone counted the share, or set it back, while the slip was checked:
+      // adding this slip on top would count money twice, or count it for a due
+      // that no longer exists.
+      if (toSatang(paidAmountOf(row)) !== toSatang(countedBefore)) return null;
+      if (verified && autoPaid) {
+        const next = { ...row, slipInfo: slipInfoDb, paidAmount: shareAsChecked };
+        // Against the share as it is now: raised meanwhile, the rest is still due.
+        reconcilePaid(next, ownersOwn);
+        return next;
       }
-      throw saveError;
+      return isParticipantPaid(row.paymentStatus) ? null : { ...row, slipInfo: slipInfoDb };
+    };
+
+    let write: RowWrite = { done: false, row: participant };
+    let storedBillStatus = (billDoc as unknown as { billStatus: BillStatus }).billStatus;
+    if (keepsSlip) {
+      try {
+        write = await writeRow({ billId, isTheirs, participantKey, reference: transRef, change });
+      } catch (saveError) {
+        if (claim === "new") await releaseSlipReference(transRef, billId, participantKey);
+        throw saveError;
+      }
+    } else {
+      // Nothing is written: what the answer says about the person is read now.
+      const now = await readRow(billId, isTheirs);
+      if (now) {
+        write = { done: false, row: now.row };
+        storedBillStatus = now.billStatus ?? storedBillStatus;
+      }
+      // Claimed but not to be counted (autoPaid false): it may be sent again.
+      if (claim === "new") await releaseSlipReference(transRef, billId, participantKey);
     }
+
+    // More was counted by hand while the slip was checked: that money is this
+    // transfer's, so it must not pay a later difference too. A slip that was
+    // counted instead would stand on the row as verified.
+    const onRowNow = write.row?.slipInfo;
+    const otherSlipCounted = !!onRowNow?.verified && (onRowNow.reference ?? "") !== referenceAsChecked;
+    const countedByHand =
+      !write.done && !!write.row && toSatang(paidAmountOf(write.row)) > toSatang(countedBefore) && !otherSlipCounted;
+
+    if (verified && keepsSlip && !write.done) {
+      // The payment was not recorded, so the transfer is free to be used again,
+      // but only a row this request created is removed, and not when this slip
+      // is on the row (the same one sent twice at once), or when more was counted
+      // by hand meanwhile.
+      const onRow = onRowNow?.reference === transRef;
+      if (claim === "new" && !onRow && !countedByHand) {
+        await releaseSlipReference(transRef, billId, participantKey);
+      }
+      // Counted by hand and raised as well: asking for the slip again would be wrong.
+      const stillDue = countedByHand && write.row ? amountDue(write.row) : 0;
+      return NextResponse.json<SlipCheckResponse>(
+        stillDue > 0 && write.row
+          ? countedAndDue(paidAmountOf(write.row), stillDue)
+          : { ok: false, message: notWrittenText(write, actorMode) },
+        { status: write.gone ? 404 : 409 },
+      );
+    }
+
+    const stored = write.row ?? participant;
+    const money = paidAndDue(stored, isOwnerRow(stored, ownerId));
 
     await recordAudit({
       actor:
@@ -895,16 +941,34 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
         receiverMatched,
         amountMatched,
         tooOld,
+        paidAmount: money.paidAmount,
+        due: money.due,
       },
     });
 
     if (!verified) {
+      // Short when the check began, but the share changed meanwhile: it may not be short now.
+      const onlyShort = receiverMatched && !tooOld && typeof slip.amount === "number" && !amountMatched;
+      if (onlyShort && countedByHand) {
+        // What the hand "paid" stood for may be this slip: it stays used, as above.
+        await claimSlipReference(transRef, billId, participantKey);
+        return NextResponse.json<SlipCheckResponse>(
+          money.due > 0 ? countedAndDue(money.paidAmount, money.due) : { ok: false, message: "รายการนี้จ่ายแล้ว" },
+          { status: 409 },
+        );
+      }
+      if (onlyShort && (money.due === 0 || toSatang(slip.amount as number) >= toSatang(money.due))) {
+        return NextResponse.json<SlipCheckResponse>(
+          { ok: false, message: money.due === 0 ? "รายการนี้จ่ายแล้ว" : SEND_AGAIN_TEXT },
+          { status: 409 },
+        );
+      }
       const reason = !receiverMatched
         ? "บัญชีผู้รับในสลิปไม่ตรงกับเจ้าของบิล"
         : typeof slip.amount !== "number"
           ? "อ่านยอดเงินจากสลิปไม่ได้"
           : !amountMatched
-            ? `ยอดในสลิปน้อยกว่ายอดที่ต้องจ่าย (${expectedAmount.toFixed(2)} บาท)`
+            ? `ยอดในสลิปน้อยกว่ายอดที่ต้องจ่าย (${(money.due || expectedAmount).toFixed(2)} บาท)`
             : "สลิปนี้โอนก่อนวันที่สร้างบิล";
 
       return NextResponse.json<SlipCheckResponse>(
@@ -914,13 +978,13 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
     }
 
     try {
-      const nextBillStatus = billDoc.billStatus;
-      const nextStatus = billDoc.participants[idx].paymentStatus;
+      const nextBillStatus = write.done ? write.billStatus : storedBillStatus;
+      const nextStatus = stored.paymentStatus;
       const action =
         autoPaid && nextStatus === "paid" ? "paid" : "slip_uploaded";
 
       if (
-        verified &&
+        write.done &&
         actorMode === "user" &&
         targetUserId &&
         sessionUserId &&
@@ -935,13 +999,13 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
       }
 
       if (
-        verified &&
+        write.done &&
         actorMode === "guest" &&
         targetGuestId &&
         (prevParticipantStatus !== nextStatus || action === "slip_uploaded")
       ) {
         const guestName =
-          (billDoc.participants[idx].name ?? "").trim() ||
+          (stored.name ?? "").trim() ||
           (await resolveGuestName(targetGuestId)) ||
           "Guest";
 
@@ -953,21 +1017,27 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
         });
       }
 
-      if (prevBillStatus !== "paid" && nextBillStatus === "paid") {
+      if (write.done && write.previousBillStatus !== "paid" && nextBillStatus === "paid") {
         await notifyBillClosed({ billId });
       }
     } catch (err) {
       console.error("⚠️ notify (slip-check) failed:", err);
     }
 
-    const updated = billDoc.participants[idx];
+    // The owner raised the share while the slip was checked. The page shows
+    // `message` of a refusal, and it has to load the bill again.
+    if (autoPaid && money.due > 0) {
+      return NextResponse.json<SlipCheckResponse>(countedAndDue(expectedAmount, money.due), { status: 409 });
+    }
+
+    const updated = stored;
     const billIdStr = toIdString((billDoc as unknown as { _id: IdLike })._id);
 
     return NextResponse.json<SlipCheckResponse>({
       ok: true,
       message: `โอนเงินสำเร็จ (ตรวจสอบผ่าน SlipOK แล้ว)`,
       billId: billIdStr,
-      billStatus: billDoc.billStatus,
+      billStatus: write.done ? write.billStatus : storedBillStatus,
       checks: {
         qrValid,
         receiverMatched,
@@ -1001,12 +1071,6 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
       },
     });
   } catch (e: unknown) {
-    if ((e as { name?: string } | null)?.name === "VersionError") {
-      return NextResponse.json<SlipCheckResponse>(
-        { ok: false, message: "บิลนี้เพิ่งถูกแก้ไขจากที่อื่น กรุณาส่งสลิปอีกครั้ง" },
-        { status: 409 },
-      );
-    }
     // The real error stays in the server log; the page gets a plain message.
     console.error("Slip check failed:", e);
     return NextResponse.json<SlipCheckResponse>(

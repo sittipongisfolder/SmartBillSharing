@@ -3,12 +3,11 @@ import { requireUser, isSessionUser } from '@/lib/adminAuth';
 import Bill from '@/models/bill';
 import { connectMongoDB } from '@/lib/mongodb';
 import { idOf } from '@/lib/billAccess';
-import { computeBillStatus, isParticipantPaid, type BillStatus } from '@/lib/billStatus';
+import { computeBillStatus, isOwnerRow, isParticipantPaid, markPaidByHand, markUnpaidByHand, paidAmountOf, type BillStatus } from '@/lib/billStatus';
+import { BILL_CHANGED_TEXT, saveIfUnchanged } from '@/lib/billSave';
 import { isObjectIdString } from '@/lib/validation';
 import { notifyBillStatusChanged, notifyBillClosed } from '@/lib/notify';
 import { recordAudit } from '@/lib/audit';
-
-type ParticipantStatus = 'unpaid' | 'paid';
 
 interface UpdateParticipantBody {
   participantId?: unknown;
@@ -24,6 +23,7 @@ interface ParticipantDoc {
   kind?: 'user' | 'guest_placeholder' | 'guest';
   name: string;
   amount: number;
+  paidAmount?: number;
   paymentStatus?: string;
   paidAt?: Date;
 }
@@ -90,36 +90,36 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     }
 
     const target = participants[idx];
-    const isTargetOwner = idOf(target.userId) === ownerId;
+    const isTargetOwner = isOwnerRow(target, ownerId);
     const wasPaid = isParticipantPaid(target.paymentStatus);
-
-    // The owner paid the shop: their own row is always paid.
-    const nextStatus: ParticipantStatus = isTargetOwner || requested !== 'unpaid' ? 'paid' : 'unpaid';
+    const wasCounted = paidAmountOf(target);
 
     const prevBillStatus = (billDoc.billStatus as BillStatus) ?? 'unpaid';
 
-    target.paymentStatus = nextStatus;
-    if (nextStatus === 'paid') {
-      // The time of the first payment stays: saving "paid" twice must not move it.
-      if (!wasPaid || !target.paidAt) target.paidAt = new Date();
-    } else {
-      target.paidAt = undefined;
-    }
+    // The owner paid the shop: their own row is always paid. The time of the
+    // first payment stays: saving "paid" twice does not move it.
+    if (requested === 'unpaid') markUnpaidByHand(target, isTargetOwner);
+    else markPaidByHand(target, isTargetOwner);
+    const isPaidNow = isParticipantPaid(target.paymentStatus);
 
     billDoc.billStatus = computeBillStatus(participants, ownerId);
     billDoc.markModified('participants');
-    await billDoc.save();
-    if (wasPaid !== (nextStatus === 'paid')) {
+    if (!(await saveIfUnchanged(billDoc))) {
+      return NextResponse.json({ error: BILL_CHANGED_TEXT }, { status: 409 });
+    }
+    // Setting back a person who was short changes no status, but it does change
+    // what they owe.
+    if (wasPaid !== isPaidNow || (!isPaidNow && wasCounted > 0)) {
       await recordAudit({
         actor: { kind: 'user', id: sessionUserId, email: sessionUser.email ?? null },
-        action: nextStatus === 'paid' ? 'PAYMENT_MARKED_PAID' : 'PAYMENT_MARKED_UNPAID',
+        action: isPaidNow ? 'PAYMENT_MARKED_PAID' : 'PAYMENT_MARKED_UNPAID',
         targetType: 'bill',
         targetId: billId,
         meta: { participant: target.name, amount: target.amount, byHand: true },
       });
     }
 
-    const becamePaid = !wasPaid && nextStatus === 'paid';
+    const becamePaid = !wasPaid && isPaidNow;
     const notifyUserId = idOf(target.userId);
 
     if (becamePaid && notifyUserId && notifyUserId !== ownerId) {
@@ -153,19 +153,13 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
           guestId: idOf(target.guestId),
           name: target.name,
           amount: target.amount,
-          paymentStatus: nextStatus,
+          paymentStatus: target.paymentStatus,
           paidAt: target.paidAt ?? null,
         },
       },
       { status: 200 },
     );
   } catch (error) {
-    if ((error as { name?: string } | null)?.name === 'VersionError') {
-      return NextResponse.json(
-        { error: 'บิลนี้เพิ่งถูกแก้ไขจากที่อื่น กรุณาลองอีกครั้ง' },
-        { status: 409 },
-      );
-    }
     console.error('❌ Error updating participant status:', error);
     return NextResponse.json({ error: 'Server error' }, { status: 500 });
   }

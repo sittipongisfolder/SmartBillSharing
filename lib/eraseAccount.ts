@@ -103,6 +103,8 @@ export const ERASE_MAP: Record<string, Record<string, string>> = {
   GuestSession: {},
   // A lock: a random owner for a few seconds.
   AdminGuard: {},
+  // How the last call to each outside service ended: no person.
+  ServiceHealth: {},
 };
 
 /**
