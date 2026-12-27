@@ -4,6 +4,7 @@ import {
   announceSignOut,
   isSignOutMessage,
   nextSessionEndCause,
+  readSessionState,
   sessionEndRedirect,
   type SessionEndCause,
 } from "@/lib/client/sessionEnd";
@@ -80,5 +81,20 @@ describe("nextSessionEndCause", () => {
 
   it("keeps the banner when no other window said anything (expiry, suspension, another device)", () => {
     expect(redirectAfter([])).toBe("/login?sessionExpired=1&callbackUrl=%2Fhistory");
+  });
+});
+
+describe("readSessionState (#144)", () => {
+  const answering = (answer: () => Response | Promise<Response>) => readSessionState((async () => answer()) as typeof fetch);
+
+  it.each<[string, () => Response | Promise<Response>, string]>([
+    ["a session with a user", () => Response.json({ user: { id: "1" }, expires: "x" }), "live"],
+    ["next-auth's empty answer", () => Response.json({}), "ended"],
+    ["null", () => Response.json(null), "ended"],
+    ["no connection", () => Promise.reject(new TypeError("Failed to fetch")), "unknown"],
+    ["a server error", () => Response.json({}, { status: 500 }), "unknown"],
+    ["a page of a hotel's Wi-Fi", () => new Response("<html>"), "unknown"],
+  ])("%s", async (_name, answer, state) => {
+    expect(await answering(answer)).toBe(state);
   });
 });
