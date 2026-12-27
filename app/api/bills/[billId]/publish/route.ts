@@ -3,22 +3,21 @@ import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
 import {
-  applyEqualSplit,
   cleanItems,
-  cleanMoney,
-  itemsTotal,
   mergeParticipants,
   otherUserIds,
   notYetOnBill,
+  receiptPhoto,
   resolveItems,
   settleStatuses,
   type StoredParticipant,
 } from "@/lib/billDraft";
 import { idOf } from "@/lib/billAccess";
+import { settleBillMoney } from "@/lib/billCharges";
 import { computeBillStatus } from "@/lib/billStatus";
-import { anyDeleted, checkShares, addableUserIds, keepDeletedName, openAccount, NO_ACCOUNT_TEXT,
+import { anyDeleted, addableUserIds, keepDeletedName, openAccount, NO_ACCOUNT_TEXT,
   NOT_ADDABLE_TEXT, isSplitType, type SplitType } from "@/lib/billParticipants";
-import { isObjectIdString, ownCloudinaryUrl } from "@/lib/validation";
+import { isObjectIdString } from "@/lib/validation";
 import { notifyBillAddedYou, notifyBillCreatedOwner } from "@/lib/notify";
 import { recordAudit } from "@/lib/audit";
 
@@ -29,6 +28,8 @@ type PublishBillBody = {
   items?: unknown;
   participants?: unknown;
   totalPrice?: unknown;
+  chargeLines?: unknown;
+  wholeBaht?: unknown;
   receiptImageUrl?: unknown;
   receiptImagePublicId?: unknown;
 };
@@ -145,23 +146,21 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       );
     }
 
-    const typedTotal = cleanMoney(body.totalPrice);
-    const total = typedTotal > 0 ? typedTotal : itemsTotal(items);
-
-    const shared = splitType === "equal" ? applyEqualSplit(merged, total) : merged;
-
-    const check = checkShares(
-      shared.map((p) => p.amount),
-      total,
-    );
-    if (!check.ok) return NextResponse.json({ error: check.message }, { status: 400 });
+    const money = settleBillMoney({
+      body,
+      splitType,
+      items,
+      participants: merged,
+      ownerId,
+      draft: false,
+    });
+    if (!money.ok) return NextResponse.json({ error: money.message }, { status: 400 });
+    const total = money.totalPrice;
 
     // A payment recorded while the bill was a draft was for another amount.
     // Its paidAmount goes too: mergeParticipants does not carry it over.
-    const unpaidAgain = shared.map((p) => ({ ...p, paymentStatus: "unpaid" as const, paidAt: undefined }));
+    const unpaidAgain = money.participants.map((p) => ({ ...p, paymentStatus: "unpaid" as const, paidAt: undefined }));
     const participants = settleStatuses(unpaidAgain, ownerId);
-
-    const receiptImageUrl = ownCloudinaryUrl(body.receiptImageUrl);
 
     draftBill.set({
       title,
@@ -169,14 +168,14 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       items: resolveItems(items, participants),
       totalPrice: total,
       splitType,
+      // Undefined takes the draft's away: the body is the whole bill.
+      chargeLines: money.chargeLines,
+      wholeBaht: money.wholeBaht,
       participants,
       stage: "active",
       publishedAt: new Date(),
       billStatus: computeBillStatus(participants, ownerId),
-      ...(receiptImageUrl ? { receiptImageUrl } : {}),
-      ...(receiptImageUrl && typeof body.receiptImagePublicId === "string"
-        ? { receiptImagePublicId: body.receiptImagePublicId.slice(0, 200) }
-        : {}),
+      ...receiptPhoto(body),
     });
 
     draftBill.set("draftExpiresAt", undefined);

@@ -76,7 +76,7 @@ function setup(dirty: { v: boolean }, answer = { v: false }) {
     {
       win,
       doc,
-      history: { pushState: (s) => void pushes.push(s), back: () => void backs++, state: null, scrollRestoration: "auto" },
+      history: { pushState: (s) => void pushes.push(s), replaceState: () => {}, back: () => void backs++, state: null, scrollRestoration: "auto" },
       navigate: () => {},
       href: () => HERE,
       confirm: (m) => (asked.push(m), answer.v),
@@ -237,6 +237,9 @@ function browserTab(before: string, formPage: string) {
       entries.splice(index + 1);
       entries.push({ url: url ?? entries[index].url, state, scroll: scrollY, mode: entries[index].mode });
       index++;
+    },
+    replaceState(_state: unknown, _unused: string, url: string) {
+      entries[index].url = url;
     },
     back() {
       tasks.push(() => {
@@ -489,6 +492,77 @@ describe("attachUnsavedGuard and the browser's history (#57)", () => {
     expect(tab.url()).toBe(HERE);
     expect(tab.pressBack()).toBe(HERE); // Back still asks first
     expect(tab.asked).toEqual([UNSAVED_MESSAGE, UNSAVED_MESSAGE]);
+  });
+});
+
+describe("the page's address changes while the form has changes (#89: ?type=, ?draft=)", () => {
+  const BEFORE = "http://localhost:3000/dashboard";
+  const NEXT = "http://localhost:3000/history?billId=1";
+  const DRAFT = HERE + "?draft=1";
+  const saved = () => {
+    const tab = browserTab(BEFORE, HERE);
+    const dirty = { v: true };
+    const guard = tab.attach(() => dirty.v);
+    guard.changeAddress(DRAFT); // the first save of the draft
+    expect(tab.url()).toBe(DRAFT);
+    return { tab, guard, dirty };
+  };
+
+  it("saved, then opened: Back shows the form page once, under the address it had last", () => {
+    const { tab, guard } = saved();
+    guard.changeAddress(HERE + "?type=equal"); // opened: the draft is gone
+    guard.leave(NEXT);
+    tab.run();
+    expect(tab.asked).toEqual([]);
+    expect(tab.url()).toBe(NEXT);
+    expect([tab.pressBack(), tab.pressBack()]).toEqual([HERE + "?type=equal", BEFORE]);
+  });
+
+  it("Back and stay keeps the draft in the address, also for a reload, and still asks once per press", () => {
+    const { tab } = saved();
+    expect(tab.pressBack()).toBe(DRAFT);
+    expect(tab.pressBack()).toBe(DRAFT);
+    tab.answer.v = true;
+    expect(tab.pressBack()).toBe(BEFORE);
+    expect(tab.asked).toEqual([UNSAVED_MESSAGE, UNSAVED_MESSAGE, UNSAVED_MESSAGE]);
+  });
+
+  it("Back and discard goes to the page before the form in one press", () => {
+    const { tab } = saved();
+    tab.answer.v = true;
+    expect(tab.pressBack()).toBe(BEFORE);
+    expect(tab.asked).toEqual([UNSAVED_MESSAGE]);
+  });
+
+  it("Back and discard from a #fragment of the new address goes past the form page", () => {
+    const { tab } = saved();
+    tab.clickLink(DRAFT + "#items");
+    tab.answer.v = true;
+    expect(tab.pressBack()).toBe(BEFORE);
+  });
+
+  it("a confirmed link: Back returns to the draft, then to the page before", () => {
+    const { tab } = saved();
+    tab.answer.v = true;
+    tab.clickLink(NEXT);
+    expect([tab.pressBack(), tab.pressBack()]).toEqual([DRAFT, BEFORE]);
+  });
+
+  it("the form turning clean takes the spare entry away and keeps the address", () => {
+    const { tab, guard, dirty } = saved();
+    dirty.v = false;
+    guard.sync();
+    guard.changeAddress(DRAFT + "&type=equal"); // changed again before the step back lands
+    tab.run();
+    expect(tab.url()).toBe(DRAFT + "&type=equal");
+    expect(tab.pressBack()).toBe(BEFORE);
+  });
+
+  it("a clean form: only the address changes, and Back leaves", () => {
+    const tab = browserTab(BEFORE, HERE);
+    tab.attach(() => false).changeAddress(DRAFT);
+    expect(tab.url()).toBe(DRAFT);
+    expect(tab.pressBack()).toBe(BEFORE);
   });
 });
 

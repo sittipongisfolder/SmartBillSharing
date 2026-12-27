@@ -20,6 +20,10 @@
  * where the person is (the browser would restore the scroll of the moment the
  * spare entry was pushed); its mode is put back as soon as the tab is on it again.
  *
+ * A page that writes something of itself into its address (the create form's
+ * `?type=` and `?draft=`) does it through `changeAddress`: the spare entry gets
+ * the new address at once, the entry under it as soon as the tab is on it.
+ *
  * It is plain functions over a small `env`, so tests can drive it in Node
  * without a DOM.
  */
@@ -105,6 +109,7 @@ export type GuardEnv = {
   doc: Pick<EventTarget, "addEventListener" | "removeEventListener">;
   history: {
     pushState(state: unknown, unused: string, url?: string): void;
+    replaceState(state: unknown, unused: string, url: string): void;
     back(): void;
     state: unknown;
     /** Belongs to the current entry; the browser reads the target entry's on a step back or forward. */
@@ -126,6 +131,8 @@ export type Guard = {
    * unless `ask` is false; false when the person answered "stay".
    */
   visit(url: string, push: (url: string) => void, opts?: { ask?: boolean }): boolean;
+  /** This page writes a new address for itself; no history entry is added. */
+  changeAddress(url: string): void;
   /** Call whenever the form turns dirty or clean, so the spare entry follows it. */
   sync(): void;
 };
@@ -136,6 +143,8 @@ export function attachUnsavedGuard(env: GuardEnv, isDirtyNow: () => boolean): Gu
   let allowed = false;
   let sentinel = false;
   let sentinelHref = "";
+  // The address of the entry under the spare one: behind `sentinelHref` after a change of address.
+  let underHref = "";
   // The scroll restoration mode of the entry under the spare one, put back on return.
   let underMode: "auto" | "manual" = "auto";
   // What to do when the step back this guard asked for arrives (back() is async).
@@ -145,7 +154,11 @@ export function attachUnsavedGuard(env: GuardEnv, isDirtyNow: () => boolean): Gu
   let leavingByBack = false;
   // The page without its #fragment: every in-page jump of the form page shares it.
   const pageOf = (href: string) => href.split("#")[0];
-  const formPage = pageOf(env.href());
+  const formPages = new Set([pageOf(env.href())]);
+
+  // Without the entry's own state: Next then takes the address over as its own,
+  // and would otherwise write the old one back.
+  const writeAddress = (url: string) => env.history.replaceState(null, "", url);
 
   const active = () => !allowed && isDirtyNow();
 
@@ -195,6 +208,7 @@ export function attachUnsavedGuard(env: GuardEnv, isDirtyNow: () => boolean): Gu
     forgetBuriedSentinel();
     if (active() && !sentinel) {
       sentinelHref = env.href();
+      underHref = sentinelHref;
       underMode = env.history.scrollRestoration;
       env.history.scrollRestoration = "manual"; // a step back onto it keeps the scroll
       env.history.pushState(env.history.state, "", sentinelHref);
@@ -259,8 +273,13 @@ export function attachUnsavedGuard(env: GuardEnv, isDirtyNow: () => boolean): Gu
   const onPopState = () => {
     if (leavingByBack) {
       // Still on this page (an earlier #fragment entry of it): keep going back.
-      if (pageOf(env.href()) === formPage) env.history.back();
+      if (formPages.has(pageOf(env.href()))) env.history.back();
       return;
+    }
+    // On the entry under the spare one, which still has the address from before the change.
+    if (sentinel && underHref !== sentinelHref && env.href() === underHref) {
+      writeAddress(sentinelHref);
+      underHref = sentinelHref;
     }
     forgetBuriedSentinel();
     if (!sentinel) return ensureSentinel();
@@ -306,10 +325,18 @@ export function attachUnsavedGuard(env: GuardEnv, isDirtyNow: () => boolean): Gu
       forgetBuriedSentinel();
       if (!sentinel) env.navigate(url, false);
       else if (onOwnBack) onOwnBack = () => env.navigate(url, false);
+      // The entry under the spare one gets its address on the way.
+      else if (underHref !== sentinelHref) dropSentinel(() => env.navigate(url, false));
       else {
         sentinel = false;
         env.navigate(url, true); // the next page takes the spare entry's place
       }
+    },
+    changeAddress(url) {
+      forgetBuriedSentinel();
+      writeAddress(url);
+      formPages.add(pageOf(env.href()));
+      if (sentinel) sentinelHref = env.href();
     },
     sync: ensureSentinel,
     visit(url, push, opts) {

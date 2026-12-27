@@ -15,9 +15,10 @@ import {
   TrashIcon,
 } from '@heroicons/react/24/outline';
 import { Avatar, EmptyState, PageHeader, Spinner } from '@/components/ui/Bits';
-import { BillStamp, Leader, PaidSoFar, Receipt, ShareStamp } from '@/components/ui/Receipt';
+import { BillStamp, Leader, MoneyLines, PaidSoFar, Receipt, ShareStamp } from '@/components/ui/Receipt';
 import { Sheet } from '@/components/ui/Sheet';
 import { useFeedback } from '@/components/ui/Feedback';
+import { rowsBeforeTotal, type ShownChargeLine } from '@/lib/chargeView';
 import { api, errorText } from '@/lib/client/api';
 import { formatThaiDate, formatThaiDateTime } from '@/lib/dates';
 import { splitTypeLabel } from '@/lib/labels';
@@ -57,6 +58,7 @@ interface Bill {
   createdAt: string;
   participants: Participant[];
   items?: Array<{ items: string; price: number }>;
+  chargeLines?: ShownChargeLine[];
   description?: string;
   billStatus?: string;
   receiptImageUrl?: string;
@@ -103,8 +105,6 @@ function BillDetail({
   const me = bill.participants.find((p) => idOf(p.userId) === myId);
   const myMoney = !isOwner && me ? shareMoney(me) : null;
   const items = bill.items ?? [];
-  const itemsTotal = items.reduce((s, it) => s + Math.round(it.price * 100), 0) / 100;
-  const extra = Math.round((bill.totalPrice - itemsTotal) * 100) / 100;
 
   return (
     <div className="grid grid-cols-1 gap-5 px-1 pb-4 pt-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -118,9 +118,7 @@ function BillDetail({
               {items.map((it, i) => (
                 <Leader key={i} label={it.items} amount={it.price} />
               ))}
-              {extra !== 0 && items.length > 0 ? (
-                <Leader label={extra > 0 ? 'ค่าบริการ / ภาษี' : 'ส่วนลด'} amount={extra} muted />
-              ) : null}
+              <MoneyLines rows={rowsBeforeTotal(bill)} />
             </div>
           ) : null}
           <hr className="perforation my-3" />

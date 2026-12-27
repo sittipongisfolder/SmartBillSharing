@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { isZeroShare } from "@/lib/billStatus";
+import { chargeRows, shareRows, type OwnShare, type ShownChargeLine } from "@/lib/chargeView";
 import { formatAmount } from "@/lib/money";
 import { paidSoFarParts, type ShareMoney } from "@/lib/shareMoney";
 
@@ -46,6 +47,30 @@ export function Leader({
         {typeof amount === "number" ? formatAmount(amount) : amount}
       </span>
       {children}
+    </div>
+  );
+}
+
+/** Quiet printed lines, one per row. */
+export function MoneyLines({ rows }: { rows: ReturnType<typeof chargeRows> }) {
+  return rows.map((row, i) => <Leader key={i} label={row.label} amount={row.amount} muted />);
+}
+
+/** The Charge lines of a bill, one printed line each; nothing for a bill without them. */
+export function ChargeLines({ lines }: { lines?: readonly ShownChargeLine[] }) {
+  return <MoneyLines rows={chargeRows(lines)} />;
+}
+
+/**
+ * What the reader's own Share is made of, set in under it: it explains the
+ * amount above and adds nothing to it. Nothing for a Share without parts.
+ */
+export function ShareBreakdown({ lines, row }: { lines?: readonly ShownChargeLine[]; row: OwnShare }) {
+  const parts = shareRows(lines, row);
+  if (parts.length === 0) return null;
+  return (
+    <div role="group" aria-label="ที่มาของยอดของคุณ" className="space-y-1 border-l-2 border-line pl-3 text-sm">
+      <MoneyLines rows={parts} />
     </div>
   );
 }

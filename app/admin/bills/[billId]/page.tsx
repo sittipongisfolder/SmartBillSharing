@@ -4,9 +4,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { use, useCallback, useEffect, useState } from 'react';
 import { Spinner } from '@/components/ui/Bits';
-import { BillStamp, Leader, PaidSoFar, Receipt, ShareStamp } from '@/components/ui/Receipt';
+import { BillStamp, ChargeLines, Leader, PaidSoFar, Receipt, ShareStamp } from '@/components/ui/Receipt';
 import { useFeedback } from '@/components/ui/Feedback';
 import ActivityList, { type ActivityRow } from '@/components/admin/ActivityList';
+import { receiptLines, type ShownChargeLine } from '@/lib/chargeView';
 import { api, errorText } from '@/lib/client/api';
 import { isParticipantPaid } from '@/lib/billStatus';
 import { formatThaiDateTime } from '@/lib/dates';
@@ -35,6 +36,7 @@ type Bill = {
   stage?: string;
   createdAt?: string;
   items?: Array<{ items: string; price: number }>;
+  chargeLines?: ShownChargeLine[];
   participants: Participant[];
   receiptImageUrl?: string;
   owner: { id: string; name: string | null; email: string | null } | null;
@@ -120,6 +122,7 @@ export default function AdminBillPage({ params }: { params: Promise<{ billId: st
               {(bill.items ?? []).map((it, i) => (
                 <Leader key={i} label={it.items} amount={it.price} />
               ))}
+              <ChargeLines lines={receiptLines({ ...bill, totalPrice: bill.total })?.lines} />
             </div>
             <hr className="perforation my-3" />
             <Leader label="รวม" amount={bill.total} strong />

@@ -48,9 +48,13 @@ describe("the by-item publish body equals the body the current page sent", () =>
   });
 
   it("every other key: title, total, split type, description, who is on the bill", () => {
-    expect(withoutLists(body)).toEqual(withoutLists(captured));
-    expect(withoutAmounts(body.participants)).toEqual(withoutAmounts(captured.participants));
-    expect(withoutAmounts(body.participant)).toEqual(withoutAmounts(captured.participant));
+    // Since #89 a typed total is an adjustment line with everyone's parts: 341 - 310 = 31 over items of 250, 30 and 30.
+    const adjustment = { kind: "adjustment", name: "ปรับยอด", value: 31, unit: "baht", rule: "in_proportion", amount: 31 };
+    const parts = [{ items: 250, lines: [25] }, { items: 30, lines: [3] }, { items: 30, lines: [3] }];
+    const withParts = (list: Array<Record<string, unknown>>) => withoutAmounts(list).map((p, i) => ({ ...p, parts: parts[i] }));
+    expect(withoutLists(body)).toEqual({ ...withoutLists(captured), chargeLines: [adjustment] });
+    expect(withoutAmounts(body.participants)).toEqual(withParts(captured.participants));
+    expect(withoutAmounts(body.participant)).toEqual(withParts(captured.participant));
   });
 
   it("amounts: the page spares the nobody's dish from the typed total's charge; the new model (spec #15 reference case) does not", () => {

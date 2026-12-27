@@ -10,6 +10,7 @@ export type DraftDbParticipant = {
   guestId?: string;
   name?: string;
   amount?: number;
+  parts?: { rounding?: number };
   joinedAt?: string;
 };
 

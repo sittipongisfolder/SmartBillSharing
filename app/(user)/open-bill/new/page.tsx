@@ -6,9 +6,10 @@ import CreateBillForm from '@/components/createBill/CreateBillForm';
 import { SPLIT_TYPE_ORDER } from '@/lib/labels';
 
 function Inner() {
-  const asked = useSearchParams().get('type');
+  const params = useSearchParams();
+  const asked = params.get('type');
   const type = SPLIT_TYPE_ORDER.find((t) => t === asked) ?? 'equal';
-  return <CreateBillForm initialType={type} />;
+  return <CreateBillForm initialType={type} draftId={params.get('draft') ?? ''} />;
 }
 
 export default function NewBillPage() {

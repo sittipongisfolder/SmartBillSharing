@@ -7,6 +7,7 @@ import Notification from '@/models/notification';
 import NotificationSettings from '@/models/notificationSettings';
 import { pushToUserLine, pushToUserLineWithImage } from '@/lib/lineNotify';
 import { canReceiveNotices } from '@/lib/noticeRecipient';
+import { hasLines, shareRows, type OwnShare, type ShownChargeLine } from '@/lib/chargeView';
 
 type ObjectIdLike = mongoose.Types.ObjectId | string;
 
@@ -25,6 +26,7 @@ type BillLean = {
   billStatus: 'unpaid' | 'pending' | 'paid';
   receiptImageUrl?: string;
   totalPrice?: number;
+  chargeLines?: ShownChargeLine[];
   createdAt: Date;
   createdBy?: mongoose.Types.ObjectId;
   participants: Array<{
@@ -32,6 +34,7 @@ type BillLean = {
     guestId?: mongoose.Types.ObjectId;
     name: string;
     amount: number;
+    parts?: OwnShare['parts'];
     paymentStatus: 'unpaid' | 'paid';
     slipInfo?: { imageUrl?: string };
   }>;
@@ -199,8 +202,36 @@ async function createOnce(args: {
 }
 
 async function loadBillLean(billId: mongoose.Types.ObjectId): Promise<BillLean | null> {
-  const b = await Bill.findById(billId).select('title billStatus receiptImageUrl totalPrice participants createdAt createdBy').lean();
+  const b = await Bill.findById(billId).select('title billStatus receiptImageUrl totalPrice chargeLines participants createdAt createdBy').lean();
   return b as unknown as BillLean | null;
+}
+
+const MAX_TYPED_TEXT = 120;
+/** Names in the Owner's list: 49 people with names of 80 characters would pass LINE's 5,000. */
+const MAX_LISTED_NAME = 60;
+
+/**
+ * A title or a name as the notices of a bill with Charge lines print it. The pages keep
+ * both within 120 characters, but a title from an Admin's request and the name
+ * of an old account have no maximum, and LINE refuses a text over 5,000. A bill
+ * without Charge lines keeps its text as it was before them.
+ */
+function typedText(bill: BillLean, text: string, max = MAX_TYPED_TEXT) {
+  if (!hasLines(bill) || text.length <= max) return text;
+  // The cut may fall inside an emoji: its first half goes too.
+  return `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
+}
+
+/**
+ * The parts of this one person's Share, a line each. Empty on a bill without
+ * Charge lines (whole-baht rounding alone lists nothing), and when the stored
+ * parts do not sum to the Share.
+ */
+function buildShareParts(bill: BillLean, me: OwnShare | null) {
+  if (!me || !hasLines(bill)) return '';
+  return shareRows(bill.chargeLines, me)
+    .map((row) => `• ${row.label}: ${formatTHB(row.amount)}\n`)
+    .join('');
 }
 
 function buildLineBillDetail(bill: BillLean, receiverId: mongoose.Types.ObjectId) {
@@ -212,9 +243,10 @@ function buildLineBillDetail(bill: BillLean, receiverId: mongoose.Types.ObjectId
 
   // ✅ ข้อความสั้น + ได้ใจความ
   const detail =
-    `บิล: ${bill.title}\n` +
+    `บิล: ${typedText(bill, bill.title)}\n` +
     `ยอดรวม: ${formatTHB(total)} | คน: ${people} | จ่ายแล้ว: ${paidCount}/${people}\n` +
     `ยอดของคุณ: ${formatTHB(myAmount)} (${statusTH(myPayStatus)})\n` +
+    buildShareParts(bill, me) +
     `สถานะบิล: ${billStatusTH(bill.billStatus)}`;
 
   return { detail, myAmount, myPayStatus };
@@ -224,7 +256,7 @@ function buildLineOwnerDetail(bill: BillLean) {
   const { total, people, paidCount } = billSummary(bill);
 
   const detail =
-    `บิล: ${bill.title}\n` +
+    `บิล: ${typedText(bill, bill.title)}\n` +
     `ยอดรวม: ${formatTHB(total)} | คน: ${people} | จ่ายแล้ว: ${paidCount}/${people}\n` +
     `สถานะบิล: ${billStatusTH(bill.billStatus)}`;
 
@@ -241,7 +273,7 @@ function buildParticipantAmountLines(bill: BillLean, ownerId?: mongoose.Types.Ob
   if (rows.length === 0) return 'ไม่มีลูกบิล';
 
   return rows
-    .map((p, i) => `${i + 1}. ${p.name || 'ไม่ระบุชื่อ'}: ${formatTHB(Number(p.amount) || 0)}`)
+    .map((p, i) => `${i + 1}. ${typedText(bill, p.name || 'ไม่ระบุชื่อ', MAX_LISTED_NAME)}: ${formatTHB(Number(p.amount) || 0)}`)
     .join('\n');
 }
 
@@ -275,7 +307,7 @@ export async function notifyBillCreatedOwner(params: { billId: ObjectIdLike; own
   const participantLines = buildParticipantAmountLines(bill, ownerId);
   const lineText =
     `✅ สร้างบิลสำเร็จ\n` +
-    `บิล: ${bill.title}\n\n` +
+    `บิล: ${typedText(bill, bill.title)}\n\n` +
     `ลูกบิลและยอด:\n${participantLines}\n\n` +
     `${detail}\n\n` +
     `เปิดบิลนี้: ${historyBillUrl(billId)}\n` +
@@ -318,7 +350,7 @@ export async function notifyBillAddedYou(params: { billId: ObjectIdLike; actorUs
 
     if (created) {
       const { detail } = buildLineBillDetail(bill, uid);
-      const lineText = `🧾 คุณถูกเพิ่มเข้าบิลใหม่\nโดย: ${actorName}\n\n${detail}\n\nเปิดบิลนี้: ${historyBillUrl(billId)}\nถ้ายังไม่ได้ล็อกอิน: ${loginToHistoryBillUrl(billId)}`;
+      const lineText = `🧾 คุณถูกเพิ่มเข้าบิลใหม่\nโดย: ${typedText(bill, actorName)}\n\n${detail}\n\nเปิดบิลนี้: ${historyBillUrl(billId)}\nถ้ายังไม่ได้ล็อกอิน: ${loginToHistoryBillUrl(billId)}`;
       const receiptImageUrl = (bill.receiptImageUrl ?? '').trim();
 
       if (receiptImageUrl) {
@@ -487,7 +519,7 @@ export async function notifyBillStatusChanged(params: {
       const lineText =
         `📌 อัปเดตสถานะในบิล\n` +
         `ผู้จ่าย: ${targetName}\n` +
-        `ผู้ทำรายการ: ${actorName}\n` +
+        `ผู้ทำรายการ: ${typedText(bill, actorName)}\n` +
         `เหตุการณ์: ${params.action === 'paid' ? 'ยืนยันจ่าย' : 'อัปโหลดสลิป'}\n\n` +
         `${detail}\n\nเปิดบิลนี้: ${historyBillUrl(billId)}`;
 

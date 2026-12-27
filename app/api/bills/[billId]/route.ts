@@ -4,8 +4,11 @@ import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
 import SlipReference from "@/models/slipReference";
 import { notifyBillUpdated, notifyBillAddedYou, notifyBillClosed } from "@/lib/notify";
-import { idOf } from "@/lib/billAccess";
+import { idOf, redactForViewer } from "@/lib/billAccess";
 import { changeShare, computeBillStatus, isOwnerRow, isParticipantPaid, paidAmountOf, paidAndDue, type BillStatus } from "@/lib/billStatus";
+import { CHARGES_FIXED_TEXT, type StoredParts } from "@/lib/billCharges";
+import { hasCharges } from "@/lib/chargeView";
+import { fixedMoney, type FixedMoney } from "@/lib/fixedMoney";
 import { BILL_CHANGED_TEXT, saveIfUnchanged } from "@/lib/billSave";
 import {
   MAX_ITEMS,
@@ -17,7 +20,7 @@ import {
   isSplitType,
   type SplitType,
 } from "@/lib/billParticipants";
-import { addSatang, fromSatang, parseMoney, splitEqually, toSatang } from "@/lib/money";
+import { addSatang, fromSatang, moneyInSatang, parseMoney, splitEqually, toSatang } from "@/lib/money";
 import { isObjectIdString } from "@/lib/validation";
 import { recordAudit } from "@/lib/audit";
 import { DELETED_USER_NAME } from "@/lib/deletedUser";
@@ -38,6 +41,7 @@ type ParticipantDoc = {
   kind?: "user" | "guest_placeholder" | "guest";
   name: string;
   amount: number;
+  parts?: StoredParts;
   paidAmount?: number;
   paymentStatus?: string;
   slipInfo?: SlipInfo;
@@ -90,6 +94,30 @@ function toPlain<T>(doc: T): T {
 
 const itemsSignature = (items: Array<{ items?: unknown; price?: unknown }>) =>
   items.map((it) => `${String(it.items ?? "").trim()}:${toSatang(Number(it.price) || 0)}`).join("|");
+
+/** True when the sent list asks for other people, names or Shares than the bill holds. */
+function peopleDiffer(sent: unknown, stored: ParticipantDoc[]): boolean {
+  // No list, or an empty one, leaves the people as they are.
+  if (!Array.isArray(sent) || sent.length === 0) return false;
+  if (sent.length !== stored.length) return true;
+  const keyOf = (p: { userId?: unknown; guestId?: unknown; _id?: unknown }) => idOf(p.userId) || idOf(p.guestId) || idOf(p._id);
+  const left = new Map(stored.map((p) => [keyOf(p), p]));
+  return sent.some((row: ParticipantDoc | null) => {
+    const old = left.get(keyOf(row ?? {}));
+    // Each stored person answers for one sent row.
+    if (!row || !old || !left.delete(keyOf(row))) return true;
+    const renamed = typeof row.name === "string" && row.name.trim() !== "" && row.name.trim() !== old.name;
+    const moved = row.amount !== undefined && moneyInSatang(parseMoney(row.amount)) !== toSatang(Number(old.amount) || 0);
+    return renamed || moved;
+  });
+}
+
+/** The refusal of a money change on a bill whose money is fixed. */
+const FIXED_TEXT: Record<FixedMoney, string> = {
+  guests: "บิลนี้มีผู้ร่วมบิลแบบ Guest จึงแก้ได้เฉพาะชื่อบิลและหมายเหตุ หากรายการหรือยอดผิด ให้ลบบิลแล้วสร้างใหม่",
+  charges: CHARGES_FIXED_TEXT,
+  by_item: "บิลแบบตามรายการแก้ได้เฉพาะชื่อบิลและหมายเหตุ หากรายการหรือยอดผิด ให้ลบบิลแล้วสร้างใหม่",
+};
 
 type RouteContext = { params: Promise<{ billId: string }> };
 
@@ -148,6 +176,7 @@ export async function GET(_req: NextRequest, ctx: RouteContext) {
         guestId: idOf(p.guestId),
         name: p.name ?? "",
         amount: Number(p.amount ?? 0),
+        parts: p.parts,
         paymentStatus: isParticipantPaid(p.paymentStatus) ? "paid" : "unpaid",
         ...paidAndDue(p, isOwnerRow(p, ownerId)),
         slipInfo: normalizeSlipInfo(p.slipInfo),
@@ -156,18 +185,7 @@ export async function GET(_req: NextRequest, ctx: RouteContext) {
       })),
     };
 
-    if (isOwner) {
-      return NextResponse.json({ bill: normalizedBill }, { status: 200 });
-    }
-
-    const safeBill = {
-      ...normalizedBill,
-      participants: normalizedBill.participants.map((p) =>
-        p.userId === String(sessionUserId) ? p : { ...p, slipInfo: undefined },
-      ),
-    };
-
-    return NextResponse.json({ bill: safeBill }, { status: 200 });
+    return NextResponse.json({ bill: redactForViewer(normalizedBill, String(sessionUserId)) }, { status: 200 });
   } catch (error) {
     console.error("❌ Error GET bill:", error);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
@@ -180,9 +198,10 @@ const EDIT_ATTEMPTS = 3;
 // Editing a published bill. Two rules keep the money right:
 //  - a person who has paid stays on the bill, and what they paid stays counted:
 //    a changed share leaves them owing, or owed, the difference;
-//  - on a bill split by item, or one with guests, the shares come from the
-//    create page, so only the title and the note can change here. Changing the
-//    items or the total there would leave shares that no longer add up to it.
+//  - on a bill split by item, one with guests, or one with Charge lines, the
+//    shares come from the create page, so only the title and the note can
+//    change here. Changing the items or the total there would leave shares that
+//    no longer add up to it.
 export async function PATCH(req: NextRequest, ctx: RouteContext) {
   try {
     const sessionUser = await requireUser();
@@ -281,10 +300,13 @@ async function editBill(billId: string, body: UpdateBillBody, sessionUser: Sessi
   // its fields, so `{ ...p }` had no userId or paymentStatus.
   const oldParticipants = ((billDoc.participants as unknown as ParticipantDoc[]) ?? []).map((p) => toPlain(p));
 
-  const hasGuests = oldParticipants.some(
-    (p) => idOf(p.guestId) !== "" || p.kind === "guest" || p.kind === "guest_placeholder",
-  );
-  const sharesFixed = hasGuests || prevSplit === "personal";
+  const withCharges = hasCharges(billDoc);
+  const fixed = fixedMoney({
+    splitType: prevSplit,
+    participants: oldParticipants,
+    chargeLines: billDoc.chargeLines,
+    wholeBaht: billDoc.wholeBaht,
+  });
 
   // ----- items and total -----
   const bodyItems = Array.isArray(body.items) ? body.items.slice(0, MAX_ITEMS) : null;
@@ -302,7 +324,8 @@ async function editBill(billId: string, body: UpdateBillBody, sessionUser: Sessi
         .filter((it): it is NonNullable<typeof it> => it !== null)
     : prevItems;
 
-  if (nextItems.length === 0) {
+  // On a bill with charges, taking every item off is a money change like any other: refused below.
+  if (nextItems.length === 0 && !(withCharges && bodyItems)) {
     return NextResponse.json({ error: "กรุณาเพิ่มรายการอย่างน้อย 1 รายการ" }, { status: 400 });
   }
 
@@ -316,23 +339,19 @@ async function editBill(billId: string, body: UpdateBillBody, sessionUser: Sessi
       : itemsChanged
         ? round2(nextItems.reduce((sum, it) => sum + it.price, 0))
         : prevTotal;
-  const totalChanged = toSatang(nextTotal) !== toSatang(prevTotal);
+  // Elsewhere a total of 0, or one that is not money, counts as not sent.
+  const refusedTotal = withCharges && body.totalPrice !== undefined && body.totalPrice !== null && !(givenTotal > 0);
+  const totalChanged = refusedTotal || toSatang(nextTotal) !== toSatang(prevTotal);
 
   const requestedSplit = isSplitType(body.splitType) ? body.splitType : prevSplit;
 
-  if (sharesFixed) {
+  if (fixed) {
     // Such a bill's edit writes no share, so it never starts over because of one.
     if (editedMeanwhile) return NextResponse.json({ error: BILL_CHANGED_TEXT }, { status: 409 });
 
-    if (itemsChanged || totalChanged || requestedSplit !== prevSplit) {
-      return NextResponse.json(
-        {
-          error: hasGuests
-            ? "บิลนี้มีผู้ร่วมบิลแบบ Guest จึงแก้ได้เฉพาะชื่อบิลและหมายเหตุ หากรายการหรือยอดผิด ให้ลบบิลแล้วสร้างใหม่"
-            : "บิลแบบตามรายการแก้ได้เฉพาะชื่อบิลและหมายเหตุ หากรายการหรือยอดผิด ให้ลบบิลแล้วสร้างใหม่",
-        },
-        { status: 409 },
-      );
+    const peopleChanged = withCharges && peopleDiffer(body.participants, oldParticipants);
+    if (itemsChanged || totalChanged || requestedSplit !== prevSplit || peopleChanged) {
+      return NextResponse.json({ error: FIXED_TEXT[fixed] }, { status: 409 });
     }
 
     billDoc.title = nextTitle;

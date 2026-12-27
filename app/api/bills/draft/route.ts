@@ -4,17 +4,17 @@ import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
 import {
   DRAFT_LIFETIME_MS,
-  applyEqualSplit,
   clampName,
   cleanItems,
-  cleanMoney,
-  itemsTotal,
   mergeParticipants,
   otherUserIds,
+  receiptPhoto,
   resolveItems,
 } from "@/lib/billDraft";
-import { MAX_BILL_TOTAL, addableUserIds, goneMeanwhile, openAccount, NO_ACCOUNT_TEXT,
+import { addableUserIds, goneMeanwhile, openAccount, NO_ACCOUNT_TEXT,
   NOT_ADDABLE_TEXT, isSplitType } from "@/lib/billParticipants";
+import { defaultDraftTitle } from "@/lib/createBill/draft";
+import { settleBillMoney } from "@/lib/billCharges";
 import { isObjectIdString } from "@/lib/validation";
 import { recordAudit } from "@/lib/audit";
 
@@ -25,6 +25,10 @@ type CreateDraftBillBody = {
   items?: unknown;
   participants?: unknown;
   totalPrice?: unknown;
+  chargeLines?: unknown;
+  wholeBaht?: unknown;
+  receiptImageUrl?: unknown;
+  receiptImagePublicId?: unknown;
 };
 
 // A draft holds a bill while its owner is still filling it in, so guests can
@@ -70,23 +74,29 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: NOT_ADDABLE_TEXT }, { status: 400 });
     }
 
-    const typedTotal = cleanMoney(body.totalPrice);
-    const totalPrice = typedTotal > 0 ? typedTotal : itemsTotal(items);
-    if (totalPrice > MAX_BILL_TOTAL) {
-      return NextResponse.json({ error: "ยอดรวมสูงเกินกว่าที่ระบบรองรับ" }, { status: 400 });
-    }
-
-    const participants = body.splitType === "equal" ? applyEqualSplit(merged, totalPrice) : merged;
+    const money = settleBillMoney({
+      body,
+      splitType: body.splitType,
+      items,
+      participants: merged,
+      ownerId,
+      draft: true,
+    });
+    if (!money.ok) return NextResponse.json({ error: money.message }, { status: 400 });
+    const { participants, totalPrice } = money;
 
     const now = new Date();
 
     const draftBill = await Bill.create({
-      title: clampName(body.title) || `บิลฉบับร่าง ${now.toLocaleDateString("th-TH")}`,
+      title: clampName(body.title) || defaultDraftTitle(now),
       items: resolveItems(items, participants),
       totalPrice,
       splitType: body.splitType,
+      chargeLines: money.chargeLines,
+      wholeBaht: money.wholeBaht,
       participants,
       description: String(body.description ?? "").trim().slice(0, 500),
+      ...receiptPhoto(body),
       createdBy: ownerId,
       createdAt: now,
       stage: "draft",

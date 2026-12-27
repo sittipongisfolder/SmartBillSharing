@@ -5,9 +5,12 @@ import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
 import User from "@/models/user";
 import { recordAudit } from "@/lib/audit";
+import { withoutParts } from "@/lib/billAccess";
 import { isAdminUser, requireAdmin } from "@/lib/adminAuth";
 import SlipReference from "@/models/slipReference";
 import { isObjectIdString } from "@/lib/validation";
+import { CHARGES_FIXED_ADMIN_TEXT } from "@/lib/billCharges";
+import { hasCharges } from "@/lib/chargeView";
 import { BILL_CHANGED_TEXT, saveIfUnchanged } from "@/lib/billSave";
 import { changeShare, computeBillStatus, isOwnerRow, isParticipantPaid, markPaidByHand, markUnpaidByHand, reconcilePaid } from "@/lib/billStatus";
 import { sharesMatchTotal } from "@/lib/money";
@@ -124,6 +127,7 @@ export async function GET(
     ok: true,
     bill: {
       ...billDoc,
+      participants: withoutParts(billDoc.participants),
       id: String((billDoc as { _id: unknown })._id),
       total: (billDoc as { totalPrice?: number }).totalPrice ?? 0,
       owner: owner
@@ -286,6 +290,12 @@ export async function PUT(
   if (typeof update.totalPrice === "number" && round2(update.totalPrice) !== round2(Number(billDoc.totalPrice) || 0)) {
     moneyChanged = true;
   }
+  // The lines and the parts of a bill with Charge lines would no longer add up
+  // to its items, Shares and total.
+  const splitChanged = update.splitType !== undefined && update.splitType !== billDoc.splitType;
+  if (hasCharges(billDoc) && (moneyChanged || splitChanged || update.items !== undefined)) {
+    return NextResponse.json({ ok: false, error: CHARGES_FIXED_ADMIN_TEXT }, { status: 409 });
+  }
   // Checked only when an amount or the total changes: a name or a payment
   // status can be corrected on an older bill whose shares never added up.
   if (moneyChanged && !sharesMatchTotal(stored.map((p) => p.amount), nextTotal)) {
@@ -324,6 +334,7 @@ export async function PUT(
     ok: true,
     bill: {
       ...updated,
+      participants: withoutParts(updated.participants),
       id: String((updated as { _id: unknown })._id),
       total: (updated as { totalPrice?: number }).totalPrice ?? 0,
     },
