@@ -77,6 +77,7 @@ function LoginContent() {
   return (
     <AuthFrame
       title="เข้าสู่ระบบ"
+      intro
       footer={
         <p>
           ยังไม่มีบัญชี?{' '}

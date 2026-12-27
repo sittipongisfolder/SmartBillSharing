@@ -50,20 +50,71 @@ function SampleReceipt() {
   );
 }
 
+/** The headline and its line, on the dark ground of both widths. */
+const HEADLINE = (
+  <>
+    กินด้วยกัน
+    <br />
+    จ่ายของใครของมัน
+  </>
+);
+const ABOUT = 'ถ่ายรูปใบเสร็จ แบ่งยอดให้แต่ละคน ส่ง QR พร้อมเพย์ให้เพื่อน แล้วดูได้ทันทีว่าใครจ่ายแล้ว';
+
+// One bill of 300, torn in three: a digit of the total on each piece, with one
+// person's own share under it. The pieces start as one sheet and come apart once
+// (.tear-* in app/globals.css).
+const PIECES: Array<{ digit: string; name: string; paid: boolean; tear: string }> = [
+  { digit: '3', name: 'มายด์', paid: true, tear: 'tear-left' },
+  { digit: '0', name: 'ต้น', paid: true, tear: 'tear-middle' },
+  { digit: '0', name: 'เบส', paid: false, tear: 'tear-right' },
+];
+
+/**
+ * The phone's top: the headline, and under it the torn bill, whose lower end is
+ * tucked behind the sheet the form stands on. It is a picture: it covers no word.
+ */
+function PhoneIntro() {
+  return (
+    <div className="overflow-hidden bg-ink px-5 pt-3 text-white sm:px-10 lg:hidden">
+      <div className="mx-auto max-w-sm">
+        <div className="[&_a]:text-white">
+          <Wordmark href="/" />
+        </div>
+        <p className="mt-3 font-display text-[2.25rem] font-bold leading-[1.15]">{HEADLINE}</p>
+        <p className="mt-2 text-[0.9375rem] leading-relaxed text-white/85">{ABOUT}</p>
+        <div aria-hidden="true" className="-mb-6 mt-6 grid select-none grid-cols-3 text-ink short:hidden">
+          {PIECES.map(({ digit, name, paid, tear }) => (
+            <div key={name} className={`torn-piece bg-paper pb-14 pt-3 text-center ${tear}`}>
+              <p className="font-display text-[4.5rem] font-bold leading-[0.95] tracking-tight">{digit}</p>
+              <p className="mx-4 mt-2 border-t-2 border-dashed border-line pt-2 text-sm leading-snug text-ink-soft">{name}</p>
+              <p className="amount text-lg font-bold leading-snug">100.00</p>
+              <p className={`font-display text-sm font-bold leading-snug ${paid ? 'text-paid' : 'text-owe'}`}>{paid ? 'จ่ายแล้ว' : 'ยังไม่จ่าย'}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="short:h-6" />
+    </div>
+  );
+}
+
 export default function AuthFrame({
   title,
   lead,
   children,
   footer,
+  intro = false,
 }: {
   title: string;
   lead?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
+  /** On a phone, show what the app is for above the form: the page a new person lands on. */
+  intro?: boolean;
 }) {
   return (
-    <div className="grid min-h-dvh lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)]">
-      {/* What the app does. On a phone it would push the form off screen, so it waits for a wide one. */}
+    <div className={`grid min-h-dvh ${intro ? "max-lg:grid-rows-[auto_1fr]" : ""} lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)]`}>
+      {/* What the app does. On a phone it would push the form off screen: there PhoneIntro takes its place. */}
       <aside className="relative hidden overflow-hidden bg-ink px-12 py-10 text-white lg:flex lg:flex-col">
         <div className="[&_a]:text-white">
           <Wordmark href="/" />
@@ -71,24 +122,24 @@ export default function AuthFrame({
         <div className="my-auto grid items-center gap-10 xl:grid-cols-[minmax(0,1fr)_auto]">
           <div>
             <p className="font-display text-[2.6rem] font-bold leading-[1.15]">
-              กินด้วยกัน
-              <br />
-              จ่ายของใครของมัน
+              {HEADLINE}
             </p>
-            <p className="mt-4 max-w-sm text-lg text-white/75">
-              ถ่ายรูปใบเสร็จ แบ่งยอดให้แต่ละคน ส่ง QR พร้อมเพย์ให้เพื่อน แล้วดูได้ทันทีว่าใครจ่ายแล้ว
-            </p>
+            <p className="mt-4 max-w-sm text-lg text-white/75">{ABOUT}</p>
           </div>
           <SampleReceipt />
         </div>
       </aside>
 
-      <main className="flex flex-col justify-center px-5 py-10 sm:px-10">
+      {intro ? <PhoneIntro /> : null}
+
+      <main className={`flex flex-col px-5 sm:px-10 lg:justify-center lg:py-10 ${intro ? 'torn-head relative bg-table pb-8 pt-9 lg:bg-transparent lg:pt-10' : 'justify-center py-10'}`}>
         <div className="mx-auto w-full max-w-sm">
-          <div className="lg:hidden">
-            <Wordmark href="/" />
-          </div>
-          <h1 className="mt-6 text-[1.75rem] font-bold text-ink lg:mt-0">{title}</h1>
+          {intro ? null : (
+            <div className="lg:hidden">
+              <Wordmark href="/" />
+            </div>
+          )}
+          <h1 className={`text-[1.75rem] font-bold text-ink lg:mt-0 ${intro ? '' : 'mt-6'}`}>{title}</h1>
           {lead ? <p className="mt-1 text-ink-soft">{lead}</p> : null}
           <div className="mt-6">{children}</div>
           {footer ? <div className="mt-6 text-ink-soft">{footer}</div> : null}
