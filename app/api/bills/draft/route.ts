@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
-import User from "@/models/user";
 import {
   DRAFT_LIFETIME_MS,
   applyEqualSplit,
@@ -14,7 +13,7 @@ import {
   otherUserIds,
   resolveItems,
 } from "@/lib/billDraft";
-import { MAX_BILL_TOTAL, addableUserIds,
+import { MAX_BILL_TOTAL, addableUserIds, goneMeanwhile, openAccount, NO_ACCOUNT_TEXT,
   NOT_ADDABLE_TEXT, isSplitType } from "@/lib/billParticipants";
 import { isObjectIdString } from "@/lib/validation";
 import { recordAudit } from "@/lib/audit";
@@ -48,9 +47,9 @@ export async function POST(req: NextRequest) {
 
     await connectMongoDB();
 
-    const me = await User.findById(ownerId).select("_id name").lean<{ _id: unknown; name?: string } | null>();
+    const me = await openAccount(ownerId);
     if (!me?._id) {
-      return NextResponse.json({ error: "ไม่พบบัญชีผู้ใช้" }, { status: 404 });
+      return NextResponse.json({ error: NO_ACCOUNT_TEXT }, { status: 404 });
     }
 
     const items = cleanItems(body.items);
@@ -94,6 +93,12 @@ export async function POST(req: NextRequest) {
       billStatus: "unpaid",
       draftExpiresAt: new Date(now.getTime() + DRAFT_LIFETIME_MS),
     });
+
+    const gone = await goneMeanwhile(ownerId, others);
+    if (gone) {
+      await Bill.deleteOne({ _id: draftBill._id });
+      return NextResponse.json({ error: gone.error }, { status: gone.status });
+    }
 
     await recordAudit({
       actor: { kind: "user", id: ownerId, email: sessionUser.email ?? null },

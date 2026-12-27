@@ -11,9 +11,14 @@ vi.mock("cloudinary", () => ({ v2: { config: vi.fn(), uploader: { destroy } } })
 
 import AuditLog from "@/models/auditLog";
 import Bill from "@/models/bill";
+import FriendRelation from "@/models/friendRelation";
+import Invite from "@/models/invite";
+import LineLinkCode from "@/models/lineLinkCode";
+import Notification from "@/models/notification";
+import NotificationSettings from "@/models/notificationSettings";
 import User from "@/models/user";
 import { clearTestMongo, startTestMongo, stopTestMongo } from "@/test/mongo";
-import { eraseAccount, type EraseRefusal as EraseReason } from "@/lib/eraseAccount";
+import { ERASE_MAP, eraseAccount, type EraseRefusal as EraseReason } from "@/lib/eraseAccount";
 
 const DELETED = "ผู้ใช้ที่ถูกลบ";
 
@@ -291,19 +296,24 @@ async function seed(bills: BillRow[] = allBills()): Promise<void> {
   const options = { ignoreUndefined: true };
   await Bill.collection.insertMany(bills, options);
   await AuditLog.collection.insertMany(auditCases().map(([, row]) => row), options);
-  // Records this step leaves alone: the account, and what a transfer paid.
+  // The account in its oldest shape, and records an erasure leaves alone: what
+  // a transfer paid, a notice of someone else.
   const db = mongoose.connection.db!;
   await db.collection("users").insertOne({ _id: ann, name: "Ann", email: "ann@example.com", role: "user" });
   await db.collection("slipreferences").insertOne({ _id: oid(0x4000), reference: "REF-ANN", billId: dinner()._id, participantKey: `user:${ANN}` });
   await db.collection("notifications").insertOne({ _id: oid(0x4001), userId: bob, title: "Trip", message: "paid" });
 }
 
-/** Everything stored, as the database holds it. */
+/** What differs between two erasures of the same data: the time, and the random password. */
+const sameErasure = (row: Row): Row =>
+  row.deletedAt ? { ...row, password: "random", ...Object.fromEntries(["updatedAt", "disabledAt", "sessionsRevokedAt", "deletedAt"].map((k) => [k, "now"])) } : row;
+
+/** Everything stored, as the database holds it but for sameErasure. */
 async function stored(): Promise<Record<string, Row[]>> {
   const out: Record<string, Row[]> = {};
   const collections = await mongoose.connection.db!.collections();
   for (const c of collections.sort((x, y) => x.collectionName.localeCompare(y.collectionName))) {
-    out[c.collectionName] = await c.find({}).sort({ _id: 1 }).toArray();
+    out[c.collectionName] = (await c.find({}).sort({ _id: 1 }).toArray()).map(sameErasure);
   }
   return out;
 }
@@ -312,6 +322,15 @@ const storedBill = async (b: { _id: mongoose.Types.ObjectId }) =>
 
 /** The version counts writes to a bill; it is compared only where it matters. */
 const noVersion = (b: Row | null) => (b ? without(b, "__v") : b);
+
+/** Sets "line.userId" as { line: { userId } }. */
+function setAt(row: Row, path: string, value: unknown) {
+  const keys = path.split(".");
+  const last = keys.pop()!;
+  let at = row;
+  for (const key of keys) at = (at[key] ??= {}) as Row;
+  at[last] = value;
+}
 
 /** Every picture a stored bill points at. */
 async function picturesHeld(): Promise<string[]> {
@@ -398,7 +417,7 @@ describe("eraseAccount: what a run leaves", () => {
     await eraseAccount(ANN);
     const after = await stored();
     expect(await storedBill(stranger())).toEqual(stranger());
-    for (const name of ["users", "slipreferences", "notifications"]) expect(after[name]).toEqual(before[name]);
+    for (const name of ["slipreferences", "notifications"]) expect(after[name]).toEqual(before[name]);
   });
 
   it("changes nothing on a second run, and destroys nothing again", async () => {
@@ -423,6 +442,68 @@ describe("eraseAccount: what a run leaves", () => {
     await expect(eraseAccount("ann")).rejects.toThrow(/account id/);
     expect(await stored()).toEqual(before);
     expect(destroy).not.toHaveBeenCalled();
+  });
+});
+
+describe("eraseAccount: the account", () => {
+  it("of an account with every field of the User model filled, only what the map keeps or replaces is left", async () => {
+    const values: Record<string, unknown> = { String: "personal", Date: day(1), Boolean: true, Number: 7 };
+    const full: Row = {};
+    const paths = Object.entries(User.schema.paths).filter(([name]) => !["_id", "deletedAt"].includes(name));
+    for (const [name, type] of paths) setAt(full, name, values[type.instance]);
+    await User.collection.replaceOne({ _id: ann }, full);
+    const before = (await User.collection.findOne({ _id: ann })) as unknown as Row;
+
+    await eraseAccount(ANN);
+    const after = (await User.collection.findOne({ _id: ann })) as unknown as Row;
+    const rules = Object.entries(ERASE_MAP.User);
+    const having = (start: string) => rules.filter(([, rule]) => rule.startsWith(start)).map(([name]) => name).sort();
+    const keys = Object.keys(after).sort();
+    expect(keys).toEqual([...having("keep"), ...having("replace")].sort());
+    expect(keys.filter((k) => JSON.stringify(after[k]) === JSON.stringify(before[k]))).toEqual(having("keep"));
+    expect(JSON.stringify(after)).not.toContain("personal");
+  });
+
+  it("leaves the account and its records when the caller says no at the end", async () => {
+    const before = await User.collection.findOne({ _id: ann });
+    await Notification.collection.insertOne({ userId: ann, title: "t" } as never);
+    let seen: Row | null = null;
+    const stillAllowed = async () => {
+      seen = (await User.collection.findOne({ _id: ann })) as unknown as Row;
+      return false;
+    };
+    expect(await eraseAccount(ANN, { stillAllowed })).toEqual({ refused: true, reason: "not-allowed", changed: true, bills: [] });
+    // Asked while the account is already closed.
+    expect(seen).toMatchObject({ email: "ann@example.com", disabledAt: expect.any(Date) });
+    expect(await User.collection.findOne({ _id: ann })).toEqual({ ...before, disabledAt: null });
+    expect(await Notification.countDocuments({ userId: ann })).toBe(1);
+  });
+
+  it("opens the account again when the question itself fails", async () => {
+    await expect(eraseAccount(ANN, { stillAllowed: () => Promise.reject(new Error("down")) })).rejects.toThrow("down");
+    expect(await User.countDocuments({ _id: ann, disabledAt: null })).toBe(1);
+  });
+
+  it("does not replace an account that was restored in the meantime", async () => {
+    const original = Invite.updateMany.bind(Invite);
+    vi.spyOn(Invite, "updateMany").mockImplementationOnce(((...args: Parameters<typeof original>) =>
+      User.collection.updateOne({ _id: ann }, { $set: { disabledAt: null } }).then(() => original(...args))) as never);
+    expect(await eraseAccount(ANN)).toMatchObject({ refused: true, reason: "changed-meanwhile", changed: true });
+    expect(await User.collection.findOne({ _id: ann })).toMatchObject({ name: "Ann", email: "ann@example.com" });
+    expect(await eraseAccount(ANN)).toMatchObject({ ok: true });
+  });
+
+  it("removes what arrives while the account is being replaced", async () => {
+    const original = User.replaceOne.bind(User);
+    const row = audit(31, { ...byAnn, action: "LOGIN_BLOCKED", ...aboutAnn });
+    vi.spyOn(User, "replaceOne").mockImplementationOnce(((...args: Parameters<typeof original>) =>
+      FriendRelation.collection
+        .insertOne({ pairKey: "late", requesterId: bob, addresseeId: ann, status: "pending" } as never)
+        .then(() => AuditLog.collection.insertOne(row as never))
+        .then(() => original(...args))) as never);
+    expect(await eraseAccount(ANN)).toMatchObject({ ok: true });
+    expect(await FriendRelation.countDocuments()).toBe(0);
+    expect(await AuditLog.collection.findOne({ _id: row._id as mongoose.Types.ObjectId })).toMatchObject(nobody);
   });
 });
 
@@ -699,7 +780,7 @@ describe("eraseAccount: a run that stops half way", () => {
     const steps: string[] = [];
     let calls = 0;
     type Statics = Record<(typeof READS_AND_WRITES)[number], (...args: unknown[]) => unknown>;
-    for (const model of [Bill, AuditLog, User]) {
+    for (const model of [Bill, AuditLog, User, FriendRelation, Invite, LineLinkCode, Notification, NotificationSettings]) {
       const statics = model as unknown as Statics;
       for (const method of READS_AND_WRITES) {
         const original = statics[method].bind(model);
@@ -718,7 +799,7 @@ describe("eraseAccount: a run that stops half way", () => {
     return steps;
   }
 
-  it("reads and checks, destroys every picture, writes (audit rows before names), then reads again", async () => {
+  it("reads and checks, destroys every picture, writes (audit rows before names), reads again, then closes and replaces the account", async () => {
     const steps = watch();
     await eraseAccount(ANN);
     const lastPicture = steps.lastIndexOf("destroy");
@@ -731,6 +812,32 @@ describe("eraseAccount: a run that stops half way", () => {
       "Bill.deleteMany",
       "Bill.find",
       "AuditLog.findOne",
+      // The account is closed; what was left until then goes.
+      "User.updateOne",
+      "Bill.updateMany",
+      "Bill.find",
+      "Bill.updateMany",
+      "AuditLog.updateMany",
+      "Bill.updateMany",
+      "Bill.deleteMany",
+      "Bill.find",
+      "AuditLog.findOne",
+      "FriendRelation.deleteMany",
+      "Notification.deleteMany",
+      "Notification.updateMany",
+      "NotificationSettings.deleteMany",
+      "LineLinkCode.deleteMany",
+      "Invite.updateMany",
+      "AuditLog.updateMany",
+      "User.replaceOne",
+      // Once more, for what others wrote in between.
+      "FriendRelation.deleteMany",
+      "Notification.deleteMany",
+      "Notification.updateMany",
+      "NotificationSettings.deleteMany",
+      "LineLinkCode.deleteMany",
+      "Invite.updateMany",
+      "AuditLog.updateMany",
     ]);
   });
 
@@ -738,7 +845,12 @@ describe("eraseAccount: a run that stops half way", () => {
     const all = watch();
     await eraseAccount(ANN);
     vi.restoreAllMocks();
-    const complete = await stored();
+    // The version counts writes to a bill, and a second run writes once more.
+    const state = async () => {
+      const all = await stored();
+      return { ...all, bills: all.bills.map(noVersion) };
+    };
+    const complete = await state();
     const databaseCalls = all.filter((s) => s !== "destroy").length;
     expect(databaseCalls).toBeGreaterThanOrEqual(6);
 
@@ -759,9 +871,10 @@ describe("eraseAccount: a run that stops half way", () => {
       destroy.mockReset();
       destroy.mockImplementation(async (id: string) => ({ result: gone.includes(id) ? "not found" : "ok" }));
       expect(await eraseAccount(ANN), `call ${failAt}`).toMatchObject({ ok: true });
-      expect(await stored(), `call ${failAt}`).toEqual(complete);
+      expect(await state(), `call ${failAt}`).toEqual(complete);
+
     }
-  });
+  }, 60_000);
 });
 
 describe("eraseAccount: someone else writes while it runs", () => {

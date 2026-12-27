@@ -63,7 +63,7 @@ function ActivityInner() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-ink">บันทึกการใช้งาน</h1>
-          <p className="mt-1 text-ink-soft">ทุกการกระทำสำคัญในระบบ เก็บไว้ 1 ปี แก้หรือลบไม่ได้</p>
+          <p className="mt-1 text-ink-soft">ทุกการกระทำสำคัญในระบบ เก็บไว้ 1 ปี แก้หรือลบเองไม่ได้ เมื่อลบบัญชี อีเมล IP และชื่อของบัญชีนั้นจะถูกลบออกจากบันทึก ยกเว้นชื่อที่ผูกกับบัญชีไม่ได้ เช่น ในชื่อบิล</p>
         </div>
         <a href={exportHref} className="btn btn-quiet" download>
           <ArrowDownTrayIcon className="h-5 w-5" aria-hidden="true" />

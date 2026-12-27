@@ -46,6 +46,7 @@ export async function POST(req: Request) {
     const user = await User.findOne({
       resetPasswordToken: hashedToken,
       resetPasswordExpiresAt: { $gt: new Date() },
+      deletedAt: null,
     }).select('_id');
 
     if (!user) {
@@ -58,7 +59,7 @@ export async function POST(req: Request) {
     const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
 
     await User.updateOne(
-      { _id: user._id },
+      { _id: user._id, deletedAt: null },
       {
         $set: {
           password: passwordHash,

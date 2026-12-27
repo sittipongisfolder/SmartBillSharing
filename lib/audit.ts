@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 import { connectMongoDB } from "@/lib/mongodb";
 import AuditLog, { type AuditAction, type AuditTargetType } from "@/models/auditLog";
+import { blankIfDeleted } from "@/lib/auditErasure";
 import { scrubAuditMeta } from "@/lib/auditMeta";
 
 export type AuditActor =
@@ -38,7 +39,7 @@ export async function recordAudit(input: {
     const { ip, userAgent } = await requestOrigin();
     const actorId =
       input.actor.kind === "user" ? input.actor.id : input.actor.kind === "guest" ? `guest:${input.actor.id}` : "system";
-    await AuditLog.create({
+    const row = await AuditLog.create({
       actorId,
       actorEmail: input.actor.kind === "user" ? (input.actor.email ?? null) : null,
       action: input.action,
@@ -48,6 +49,9 @@ export async function recordAudit(input: {
       ip,
       userAgent,
     });
+    // The row is there: a failure here is only logged. Deleting the account
+    // again cleans the row too.
+    await blankIfDeleted(row).catch((error) => console.error("Audit trail check failed:", input.action, error));
     return true;
   } catch (error) {
     console.error("Audit trail write failed:", input.action, error);

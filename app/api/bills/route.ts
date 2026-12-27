@@ -11,6 +11,7 @@ import {
   MAX_PARTICIPANTS,
   checkShares,
   addableUserIds,
+  goneMeanwhile,
   NOT_ADDABLE_TEXT,
   isSplitType,
 } from "@/lib/billParticipants";
@@ -232,6 +233,12 @@ export async function POST(req: NextRequest) {
       publishedAt: new Date(),
       billStatus: computeBillStatus(participants, userId),
     });
+
+    const gone = await goneMeanwhile(userId, participants.map((p) => p.userId));
+    if (gone) {
+      await Bill.deleteOne({ _id: newBill._id });
+      return NextResponse.json({ error: gone.error }, { status: gone.status });
+    }
 
     try {
       await recordAudit({

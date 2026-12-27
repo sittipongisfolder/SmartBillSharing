@@ -79,7 +79,10 @@ export async function GET(_req: Request, ctx: RouteContext) {
   // no admin, so the loading and the audit row need not hold up other actions.
   const refused = await withGuardedAccount(
     userId,
-    async (fresh) => (await lastAdminRefused(userId, fresh)) ?? (await actorRefused(admin.id)),
+    async (fresh) => {
+      const why = (await lastAdminRefused(userId, fresh)) ?? (await actorRefused(admin.id));
+      return why && refusal(why.status, why.error);
+    },
   );
   if (refused) return refused;
 

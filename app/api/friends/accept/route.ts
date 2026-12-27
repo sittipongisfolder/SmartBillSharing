@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { NextRequest, NextResponse } from "next/server";
 
 import { requireUser, isSessionUser } from "@/lib/adminAuth";
+import { FINDABLE_FIELDS, isFindable } from "@/lib/findableUser";
 import { connectMongoDB } from "@/lib/mongodb";
 import User from "@/models/user";
 import Notification from "@/models/notification";
@@ -53,9 +54,12 @@ export async function POST(req: NextRequest) {
     }
 
     // An Admin cannot be added as a friend: a request stored before the account was
-    // promoted is answered as a request that does not exist, and nothing changes.
-    const requester = (await User.findById(requesterId).select("name role").lean()) as { name?: string; role?: string } | null;
-    if (requester?.role === "admin") {
+    // promoted is answered as a request that does not exist, and nothing changes. So is one
+    // from a deleted user.
+    const requester = await User.findById(requesterId)
+      .select(`name ${FINDABLE_FIELDS}`)
+      .lean<{ name?: string; role?: string; deletedAt?: Date | null } | null>();
+    if (!isFindable(requester)) {
       return NextResponse.json({ error: "ไม่พบคำขอจากผู้ใช้นี้" }, { status: 400 });
     }
 

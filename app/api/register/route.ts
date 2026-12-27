@@ -7,6 +7,7 @@ import { isKnownBank, normalizeBankName } from "@/lib/banks";
 import { RATE_LIMITS, clientIp, consumeRateLimit, minutesText } from "@/lib/rateLimit";
 import { BCRYPT_COST, PASSWORD_RULE_TEXT, isAcceptablePassword } from "@/lib/validation";
 import { recordAudit } from "@/lib/audit";
+import { DELETED_EMAIL_DOMAIN } from "@/lib/deletedUser";
 
 type RegisterBody = {
   username?: unknown;
@@ -57,7 +58,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "กรุณาเลือกธนาคารจากรายการ" }, { status: 400 });
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    // The addresses of deleted accounts are made of their ids: one that is taken
+    // would block that account's deletion.
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.endsWith(DELETED_EMAIL_DOMAIN)) {
       return NextResponse.json({ error: "รูปแบบอีเมลไม่ถูกต้อง" }, { status: 400 });
     }
 
