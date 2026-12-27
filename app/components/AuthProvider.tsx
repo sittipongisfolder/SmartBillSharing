@@ -21,8 +21,8 @@ function SessionExpiryWatcher() {
   const hasHandledExpiry = useRef(false);
   const endCause = useRef<SessionEndCause>(null);
 
-  // next-auth tells the other windows about a sign-out through localStorage;
-  // the message arrives before this window has asked for its session again.
+  // The window that signs out says so through localStorage before its session is
+  // gone, so the reason is here before this window finds no session (#73).
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       endCause.current = nextSessionEndCause(endCause.current, event.key, event.newValue);

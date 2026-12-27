@@ -13,6 +13,7 @@ import EmailVerificationBanner from '@/components/account/EmailVerificationBanne
 import AccountChecklist, { announceAccountChanged } from '@/components/AccountChecklist';
 import { useFeedback } from '@/components/ui/Feedback';
 import { api, errorText } from '@/lib/client/api';
+import { announceSignOut } from '@/lib/client/sessionEnd';
 import { formatThaiDateTime } from '@/lib/dates';
 import { isDirty } from '@/lib/client/unsavedGuard';
 import { useUnsavedGuard } from '@/lib/client/useUnsavedGuard';
@@ -355,7 +356,10 @@ function SignOutBlock() {
   return (
     <div className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-line px-4 py-3">
       <p className="text-ink-soft">ออกจากระบบที่เครื่องนี้</p>
-      <button type="button" className="btn btn-danger btn-sm" onClick={() => signOut({ callbackUrl: '/login' })}>
+      <button type="button" className="btn btn-danger btn-sm" onClick={() => {
+          announceSignOut();
+          void signOut({ callbackUrl: '/login' });
+        }}>
         ออกจากระบบ
       </button>
     </div>
