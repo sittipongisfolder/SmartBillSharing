@@ -82,3 +82,30 @@ export function sessionEndRedirect({
   const banner = signedOutOnPurpose ? "" : "sessionExpired=1&";
   return `/login?${banner}callbackUrl=${encodeURIComponent(returnTo)}`;
 }
+
+/** What the server says of this browser's session; "unknown" when it could not be asked. */
+export type SessionState = "live" | "ended" | "unknown";
+
+/** A request that hangs must not hold back the next one for longer than this. */
+const READ_LIMIT_MS = 10_000;
+
+/**
+ * Asks for the session itself: next-auth's getSession() answers null for a
+ * session that ended and for a request that failed alike (#144).
+ */
+export async function readSessionState(ask: typeof fetch = fetch): Promise<SessionState> {
+  try {
+    const res = await ask("/api/auth/session", { cache: "no-store", signal: AbortSignal.timeout(READ_LIMIT_MS) });
+    if (!res.ok) return "unknown";
+    const session = (await res.json()) as { user?: unknown } | null;
+    return session?.user ? "live" : "ended";
+  } catch {
+    return "unknown";
+  }
+}
+
+/** Makes this window's next-auth ask for its session again, as a message from another window does. */
+export function refreshSession(): void {
+  const newValue = JSON.stringify({ event: "session", data: { trigger: "getSession" }, timestamp: Math.floor(Date.now() / 1000) });
+  window.dispatchEvent(new StorageEvent("storage", { key: NEXTAUTH_MESSAGE_KEY, newValue }));
+}
