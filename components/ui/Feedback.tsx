@@ -15,14 +15,12 @@ import { CheckCircleIcon, ExclamationTriangleIcon, XMarkIcon } from "@heroicons/
 import { Sheet } from "@/components/ui/Sheet";
 import { ASK_EVENT, NOTIFY_EVENT, type AskDetail, type NotifyDetail } from "@/lib/client/notify";
 import { createQuestionSlot } from "@/lib/client/questionSlot";
+import { withToast, type Toast, type ToastKind } from "@/lib/client/toasts";
 
 // Messages and questions that belong to the page, not to the browser: a toast
 // that does not stop the person, and a question they answer inside the app.
 // (The browser's own alert() and confirm() freeze the page and cannot be styled
 // or read out properly.)
-
-type ToastKind = "ok" | "error";
-type Toast = { id: number; kind: ToastKind; text: string };
 
 type ConfirmOptions = {
   title: string;
@@ -67,9 +65,10 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   const push = useCallback(
     (kind: ToastKind, text: string) => {
       const id = nextId.current++;
-      // At most three on screen: the oldest gives way. Good news goes away by
-      // itself; an error stays until the person closes it, so it is not missed.
-      setToasts((prev) => [...prev.slice(-2), { id, kind, text }]);
+      // Good news goes away by itself; an error stays until the person closes it
+      // or the page's next action works, so it is not missed.
+      const page = window.location.pathname;
+      setToasts((prev) => withToast(prev, { id, kind, text, page }));
       if (kind === "ok") {
         timers.current.set(
           id,

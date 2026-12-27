@@ -137,15 +137,17 @@ export default function AppShell({ children }: { children: ReactNode }) {
             <nav className="ml-6 hidden items-center gap-1 md:flex" aria-label="เมนูหลัก">
               {NAV.map((item) => {
                 const active = item.match(pathname);
+                const Icon = item.icon;
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
                     aria-current={active ? 'page' : undefined}
-                    className={`flex min-h-10 items-center rounded-lg px-3 font-display text-[0.9375rem] font-semibold ${
+                    className={`flex min-h-10 items-center gap-1.5 rounded-lg px-3 font-display text-[0.9375rem] font-semibold ${
                       active ? 'bg-table text-ink' : 'text-ink-soft hover:text-ink'
                     }`}
                   >
+                    <Icon className="h-5 w-5" aria-hidden="true" />
                     {item.label}
                   </Link>
                 );
