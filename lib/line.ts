@@ -39,6 +39,9 @@ type LineTemplateMessage = {
 };
 type LinePushMessage = LineTextMessage | LineImageMessage | LineTemplateMessage;
 
+// One message; the others of the same notice wait for it. Not measured: LINE usually answers within a second.
+const LINE_LIMIT_MS = 10_000;
+
 async function lineFetch(path: string, body: unknown) {
   const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
   if (!token) {
@@ -53,6 +56,7 @@ async function lineFetch(path: string, body: unknown) {
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(LINE_LIMIT_MS),
   }).catch((error: unknown) => {
     recordServiceResult("line", thrownFailure(error));
     throw error;
