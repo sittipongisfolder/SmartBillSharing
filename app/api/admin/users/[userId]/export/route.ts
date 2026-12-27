@@ -55,7 +55,7 @@ async function loadRows(userId: string): Promise<UserExportRows | null> {
   if (!user) return null;
 
   const others = [...relations.flatMap((r) => [r.requesterId, r.addresseeId]), ...joined.map((b) => b.createdBy)];
-  const named = await User.find({ _id: { $in: others } }).select("name").lean();
+  const named = await User.find({ _id: { $in: others as mongoose.Types.ObjectId[] } }).select("name").lean();
   const names = new Map(named.map((u) => [idOf(u._id), u.name]));
   return { user, settings, relations, created, joined, notices, auditRows, names };
 }

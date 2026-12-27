@@ -25,6 +25,7 @@ type AnyType = {
   options?: { ref?: unknown };
   schema?: Schema;
   caster?: AnyType;
+  embeddedSchemaType?: AnyType;
   $embeddedSchemaType?: AnyType;
 };
 
@@ -35,7 +36,7 @@ function fieldsOf(schema: Schema, prefix = ""): Field[] {
   const found: Field[] = [];
   schema.eachPath((name, raw) => {
     const type = raw as unknown as AnyType;
-    const types = [type, type.caster, type.$embeddedSchemaType];
+    const types = [type, type.caster, type.embeddedSchemaType, type.$embeddedSchemaType];
     const refs = types.map((t) => t?.options?.ref).filter((ref) => ref != null);
     // A function is asked what it names; a model names itself.
     const pointsAtUser = refs.some(

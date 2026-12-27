@@ -232,7 +232,7 @@ async function save(service: ServiceKey, stages: SetStage[]): Promise<void> {
 
 async function upsert(service: ServiceKey, stages: SetStage[]): Promise<void> {
   await connectMongoDB();
-  const write = () => ServiceHealth.updateOne({ _id: service }, stages, { upsert: true });
+  const write = () => ServiceHealth.updateOne({ _id: service }, stages, { upsert: true, updatePipeline: true });
   try {
     await write();
   } catch (error) {

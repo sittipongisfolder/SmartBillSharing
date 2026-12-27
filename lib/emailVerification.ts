@@ -162,7 +162,7 @@ export async function saveAddressConfirmation(
   const mine = { kind: "confirm" as const, userId };
   const row = { ...mine, email, tokenHash, expiresAt: expiry() };
   const earlier = await saveOverRace(() =>
-    EmailVerification.findOneAndReplace(mine, row, { upsert: true, new: false }).lean<IAddressConfirmation | null>(),
+    EmailVerification.findOneAndReplace(mine, row, { upsert: true, returnDocument: "before" }).lean<IAddressConfirmation | null>(),
   );
   const putBack = async () => earlier !== null && putLinkBack(mine, tokenHash, earlier);
   return { token, putBack };
