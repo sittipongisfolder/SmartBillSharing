@@ -30,6 +30,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   ADMIN_SESSIONS_REVOKED: "ผู้ดูแลบังคับออกจากระบบ",
   ADMIN_RESET_LINK_SENT: "ผู้ดูแลส่งลิงก์ตั้งรหัสผ่าน",
   ADMIN_AUDIT_EXPORTED: "ผู้ดูแลดาวน์โหลดบันทึก",
+  ADMIN_USER_EXPORTED: "ผู้ดูแลดาวน์โหลดข้อมูลผู้ใช้",
   SLIP_UPLOADED: "อัปโหลดสลิป",
   BILL_CLOSED: "บิลจ่ายครบ",
 };
@@ -75,6 +76,7 @@ export const AUDIT_GROUPS: Array<{ key: string; label: string; actions: AuditAct
       "ADMIN_SESSIONS_REVOKED",
       "ADMIN_RESET_LINK_SENT",
       "ADMIN_AUDIT_EXPORTED",
+      "ADMIN_USER_EXPORTED",
     ],
   },
 ];
