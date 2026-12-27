@@ -5,12 +5,17 @@ import mongoose from "mongoose";
 
 let connecting: Promise<typeof mongoose> | null = null;
 
+// A preview of a pull request runs code nobody has merged, and Vercel may hand it
+// the production address: it only ever uses a database of its own.
+const databaseVariable = () => (process.env.VERCEL_ENV === "preview" ? "PREVIEW_MONGODB_URI" : "MONGODB_URI");
+
 export const connectMongoDB = async (): Promise<void> => {
   if (mongoose.connection.readyState === 1) return;
 
-  const uri = process.env.MONGODB_URI;
+  const name = databaseVariable();
+  const uri = process.env[name];
   if (!uri) {
-    throw new Error("MONGODB_URI is not defined in environment variables.");
+    throw new Error(`${name} is not defined in environment variables.`);
   }
 
   if (!connecting) {
