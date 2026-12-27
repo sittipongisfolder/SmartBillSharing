@@ -12,6 +12,9 @@
   else.
 */
 
+/* A phone too short for a picture and the whole form. */
+@custom-variant short (@media (max-height: 43.75rem));
+
 @theme {
   --color-ink: #16233b;
   --color-ink-soft: #4a5871;
@@ -175,6 +178,19 @@
     min-width: 1.5rem;
     border-bottom: 2px dotted var(--color-line);
     transform: translateY(-0.28em);
+  }
+
+  /* A strip torn off a bill, and a dark block whose lower edge is torn over the paper below it. */
+  .torn-strip {
+    clip-path: polygon(0 0, 100% 0, 97% 11%, 100% 21%, 97% 32%, 100% 43%, 97% 53%, 100% 64%, 97% 75%, 100% 85%, 98% 96%, 90% 100%, 80% 96%, 70% 100%, 60% 96%, 50% 100%, 40% 96%, 30% 100%, 20% 96%, 10% 100%, 0 96%, 4% 85%, 0 75%, 4% 64%, 0 53%, 4% 43%, 0 32%, 4% 21%, 0 11%);
+  }
+  .torn-foot {
+    -webkit-mask:
+      conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / 16px 8px repeat-x,
+      linear-gradient(#000 0 0) top / 100% calc(100% - 7.5px) no-repeat;
+    mask:
+      conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / 16px 8px repeat-x,
+      linear-gradient(#000 0 0) top / 100% calc(100% - 7.5px) no-repeat;
   }
 
   /* The line a cashier tears along. */
