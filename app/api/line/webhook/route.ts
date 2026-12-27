@@ -150,10 +150,15 @@ export async function POST(request: Request) {
         continue;
       }
 
-      await User.updateOne(
-        { _id: linkDoc.userId },
+      const { matchedCount } = await User.updateOne(
+        { _id: linkDoc.userId, deletedAt: null },
         { $set: { "line.userId": lineUserId, "line.linkedAt": new Date(), lineNotifyEnabled: true } }
       );
+      // The account was deleted after it made the code.
+      if (matchedCount === 0) {
+        await replyText(e.replyToken, "❌ รหัสไม่ถูกต้องหรือหมดอายุ\nกรุณาสร้างรหัสใหม่จากหน้าเว็บ แล้วลองอีกครั้ง");
+        continue;
+      }
       await clearRateLimit(attemptKey);
       await recordAudit({
         actor: { kind: "user", id: String(linkDoc.userId) },

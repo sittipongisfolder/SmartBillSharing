@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 import { connectMongoDB } from "@/lib/mongodb";
 import AuditLog, { type AuditAction, type AuditTargetType } from "@/models/auditLog";
+import { blankIfDeleted } from "@/lib/auditErasure";
 import { scrubAuditMeta } from "@/lib/auditMeta";
 
 export type AuditActor =
@@ -23,7 +24,8 @@ async function requestOrigin(): Promise<{ ip: string | null; userAgent: string |
 
 /**
  * Adds one row to the audit trail. Best effort: a failure is logged and never
- * stops the action it records.
+ * stops the action it records. The answer says whether the row was written, for
+ * the caller that must not go on without it.
  */
 export async function recordAudit(input: {
   actor: AuditActor;
@@ -31,13 +33,13 @@ export async function recordAudit(input: {
   targetType: AuditTargetType;
   targetId?: string | null;
   meta?: Record<string, unknown>;
-}): Promise<void> {
+}): Promise<boolean> {
   try {
     await connectMongoDB();
     const { ip, userAgent } = await requestOrigin();
     const actorId =
       input.actor.kind === "user" ? input.actor.id : input.actor.kind === "guest" ? `guest:${input.actor.id}` : "system";
-    await AuditLog.create({
+    const row = await AuditLog.create({
       actorId,
       actorEmail: input.actor.kind === "user" ? (input.actor.email ?? null) : null,
       action: input.action,
@@ -47,8 +49,13 @@ export async function recordAudit(input: {
       ip,
       userAgent,
     });
+    // The row is there: a failure here is only logged. Deleting the account
+    // again cleans the row too.
+    await blankIfDeleted(row).catch((error) => console.error("Audit trail check failed:", input.action, error));
+    return true;
   } catch (error) {
     console.error("Audit trail write failed:", input.action, error);
+    return false;
   }
 }
 

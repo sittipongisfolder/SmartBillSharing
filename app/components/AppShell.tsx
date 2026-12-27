@@ -18,7 +18,7 @@ import { showsPhoneTabBar } from '@/lib/client/phoneNav';
 import NotificationBell from './NotificationBell';
 
 /** Pages a visitor sees without signing in: they get no navigation. */
-const PUBLIC_PATHS = new Set(['/', '/login', '/register', '/forgot-password', '/reset-password']);
+const PUBLIC_PATHS = new Set(['/', '/login', '/register', '/forgot-password', '/reset-password', '/verify-email']);
 
 function isGuestPath(pathname: string): boolean {
   return pathname.startsWith('/guest/') || pathname.startsWith('/i/');

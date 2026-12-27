@@ -27,7 +27,7 @@ export async function GET() {
     await connectMongoDB();
 
     const user = await User.findOne({ email: sessionUser.email }).select(
-      'name email bank bankAccountNumber promptPayPhone role'
+      'name email bank bankAccountNumber promptPayPhone role emailVerifiedAt'
     );
 
     if (!user) {
@@ -44,6 +44,7 @@ export async function GET() {
           bankAccountNumber: user.bankAccountNumber,
           promptPayPhone: user.promptPayPhone,
           role: user.role,
+          emailVerified: Boolean(user.emailVerifiedAt),
         },
       },
       { status: 200 }

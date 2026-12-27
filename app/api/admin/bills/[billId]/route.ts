@@ -14,6 +14,7 @@ import { hasCharges } from "@/lib/chargeView";
 import { BILL_CHANGED_TEXT, saveIfUnchanged } from "@/lib/billSave";
 import { changeShare, computeBillStatus, isOwnerRow, isParticipantPaid, markPaidByHand, markUnpaidByHand, reconcilePaid } from "@/lib/billStatus";
 import { sharesMatchTotal } from "@/lib/money";
+import { keepDeletedName } from "@/lib/billParticipants";
 
 type SplitType = "equal" | "percentage" | "personal";
 type BillStatus = "unpaid" | "pending" | "paid";
@@ -256,12 +257,15 @@ export async function PUT(
 
   let moneyChanged = false;
   if (Array.isArray(payload.participants)) {
+    const keepsName = await keepDeletedName(stored);
     for (const raw of payload.participants) {
       if (!isRecord(raw) || typeof raw._id !== "string") continue;
       const row = stored.find((p) => String(p._id ?? "") === raw._id);
       if (!row) continue;
 
-      if (typeof raw.name === "string" && raw.name.trim()) row.name = raw.name.trim().slice(0, 80);
+      if (typeof raw.name === "string" && raw.name.trim() && !keepsName.has(String(row.userId ?? ""))) {
+        row.name = raw.name.trim().slice(0, 80);
+      }
       const owners = isOwnerRow(row, billDoc.createdBy);
       const wasPaid = isParticipantPaid(row.paymentStatus);
       if (typeof raw.amount === "number" && Number.isFinite(raw.amount) && raw.amount >= 0) {

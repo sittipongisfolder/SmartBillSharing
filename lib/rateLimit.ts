@@ -23,6 +23,13 @@ export const RATE_LIMITS = {
   /** One audit row per refused address per window, whatever accounts it tried. */
   loginBlockedAuditPerIp: { limit: 1, windowSeconds: 15 * 60 },
   registerPerIp: { limit: 20, windowSeconds: 60 * 60 },
+  /** Mails to one address about a registration: register and send-again together. */
+  verificationMailPerEmail: { limit: 3, windowSeconds: 60 * 60 },
+  /** All verification mails of the whole site, so the mail account keeps room for password resets. */
+  verificationMailPerDay: { limit: 300, windowSeconds: 24 * 60 * 60 },
+  resendVerificationPerIp: { limit: 10, windowSeconds: 60 * 60 },
+  verifyEmailPerIp: { limit: 20, windowSeconds: 60 * 60 },
+  accountVerificationPerUser: { limit: 3, windowSeconds: 60 * 60 },
   forgotPasswordPerEmail: { limit: 3, windowSeconds: 60 * 60 },
   forgotPasswordPerIp: { limit: 10, windowSeconds: 60 * 60 },
   resetPasswordPerIp: { limit: 10, windowSeconds: 60 * 60 },
@@ -34,6 +41,8 @@ export const RATE_LIMITS = {
   slipCheckPerActor: { limit: 10, windowSeconds: 10 * 60 },
   guestJoinPerIp: { limit: 60, windowSeconds: 60 * 60 },
   userSearchPerUser: { limit: 120, windowSeconds: 10 * 60 },
+  /** All Admins together: about 60 an hour of the 500 Admin API calls that Cloudinary's free plan allows. */
+  quotaCheckAllAdmins: { limit: 10, windowSeconds: 10 * 60 },
 } as const satisfies Record<string, RateLimitRule>;
 
 /**
@@ -89,6 +98,16 @@ export async function isRateLimited(key: string, rule: RateLimitRule): Promise<b
   } catch (error) {
     console.error("Rate limit read failed:", error);
     return false;
+  }
+}
+
+/** Takes one hit back, for a caller that counted first and then did nothing. */
+export async function giveBackRateLimit(key: string): Promise<void> {
+  try {
+    await connectMongoDB();
+    await RateLimit.updateOne({ key, count: { $gt: 0 } }, { $inc: { count: -1 } });
+  } catch (error) {
+    console.error("Rate limit give-back failed:", error);
   }
 }
 

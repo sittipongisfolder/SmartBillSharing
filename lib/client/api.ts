@@ -3,12 +3,17 @@
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  /** What the server answered, for a page that shows more than the message; null when it was not JSON. */
+  body: unknown;
+  constructor(message: string, status: number, body: unknown = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.body = body;
   }
 }
+
+export const OFFLINE = "เชื่อมต่อไม่ได้ กรุณาตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง";
 
 const FALLBACK: Record<number, string> = {
   401: "กรุณาเข้าสู่ระบบอีกครั้ง",
@@ -48,7 +53,7 @@ export async function api<T = unknown>(url: string, options: Options = {}): Prom
       body: json !== undefined ? JSON.stringify(json) : form,
     });
   } catch {
-    throw new ApiError("เชื่อมต่อไม่ได้ กรุณาตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง", 0);
+    throw new ApiError(OFFLINE, 0);
   }
 
   let body: unknown = null;
@@ -61,7 +66,7 @@ export async function api<T = unknown>(url: string, options: Options = {}): Prom
   // Some routes answer 200 with { ok: false, message }.
   const refused = body && typeof body === "object" && (body as { ok?: unknown }).ok === false;
   if (!response.ok || refused) {
-    throw new ApiError(messageFrom(body, response.status), response.status);
+    throw new ApiError(messageFrom(body, response.status), response.status, body);
   }
 
   return body as T;

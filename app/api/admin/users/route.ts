@@ -10,7 +10,7 @@ import { toInt } from "@/lib/adminQuery";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** Accounts, a page at a time: search by name or email, filter by role or state. */
+/** Accounts, a page at a time: search by name or email, filter by role or state. A deleted account is not listed. */
 export async function GET(req: Request) {
   const admin = await requireAdmin();
   if (!isAdminUser(admin)) return admin;
@@ -23,7 +23,7 @@ export async function GET(req: Request) {
   const page = Math.max(1, toInt(url.searchParams.get("page"), 1));
   const limit = Math.min(100, Math.max(10, toInt(url.searchParams.get("limit"), 20)));
 
-  const match: Record<string, unknown> = {};
+  const match: Record<string, unknown> = { deletedAt: null };
   if (q) {
     const pattern = { $regex: escapeRegex(q), $options: "i" };
     match.$or = [{ name: pattern }, { email: pattern }];

@@ -1,12 +1,18 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { connectMongoDB } from "@/lib/mongodb";
-import User from "@/models/user";
 import bcrypt from "bcryptjs";
 import { isKnownBank, normalizeBankName } from "@/lib/banks";
 import { RATE_LIMITS, clientIp, consumeRateLimit, minutesText } from "@/lib/rateLimit";
 import { BCRYPT_COST, PASSWORD_RULE_TEXT, isAcceptablePassword } from "@/lib/validation";
-import { recordAudit } from "@/lib/audit";
+import { DELETED_EMAIL_DOMAIN } from "@/lib/deletedUser";
+import { afterResponse } from "@/lib/afterResponse";
+import { isEmailAddress } from "@/lib/emailAddress";
+import { logErrorCodes } from "@/lib/errorCodes";
+import { buildVerifyEmailUrl, savePendingRegistration, takeAddressBudget } from "@/lib/emailVerification";
+import { isEmailConfigured, sendAddressAlreadyRegisteredEmail, sendRegistrationConfirmEmail } from "@/lib/mailer";
+import { TAKEN_TEXT, takenField } from "@/lib/takenField";
+import User from "@/models/user";
 
 type RegisterBody = {
   username?: unknown;
@@ -35,6 +41,17 @@ function isThaiPhone10Digits(v: string): boolean {
   return /^0\d{9}$/.test(v);
 }
 
+// The mail is sent after the answer, within this limit. A mail server that is
+// slow at every step can still pass it (the waits are in lib/mailer.ts).
+export const maxDuration = 60;
+
+/**
+ * Stores the form as a pending registration and mails a link; the account is
+ * created when the link's button is pressed (app/api/auth/verify-email). An
+ * address that has an account, whatever its state, gets a notice instead and
+ * nothing is stored. The answer is the same, after the same database calls, so
+ * registering cannot be used to find out who has an account (docs/adr/0003).
+ */
 export async function POST(request: NextRequest) {
   try {
     const body = ((await request.json().catch(() => null)) ?? {}) as RegisterBody;
@@ -57,7 +74,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "กรุณาเลือกธนาคารจากรายการ" }, { status: 400 });
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    // The addresses of deleted accounts are made of their ids: one that is taken
+    // would block that account's deletion.
+    if (!isEmailAddress(email) || email.endsWith(DELETED_EMAIL_DOMAIN)) {
       return NextResponse.json({ error: "รูปแบบอีเมลไม่ถูกต้อง" }, { status: 400 });
     }
 
@@ -76,6 +95,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "กรุณากรอกเบอร์ PromptPay ให้ถูกต้อง (10 หลัก เช่น 08xxxxxxxx)" }, { status: 400 });
     }
 
+    // Nobody could ever confirm: refused before anything is stored, the counter
+    // below included. Outside production the link is printed in the server log.
+    if (process.env.NODE_ENV === "production" && !isEmailConfigured()) {
+      console.error("Registration refused: SMTP is not configured.");
+      return NextResponse.json({ error: "ระบบอีเมลยังไม่พร้อม จึงยังสมัครสมาชิกไม่ได้ กรุณาลองใหม่ภายหลัง" }, { status: 503 });
+    }
+
     // Counted only once the form is complete and valid: a typing mistake caught
     // above costs nothing, and people behind one campus network share an address.
     const limit = await consumeRateLimit(`register:${clientIp(request.headers)}`, RATE_LIMITS.registerPerIp);
@@ -88,111 +114,31 @@ export async function POST(request: NextRequest) {
 
     await connectMongoDB();
 
-    // ✅ กัน email ซ้ำ
-    const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      return NextResponse.json({ error: "อีเมลนี้ถูกใช้งานแล้ว" }, { status: 400 });
-    }
+    // Without the email. A refusal here must be the same for every address, and
+    // so must its absence: were the address looked at first, a username known to
+    // be taken would show which addresses have an account.
+    const taken = await takenField({ name: username, bankAccountNumber, promptPayPhone });
+    if (taken) return NextResponse.json({ error: TAKEN_TEXT[taken] }, { status: 400 });
 
-    // ✅ กัน username ซ้ำ
-    const existingUsername = await User.findOne({ name: username });
-    if (existingUsername) {
-      return NextResponse.json({ error: "ชื่อผู้ใช้นี้ถูกใช้งานแล้ว" }, { status: 400 });
-    }
+    const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
+    const hasAccount = Boolean(await User.exists({ email }));
+    const token = await savePendingRegistration(
+      { name: username, email, passwordHash, bank, bankAccountNumber, ...(promptPayPhone ? { promptPayPhone } : {}) },
+      { hasAccount },
+    );
 
-    // ✅ กันเลขบัญชีซ้ำ
-    const existingBankAccount = await User.findOne({ bankAccountNumber });
-    if (existingBankAccount) {
-      return NextResponse.json({ error: "เลขบัญชีธนาคารนี้ถูกใช้งานแล้ว" }, { status: 400 });
-    }
-
-    // ✅ กัน promptPayPhone ซ้ำเฉพาะกรณีที่มีการกรอก
-    if (promptPayPhone) {
-      const existingPromptPay = await User.findOne({ promptPayPhone });
-      if (existingPromptPay) {
-        return NextResponse.json({ error: "PromptPay เบอร์นี้ถูกใช้งานแล้ว" }, { status: 400 });
-      }
-    }
-
-    const hashedPassword = await bcrypt.hash(password, BCRYPT_COST);
-
-    const newUserData: {
-      name: string;
-      email: string;
-      password: string;
-      bank: string;
-      bankAccountNumber: string;
-      role: "user";
-      promptPayPhone?: string;
-    } = {
-      name: username,
-      email,
-      password: hashedPassword,
-      bank,
-      bankAccountNumber,
-      role: "user",
-    };
-
-    if (promptPayPhone) {
-      newUserData.promptPayPhone = promptPayPhone;
-    }
-
-    const created = await User.create(newUserData);
-    await recordAudit({
-      actor: { kind: "user", id: String(created._id), email },
-      action: "USER_REGISTERED",
-      targetType: "user",
-      targetId: String(created._id),
+    // The budget is taken here too, so a limit does not show in the time. Past
+    // it nothing is mailed. A send that fails is only logged and the row stays:
+    // "send again" mails a new link.
+    afterResponse("The mail about a registration", async () => {
+      if (!(await takeAddressBudget(email)).allowed) return;
+      if (token === null) await sendAddressAlreadyRegisteredEmail({ to: email });
+      else await sendRegistrationConfirmEmail({ to: email, name: username, bankAccountNumber, confirmUrl: buildVerifyEmailUrl(token) });
     });
 
-    return NextResponse.json({ message: "สมัครสมาชิกสำเร็จ" }, { status: 201 });
+    return NextResponse.json({ ok: true, message: "ตรวจอีเมลของคุณเพื่อยืนยันการสมัคร" }, { status: 202 });
   } catch (error) {
-    console.error("❌ Error occurred:", error);
-
-    // แปลง duplicate key จาก MongoDB ให้เป็นข้อความที่ผู้ใช้เข้าใจง่าย
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      "code" in error &&
-      (error as { code?: number }).code === 11000
-    ) {
-      const keyPattern =
-        "keyPattern" in error && typeof (error as { keyPattern?: unknown }).keyPattern === "object"
-          ? ((error as { keyPattern?: Record<string, 1> }).keyPattern ?? {})
-          : {};
-      const keyValue =
-        "keyValue" in error && typeof (error as { keyValue?: unknown }).keyValue === "object"
-          ? ((error as { keyValue?: Record<string, unknown> }).keyValue ?? {})
-          : {};
-      const errorMessage =
-        "message" in error && typeof (error as { message?: unknown }).message === "string"
-          ? (error as { message: string }).message
-          : "";
-
-      const duplicatedField =
-        Object.keys(keyPattern)[0] ||
-        Object.keys(keyValue)[0] ||
-        (/(email|name|username|bankAccountNumber|promptPayPhone)/i.exec(errorMessage)?.[1] ?? "");
-
-      if (duplicatedField === "email") {
-        return NextResponse.json({ error: "อีเมลนี้ถูกใช้งานแล้ว" }, { status: 400 });
-      }
-
-      if (duplicatedField === "name" || duplicatedField === "username") {
-        return NextResponse.json({ error: "ชื่อผู้ใช้นี้ถูกใช้งานแล้ว" }, { status: 400 });
-      }
-
-      if (duplicatedField === "promptPayPhone") {
-        return NextResponse.json({ error: "PromptPay เบอร์นี้ถูกใช้งานแล้ว" }, { status: 400 });
-      }
-
-      if (duplicatedField === "bankAccountNumber") {
-        return NextResponse.json({ error: "เลขบัญชีธนาคารนี้ถูกใช้งานแล้ว" }, { status: 400 });
-      }
-
-      return NextResponse.json({ error: "ข้อมูลนี้ถูกใช้งานแล้ว" }, { status: 400 });
-    }
-
+    logErrorCodes("Registering failed:", error);
     return NextResponse.json({ error: "สมัครสมาชิกไม่สำเร็จ กรุณาลองอีกครั้ง" }, { status: 500 });
   }
 }

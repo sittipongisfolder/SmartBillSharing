@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
+import type { Types } from 'mongoose';
+import { logErrorCodes } from '@/lib/errorCodes';
 import { connectMongoDB } from '@/lib/mongodb';
 import { hashPasswordResetToken } from '@/lib/passwordReset';
 import { RATE_LIMITS, clientIp, consumeRateLimit, minutesText } from '@/lib/rateLimit';
@@ -14,6 +16,25 @@ type ResetPasswordBody = {
   token?: string;
   password?: string;
 };
+
+/**
+ * The link was mailed to the account's address, so completing the reset proves
+ * the mailbox. Its own write, so that a date set meanwhile stays. The password
+ * is changed by now: a failure here is only logged.
+ */
+async function markAddressVerified(userId: Types.ObjectId): Promise<void> {
+  try {
+    const { modifiedCount } = await User.updateOne(
+      { _id: userId, deletedAt: null, emailVerifiedAt: null },
+      { $set: { emailVerifiedAt: new Date() } },
+    );
+    if (modifiedCount === 0) return;
+    const id = String(userId);
+    await recordAudit({ actor: { kind: 'user', id }, action: 'EMAIL_VERIFIED', targetType: 'user', targetId: id });
+  } catch (error) {
+    logErrorCodes('Marking an address as verified after a reset failed:', error);
+  }
+}
 
 export async function POST(req: Request) {
   try {
@@ -46,6 +67,7 @@ export async function POST(req: Request) {
     const user = await User.findOne({
       resetPasswordToken: hashedToken,
       resetPasswordExpiresAt: { $gt: new Date() },
+      deletedAt: null,
     }).select('_id');
 
     if (!user) {
@@ -57,8 +79,8 @@ export async function POST(req: Request) {
 
     const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
 
-    await User.updateOne(
-      { _id: user._id },
+    const { modifiedCount } = await User.updateOne(
+      { _id: user._id, deletedAt: null },
       {
         $set: {
           password: passwordHash,
@@ -77,6 +99,8 @@ export async function POST(req: Request) {
       targetType: 'user',
       targetId: String(user._id),
     });
+
+    if (modifiedCount === 1) await markAddressVerified(user._id);
 
     return NextResponse.json({ ok: true, message: 'ตั้งรหัสผ่านใหม่สำเร็จ' });
   } catch (error) {

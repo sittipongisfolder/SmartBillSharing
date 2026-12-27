@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { auditReasonLabel } from "@/lib/auditLabels";
+import { AUDIT_GROUPS, auditActionLabel, auditReasonLabel } from "@/lib/auditLabels";
+
+describe.each(["ADMIN_USER_EXPORTED", "ADMIN_USER_DELETED", "ADMIN_USER_DELETE_STOPPED"])("the action %s", (action) => {
+  it("has a Thai label and is found under the admin group", () => {
+    expect(auditActionLabel(action)).toMatch(/^[฀-๿]+$/);
+    expect(AUDIT_GROUPS.find((g) => (g.actions as string[]).includes(action))?.key).toBe("admin");
+  });
+});
+
+it("EMAIL_VERIFIED has a Thai label and is found under the account group", () => {
+  expect(auditActionLabel("EMAIL_VERIFIED")).toMatch(/^[฀-๿]+$/);
+  expect(AUDIT_GROUPS.find((g) => (g.actions as string[]).includes("EMAIL_VERIFIED"))?.key).toBe("account");
+});
 
 describe("auditReasonLabel", () => {
   it("shows the rate-limit refusal in Thai, not the stored English text", () => {

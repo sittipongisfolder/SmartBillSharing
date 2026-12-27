@@ -38,7 +38,7 @@ export async function GET() {
     ).map((id) => new mongoose.Types.ObjectId(id));
 
     const friends = friendIds.length
-      ? await User.find({ _id: { $in: friendIds } }).select("_id name email").lean()
+      ? await User.find({ _id: { $in: friendIds }, deletedAt: null }).select("_id name email").lean()
       : [];
 
     return NextResponse.json({ friends });
