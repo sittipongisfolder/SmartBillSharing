@@ -13,11 +13,18 @@ import { Sheet } from "@/components/ui/Sheet";
 import { formatAmount, parseMoney } from "@/lib/money";
 import { lineTotal, quantity } from "@/lib/createBill";
 import type { AcceptedRead } from "@/lib/createBill/ocrAccept";
-import { reviewRows, reviewTotals, tickedRows, type OcrRead, type ReviewRow } from "@/lib/createBill/ocrReview";
-import { MoneyField, QtyStepper } from "./kit";
+import { reviewBill, reviewRows, tickedRows, totalSource, withUnreadDish, type OcrRead, type ReviewRow, type TotalSource } from "@/lib/createBill/ocrReview";
+import type { ChargeRow } from "@/lib/createBill/types";
+import { MoneyField, QtyStepper, Segmented } from "./kit";
+
+const SOURCES: ReadonlyArray<{ value: TotalSource; label: string }> = [
+  { value: "receipt", label: "ตามใบเสร็จ" },
+  { value: "items", label: "ตามรายการที่เลือก" },
+];
 
 export function OcrReviewSheet({
   read,
+  formLines,
   fileName,
   imageUrl,
   newId,
@@ -26,6 +33,8 @@ export function OcrReviewSheet({
   onRetry,
 }: {
   read: OcrRead;
+  /** The Charge lines the form has now: they stay when the receipt gives none. */
+  formLines: ChargeRow[];
   fileName: string;
   imageUrl: string;
   newId: () => string;
@@ -54,7 +63,9 @@ export function OcrReviewSheet({
   const closeSheet = () => {
     if (!zoomOpenRef.current) onReject();
   };
-  const totals = useMemo(() => reviewTotals(rows, read.total), [rows, read.total]);
+  const [picked, setPicked] = useState<TotalSource | null>(null);
+  const source = picked ?? totalSource(rows, read);
+  const bill = useMemo(() => reviewBill(rows, read, source, formLines), [rows, read, source, formLines]);
 
   const patch = (index: number, next: Partial<ReviewRow["row"]>) =>
     setRows((prev) => prev.map((r, i) => (i === index ? { ...r, row: { ...r.row, ...next } } : r)));
@@ -68,8 +79,16 @@ export function OcrReviewSheet({
       <button
         type="button"
         className="btn btn-primary min-h-12 flex-1"
-        disabled={totals.count === 0}
-        onClick={() => onAccept({ title: read.title, rawText: read.rawText, rows: tickedRows(rows) })}
+        disabled={bill.count === 0}
+        onClick={() => 
+          onAccept({
+            title: read.title,
+            rawText: read.rawText,
+            rows: tickedRows(rows),
+            charges: read.charges,
+            total: source === "receipt" ? read.printedTotal : null,
+          })
+        }
       >
         ใช้ข้อมูลนี้
       </button>
@@ -118,7 +137,7 @@ export function OcrReviewSheet({
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="font-bold">เลือกรายการที่จะใช้</p>
-              <p className="text-sm text-ink-soft">เลือกแล้ว {totals.count} รายการ</p>
+              <p className="text-sm text-ink-soft">เลือกแล้ว {bill.count} รายการ</p>
             </div>
             <div className="flex gap-2">
               <button type="button" className="btn btn-quiet btn-sm" disabled={rows.every((r) => r.checked)} onClick={() => tickAll(true)}>
@@ -160,17 +179,44 @@ export function OcrReviewSheet({
             ))}
           </ul>
 
-          <div className="panel mt-3 space-y-1.5 bg-table p-3 text-sm">
+          <div className="panel mt-3 space-y-1.5 bg-table p-3 text-sm" data-testid="ocr-bill">
             <p className="flex justify-between text-ink-soft">
-              รวมจาก OCR <span className="amount font-semibold text-ink">{formatAmount(totals.fromOcr)}</span>
+              รวมรายการที่เลือก <span className="amount font-semibold text-ink">{formatAmount(bill.itemsTotal)}</span>
             </p>
-            <p className="flex justify-between text-ink-soft">
-              รวมรายการทั้งหมด <span className="amount font-semibold text-ink">{formatAmount(totals.all)}</span>
-            </p>
+            {bill.lines.map((line, i) => (
+              <p key={i} className="flex justify-between gap-3 text-ink-soft">
+                <span className="min-w-0 break-words">{line.name}</span>
+                <span className="amount font-semibold text-ink">{formatAmount(line.amount)}</span>
+              </p>
+            ))}
             <p className="flex justify-between border-t border-line pt-1.5 text-base font-bold">
-              รวมที่เลือก <span className="amount">{formatAmount(totals.selected)}</span>
+              ยอดรวมบิล <span className="amount">{formatAmount(bill.total)}</span>
             </p>
+            {read.printedTotal === null ? (
+              <p className="text-ink-soft">อ่านยอดรวมบนใบเสร็จไม่ได้ กรุณาเทียบกับใบเสร็จก่อนใช้</p>
+            ) : bill.missing === 0 ? (
+              <p className="font-medium text-paid">✓ ตรงกับยอดบนใบเสร็จ</p>
+            ) : null}
           </div>
+          {read.printedTotal !== null && bill.missing !== 0 ? (
+            <div className="mt-3" role="group" aria-label="ยอดไม่ตรงกับใบเสร็จ">
+              <p role="status" className="text-sm font-medium text-saffron-deep">
+                {bill.missingFood
+                  ? `อาหาร${bill.missingFood > 0 ? "ขาดไป" : "เกินมา"} ${formatAmount(bill.missingFood > 0 ? bill.missingFood : -bill.missingFood)} ฿ จากที่พิมพ์บนใบเสร็จ`
+                  : `ใบเสร็จ ${formatAmount(read.printedTotal)} ฿ ${bill.missing > 0 ? "มากกว่า" : "น้อยกว่า"}ยอดที่คิดจากรายการ ${formatAmount(bill.missing > 0 ? bill.missing : -bill.missing)} ฿`}{" "}
+                กรุณาตรวจว่ามีรายการขาดหรืออ่านผิดไหม
+              </p>
+              {bill.missingFood !== null && bill.missingFood > 0 ? (
+                <button type="button" className="btn btn-quiet mt-2 min-h-11 w-full" onClick={() => setRows((prev) => withUnreadDish(prev, bill.missingFood ?? 0, newId))}>
+                  เพิ่มรายการที่ขาด {formatAmount(bill.missingFood)} ฿
+                </button>
+              ) : null}
+              <div className="mt-2">
+                <Segmented label="ใช้ยอดรวม" options={SOURCES} value={source} onChange={setPicked} />
+              </div>
+              {source === "receipt" ? <p className="mt-1 text-sm text-ink-soft">ส่วนต่างจะเป็นบรรทัด “ปรับยอด” ในบิล</p> : null}
+            </div>
+          ) : null}
         </>
       )}
 

@@ -1,7 +1,9 @@
 // The receipt step of the create-bill form: the card's four states, why a read
 // failed, and the OCR route's answer. Pure; the card and the sheet only draw it.
 import { messageFrom } from "@/lib/client/api";
+import { unitsOf } from "@/lib/charges";
 import type { OcrItem } from "@/lib/ocrItems";
+import type { NewCharge } from "./charges";
 import type { OcrRead } from "./ocrReview";
 
 export type PickMode = "scan" | "keep";
@@ -105,6 +107,13 @@ function toItem(raw: unknown): OcrItem | null {
   return { name: typeof r.name === "string" ? r.name : "", qty: num(r.qty), unit_price: num(r.unit_price), line_total: num(r.line_total) };
 }
 
+function toCharge(raw: unknown): NewCharge[] {
+  if (!raw || typeof raw !== "object") return [];
+  const { kind, name, value, unit } = raw as Partial<NewCharge>;
+  if (!kind || !unit || typeof name !== "string" || typeof value !== "string" || !unitsOf(kind).includes(unit)) return [];
+  return [{ kind, name, value, unit }];
+}
+
 /** The OCR route's answer: the read, or the reason it cannot be used. */
 export function parseReadResponse(status: number, body: unknown): { ok: true; read: OcrRead } | { ok: false; reason: string } {
   const record = body && typeof body === "object" ? (body as Record<string, unknown>) : null;
@@ -122,7 +131,9 @@ export function parseReadResponse(status: number, body: unknown): { ok: true; re
     read: {
       title: typeof parsed.title === "string" ? parsed.title : null,
       items,
-      total: typeof parsed.total === "number" && Number.isFinite(parsed.total) ? parsed.total : null,
+      charges: Array.isArray(parsed.charges) ? parsed.charges.flatMap(toCharge) : [],
+      printedItemsTotal: typeof parsed.items_total === "number" && parsed.items_total > 0 ? parsed.items_total : null,
+      printedTotal: parsed.total_printed === true && typeof parsed.total === "number" && parsed.total > 0 ? parsed.total : null,
       rawText: raw,
     },
   };

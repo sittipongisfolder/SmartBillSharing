@@ -7,7 +7,7 @@ import { applyDraftRows, nextGuestName, waitingGuests } from "./draft";
 import { clampPercent, formatAmount, parseMoney } from "@/lib/money";
 import type { ChargeUnit, SplitRule } from "@/lib/charges/types";
 import type { FormChargeProblem } from "./chargeProblem";
-import { PRESETS, chargeText, withNewCharge, withPreset, type Preset } from "./charges";
+import { PRESETS, chargeText, linesAfterRead, withNewCharge, withPreset, type Preset } from "./charges";
 import { computeBill, pickedIds } from "./shares";
 import { percentView } from "./percentRows";
 import { validateBill } from "./validate";
@@ -36,7 +36,7 @@ export type FormAction =
   | { type: "addPreset"; preset: Preset["id"]; ids: string[] }
   /** The text of a line's field ("" = emptied: the card stays, the line does not count). */
   | { type: "typeCharge"; id: string; text: string }
-  /** Percent or baht: a discount only. */
+  /** Percent or baht, where the kind takes both. */
   | { type: "setChargeUnit"; id: string; unit: ChargeUnit }
   | { type: "setChargeRule"; id: string; rule: SplitRule }
   | { type: "removeCharge"; id: string }
@@ -67,8 +67,8 @@ export type FormAction =
   | { type: "openDraft"; state: FormState }
   /** The signed-in owner became known: the first row is theirs. */
   | { type: "setOwner"; userId: string; name: string }
-  /** A read of the receipt was accepted: its title (if the form has none) and its items replace the rows; the total follows them. */
-  | { type: "applyRead"; title: string | null; items: ItemRow[] };
+  /** A read of the receipt was accepted: its title (if the form has none) and its items replace the rows. With the receipt's charges or its total, those replace the lines and the total too; without, the total follows the items. */
+  | { type: "applyRead"; title: string | null; items: ItemRow[]; lines?: ChargeRow[]; total?: number | null };
 
 export function newItem(id: string): ItemRow {
   return { id, name: "", qty: "1", price: "", assignedTo: [] };
@@ -206,14 +206,17 @@ export function formReducer(state: FormState, action: FormAction): FormState {
       };
     case "applyRead": {
       const people = state.participants.filter(isSelectableParticipant);
-      return {
+      const total = action.total ?? null;
+      const read: FormState = {
         ...state,
         title: state.title.trim() ? state.title : (action.title ?? state.title),
         // A read replaces every row, assignments included; a pick for someone not on the bill is dropped.
         items: action.items.map((row) => ({ ...row, assignedTo: pickedIds(row, people.map((p) => p.localId)) })),
-        // The total is the ticked items' (a total typed before is dropped, as on the old pages).
+        lines: linesAfterRead(action.lines ?? [], total, state.lines),
+        // A total typed before is dropped, as on the old pages.
         typedTotal: null,
       };
+      return total === null ? read : { ...read, typedTotal: typeTotal(total, read.items, computeBill(read).total.total) };
     }
     case "setOwner": {
       const [head, ...tail] = state.participants;

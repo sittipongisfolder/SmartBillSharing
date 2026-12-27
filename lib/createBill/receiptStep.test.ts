@@ -109,27 +109,34 @@ describe("why a read failed (what the card shows)", () => {
 });
 
 describe("reading the OCR route's answer", () => {
-  it("returns the read: title, items, total and raw text", () => {
+  it("returns the read: title, items, the charges a bill can hold, the printed total and raw text", () => {
     const body = {
       ok: true,
       parsed: {
         title: "ครัวคุณยาย",
         items: [{ name: "ข้าวผัด", qty: 2, unit_price: 80, line_total: 160 }],
-        total: 160,
+        charges: [{ kind: "vat", name: "VAT", value: "7", unit: "percent" }, { kind: "fee", name: "x", value: "7", unit: "percent" }, null],
+        total: 171.2,
+        total_printed: true,
         raw_text: "  ข้าวผัด  2  80.00 ",
       },
     };
     expect(parseReadResponse(200, body)).toEqual({
       ok: true,
-      read: { title: "ครัวคุณยาย", items: [{ name: "ข้าวผัด", qty: 2, unit_price: 80, line_total: 160 }], total: 160, rawText: "ข้าวผัด  2  80.00" },
+      read: { title: "ครัวคุณยาย", items: [{ name: "ข้าวผัด", qty: 2, unit_price: 80, line_total: 160 }], charges: [{ kind: "vat", name: "VAT", value: "7", unit: "percent" }], printedItemsTotal: null, printedTotal: 171.2, rawText: "ข้าวผัด  2  80.00" },
     });
   });
 
   it("copes with a read that has no items, no title and no raw text", () => {
     expect(parseReadResponse(200, { ok: true, parsed: { title: null, items: null, total: null, raw_text: null } })).toEqual({
       ok: true,
-      read: { title: null, items: [], total: null, rawText: "" },
+      read: { title: null, items: [], charges: [], printedItemsTotal: null, printedTotal: null, rawText: "" },
     });
+  });
+
+  it("a total that is only the items' own sum is no printed total", () => {
+    const answer = parseReadResponse(200, { ok: true, parsed: { title: null, items: [], total: 160, total_printed: false } });
+    expect(answer).toMatchObject({ ok: true, read: { printedTotal: null } });
   });
 
   it("turns a refusal into its reason", () => {

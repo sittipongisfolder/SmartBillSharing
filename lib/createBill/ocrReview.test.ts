@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { OcrItem } from "@/lib/ocrItems";
 import { readToFormPatch } from "./ocrAccept";
 import { formReducer, initialFormState } from "./formState";
-import { reviewRows, reviewTotals, tickedRows, type OcrRead } from "./ocrReview";
+import { reviewBill, reviewRows, tickedRows, totalSource, withUnreadDish, type OcrRead } from "./ocrReview";
+import { computeBill } from "./shares";
 import { resolveTotal } from "./total";
 
 // The read of the approved mock's receipt (frame B4): 160 + 220 + 60 + 105 = 545,
@@ -14,7 +15,7 @@ const ITEMS: OcrItem[] = [
   { name: "ชาเย็น", qty: 3, unit_price: 35, line_total: 105 },
   { name: "ค่าบริการ 10%", qty: 1, unit_price: 54.5, line_total: 54.5 },
 ];
-const READ: OcrRead = { title: "ครัวคุณยาย สาขาสยาม", items: ITEMS, total: 599.5, rawText: "" };
+const READ: OcrRead = { title: "ครัวคุณยาย สาขาสยาม", items: ITEMS, charges: [], printedTotal: 599.5, printedItemsTotal: null, rawText: "" };
 
 let n = 0;
 const newId = () => `id${++n}`;
@@ -26,20 +27,30 @@ describe("the review sheet's rows", () => {
     expect(rows[0].row).toMatchObject({ name: "ข้าวผัดกุ้ง", qty: "2", price: "80" });
   });
 
-  it("totals what was read, all rows, and the ticked rows (545.00 against 599.50)", () => {
+  it("uses the printed total, and says what the ticked rows lack (545.00 against 599.50)", () => {
     const rows = reviewRows(READ.items, newId);
-    expect(reviewTotals(rows, READ.total)).toEqual({ fromOcr: 599.5, all: 599.5, selected: 545, count: 4 });
+    expect(totalSource(rows, READ)).toBe("receipt");
+    expect(reviewBill(rows, READ, "receipt")).toEqual({ count: 4, itemsTotal: 545, lines: [{ name: "ปรับยอด", amount: 54.5 }], total: 599.5, missing: 54.5, missingFood: null });
+    expect(reviewBill(rows, READ, "items")).toEqual({ count: 4, itemsTotal: 545, lines: [], total: 545, missing: 54.5, missingFood: null });
   });
 
-  it("falls back to the rows' sum when the receipt printed no total", () => {
+  it("follows the rows when the receipt printed no total", () => {
+    const read = { ...READ, printedTotal: null };
     const rows = reviewRows(READ.items, newId);
-    expect(reviewTotals(rows, null).fromOcr).toBe(599.5);
+    expect(totalSource(rows, read)).toBe("items");
+    expect(reviewBill(rows, read, "receipt")).toMatchObject({ total: 545, missing: 0 });
+  });
+
+  it("follows the rows once a dish is taken off, but not when only the service charge row is off", () => {
+    const rows = reviewRows(READ.items, newId);
+    rows[1] = { ...rows[1], checked: false };
+    expect(totalSource(rows, READ)).toBe("items");
   });
 
   it("follows an edited quantity and unit price", () => {
     const rows = reviewRows(READ.items, newId);
     rows[0] = { ...rows[0], row: { ...rows[0].row, qty: "3", price: "85.50" } };
-    expect(reviewTotals(rows, READ.total).selected).toBe(256.5 + 220 + 60 + 105);
+    expect(reviewBill(rows, READ, "items").itemsTotal).toBe(256.5 + 220 + 60 + 105);
   });
 
   it("reads a unit price to whole satang and never as NaN", () => {
@@ -94,5 +105,63 @@ describe("accepting a read fills the form", () => {
     const patch = readToFormPatch({ title: null, rawText: "nothing here", rows: [] }, newId);
     expect(patch.items).toHaveLength(1);
     expect(patch.items[0]).toMatchObject({ name: "", qty: "1", price: "", assignedTo: [] });
+  });
+});
+
+// The receipt of 27 December: 3,405.00 of food, 339.68 and 253.38 that are no clean 10% and 7%, rounded to 3,998.00.
+describe("a read with the receipt's charges", () => {
+  const CHARGED: OcrRead = {
+    title: null,
+    items: [{ name: "Dinner", qty: 1, unit_price: 3340, line_total: 3340 }, { name: "Dessert", qty: 1, unit_price: 65, line_total: 65 }],
+    charges: [{ kind: "service_charge", name: "ค่าบริการ", value: "339.68", unit: "baht" }, { kind: "vat", name: "VAT", value: "253.38", unit: "baht" }],
+    printedTotal: 3998,
+    printedItemsTotal: null,
+    rawText: "",
+  };
+  const accept = (rows = reviewRows(CHARGED.items, newId), start = initialFormState("equal", "owner", "first")) => {
+    const source = totalSource(rows, CHARGED);
+    const total = source === "receipt" ? CHARGED.printedTotal : null;
+    const patch = readToFormPatch({ title: null, rawText: "", rows: tickedRows(rows), charges: CHARGED.charges, total }, newId);
+    return { form: formReducer(start, { type: "applyRead", ...patch }), shown: reviewBill(rows, CHARGED, source) };
+  };
+
+  it("fills in the real total, and the sheet showed the same bill", () => {
+    const { form, shown } = accept();
+    expect(shown).toMatchObject({ total: 3998, missing: 0, lines: [{ amount: 339.68 }, { amount: 253.38 }, { name: "ปรับยอด", amount: -0.06 }] });
+    expect(computeBill(form).total).toMatchObject({ itemsSum: 3405, total: 3998 });
+  });
+
+  it("a dish taken off takes its price off the bill", () => {
+    const rows = reviewRows(CHARGED.items, newId);
+    rows[1] = { ...rows[1], checked: false };
+    const { form, shown } = accept(rows);
+    expect(shown.total).toBe(3933.06);
+    expect(computeBill(form).total.total).toBe(3933.06);
+  });
+
+  it("a dish the reader lost: says how much food is missing, and one tap makes the bill whole", () => {
+    const lost: OcrRead = { ...CHARGED, items: CHARGED.items.slice(1), printedItemsTotal: 3405 };
+    const rows = reviewRows(lost.items, newId);
+    expect(reviewBill(rows, lost, "receipt")).toMatchObject({ itemsTotal: 65, total: 3998, missingFood: 3340 });
+    const whole = withUnreadDish(rows, 3340, newId);
+    expect(totalSource(whole, lost)).toBe("receipt");
+    expect(reviewBill(whole, lost, "receipt")).toMatchObject({ count: 2, itemsTotal: 3405, total: 3998, missing: 0, missingFood: 0 });
+  });
+
+  it("a preset tapped before a receipt without charges stays, in the sheet as in the form", () => {
+    const preset = formReducer(initialFormState("equal", "owner", "first"), { type: "addPreset", preset: "restaurant", ids: ["a", "b"] });
+    const read: OcrRead = { ...CHARGED, charges: [], printedTotal: null };
+    const rows = reviewRows(read.items, newId);
+    const patch = readToFormPatch({ title: null, rawText: "", rows: tickedRows(rows), charges: [], total: null }, newId);
+    // 3405 + 10% + 7% of that.
+    expect(reviewBill(rows, read, "items", preset.lines).total).toBe(4007.69);
+    expect(computeBill(formReducer(preset, { type: "applyRead", ...patch })).total.total).toBe(4007.69);
+  });
+
+  it("scanned twice, or after a preset was tapped, the charges are there once", () => {
+    const preset = formReducer(initialFormState("equal", "owner", "first"), { type: "addPreset", preset: "restaurant", ids: ["a", "b"] });
+    const twice = accept(undefined, accept(undefined, preset).form).form;
+    expect(twice.lines.map((l) => l.value)).toEqual(["339.68", "253.38"]);
+    expect(computeBill(twice).total.total).toBe(3998);
   });
 });

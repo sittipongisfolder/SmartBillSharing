@@ -46,12 +46,17 @@ const MAX_SATANG = toSatang(MAX_AMOUNT);
 
 /** Per kind: the units it can be typed in, and its Split rule on a by-item bill until the Owner switches it. */
 const KINDS = new Map<ChargeInputKind, { units: ChargeUnit[]; rule: SplitRule }>([
-  ["service_charge", { units: ["percent"], rule: "in_proportion" }],
-  ["vat", { units: ["percent"], rule: "in_proportion" }],
+  ["service_charge", { units: ["percent", "baht"], rule: "in_proportion" }],
+  ["vat", { units: ["percent", "baht"], rule: "in_proportion" }],
   ["fee", { units: ["baht"], rule: "equally" }],
   ["food_discount", { units: ["percent", "baht"], rule: "in_proportion" }],
   ["fee_discount", { units: ["baht"], rule: "equally" }],
 ]);
+
+/** The units a line of this kind can be typed in. */
+export function unitsOf(kind: ChargeInputKind): ChargeUnit[] {
+  return KINDS.get(kind)?.units ?? [];
+}
 
 /** The Split rule of a line on a by-item bill until the Owner switches it. */
 export function defaultRule(kind: ChargeKind): SplitRule {

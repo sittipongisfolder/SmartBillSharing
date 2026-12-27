@@ -109,6 +109,8 @@ const FORMS: Array<[string, (type: SplitType) => FormState]> = [
   // #90: names of the Owner's own, a discount larger than the fees (45.50), and all ten lines beside an adjustment.
   ["named lines, more off the fees than they are", (type) => run(typed(type), ...own("p", "ค่าแพลตฟอร์ม", "5.5"), ...own("s", "ส่วนลดค่าส่ง", "100", true), ...line("fee", "40"), { type: "setChargeRule", id: "p", rule: "in_proportion" })],
   ["ten lines and a typed total", (type) => run(withLines(type), ...own("n0", "🍜".repeat(20), "3"), ...own("n1", chargeName("ที่".repeat(14)), "7.77"), ...own("n2", "off", "12", true), ...SUGGESTED_CHARGES.slice(0, 3).flatMap((c, i) => own(`g${i}`, c.name, "1.01")), { type: "typeTotal", value: 1200 })],
+  // What a scanned receipt fills in (27 December): the printed amounts, no clean 10% and 7%.
+  ["a receipt's service charge and VAT in baht, rounded", (type) => run(typed(type), { type: "applyRead", title: null, items: typed(type).items, lines: [{ id: "s", kind: "service_charge", name: "ค่าบริการ", value: "99.71", unit: "baht" }, { id: "v", kind: "vat", name: "VAT", value: "74.35", unit: "baht" }], total: 1174 })],
   // #91
   ["whole baht", (type) => run(withLines(type), WHOLE)],
   ["whole baht and a typed total", (type) => run(withLines(type), { type: "typeTotal", value: 1100 }, WHOLE)],
