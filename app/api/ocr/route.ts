@@ -3,6 +3,7 @@ import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import { RATE_LIMITS, consumeRateLimit, minutesText } from "@/lib/rateLimit";
 import { keepLineTotal } from "@/lib/ocrItems";
 import { htmlToText } from "@/lib/htmlToText";
+import { httpFailure, NOT_CONFIGURED, recordServiceResult, thrownFailure } from "@/lib/serviceHealth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -859,6 +860,7 @@ function sumLineTotals(items: OCRNormalizedItem[]) {
 }
 
 type TyphoonStage = "ocr" | "text";
+const USUAL_LIMIT_MS: Record<TyphoonStage, number> = { ocr: OCR_TIMEOUT_MS, text: TEXT_PARSE_TIMEOUT_MS };
 
 async function callTyphoonChat({
   stage,
@@ -912,6 +914,7 @@ async function callTyphoonChat({
     }
 
     if (!r.ok) {
+      recordServiceResult("typhoon", httpFailure(r.status));
       console.error("[OCR] OpenTyphoon failed", {
         stage,
         model,
@@ -934,7 +937,10 @@ async function callTyphoonChat({
       };
     }
 
-    const content = json?.choices?.[0]?.message?.content ?? raw;
+    const answer = json?.choices?.[0]?.message?.content;
+    // No text is an unreadable receipt, not a sign of how the service is.
+    if (typeof answer === "string" && answer.trim()) recordServiceResult("typhoon", { ok: true });
+    const content = answer ?? raw;
 
     return {
       ok: true as const,
@@ -944,6 +950,9 @@ async function callTyphoonChat({
       content,
     };
   } catch (err: unknown) {
+    // Cut off early because the scan's own deadline was near: that says nothing about Typhoon.
+    const cutShort = controller.signal.aborted && timeoutMs < USUAL_LIMIT_MS[stage];
+    if (!cutShort) recordServiceResult("typhoon", thrownFailure(err));
     const isTimeout = err instanceof Error && err.name === "AbortError";
     // Stage, model and time only: the request and any answer carry the receipt's text.
     console.error("[OCR] OpenTyphoon failed", {
@@ -1135,6 +1144,7 @@ export async function POST(req: Request) {
       process.env.TYPHOON_OCR_API_KEY;
 
     if (!apiKey) {
+      recordServiceResult("typhoon", NOT_CONFIGURED);
       console.error("[OCR] not configured: no Typhoon API key");
       return NextResponse.json(
         { ok: false, error: "ระบบสแกนใบเสร็จยังไม่พร้อมใช้งาน" },
