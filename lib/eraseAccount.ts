@@ -302,7 +302,7 @@ type Person = {
 
 /** The personal fields of the audit trail: the rows that still hold one, and how it is blanked. */
 function auditScrubs({ hex, email, names }: Person) {
-  const aboutPerson = { targetType: "user", targetId: hex };
+  const aboutPerson = { targetType: "user" as const, targetId: hex };
   const byPerson = { actorId: hex };
   const present = { $exists: true };
   const scrubs = [
@@ -323,7 +323,7 @@ function auditScrubs({ hex, email, names }: Person) {
           // Not a Guest's rows: a Guest holds no account, so it is another person.
           ...[...names].map(([billId, on]) => ({
             actorId: { $not: /^guest:/ },
-            targetType: "bill",
+            targetType: "bill" as const,
             targetId: billId,
             "meta.participant": { $in: [...on] },
           })),

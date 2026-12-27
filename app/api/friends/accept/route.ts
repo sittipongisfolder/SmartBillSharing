@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
         status: "pending",
       },
       { $set: { status: "accepted", respondedAt: new Date() } },
-      { new: true },
+      { returnDocument: "after" },
     ).lean();
 
     if (!relation) {

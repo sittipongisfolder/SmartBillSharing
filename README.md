@@ -18,7 +18,7 @@ Split a bill with a group and collect what each person owes.
 
 ## Tech stack
 
-Next.js 15 (App Router) · React 19 · TypeScript · NextAuth 4 · Mongoose 7 on MongoDB · Tailwind CSS 4 · Cloudinary for images · Vitest · deployed on Vercel.
+Next.js 15 (App Router) · React 19 · TypeScript · NextAuth 4 · Mongoose 9 on MongoDB · Tailwind CSS 4 · Cloudinary for images · Vitest · deployed on Vercel.
 
 ## Run it locally
 

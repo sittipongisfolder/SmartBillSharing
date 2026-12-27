@@ -1,3 +1,4 @@
+import type { Types } from "mongoose";
 import GuestAccessLink from "@/models/guestAccessLink";
 import { generateToken, hashToken } from "@/lib/tokens";
 import { ACCESS_LINK_LIFETIME_MS } from "@/lib/inviteExpiry";
@@ -9,7 +10,7 @@ const MAX_ACTIVE_ACCESS_LINKS = 5;
  * A new link for a guest to reach their bill. Every visit to an invite makes
  * one, so only the newest few stay valid.
  */
-export async function issueAccessLink(guestId: unknown, billId: unknown): Promise<string> {
+export async function issueAccessLink(guestId: Types.ObjectId | string, billId: Types.ObjectId | string): Promise<string> {
   const rawAccessToken = generateToken(32);
 
   await GuestAccessLink.create({

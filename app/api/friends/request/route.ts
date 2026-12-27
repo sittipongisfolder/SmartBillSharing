@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
           respondedAt: null,
         },
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
+      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
     );
 
     try {
@@ -132,7 +132,7 @@ export async function DELETE(req: NextRequest) {
         status: "pending",
       },
       { $set: { status: "canceled", respondedAt: new Date() } },
-      { new: true },
+      { returnDocument: "after" },
     ).lean();
 
     if (!result) {

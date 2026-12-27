@@ -65,7 +65,7 @@ export async function consumeRateLimit(key: string, rule: RateLimitRule): Promis
         const doc = await RateLimit.findOneAndUpdate(
           { key },
           { $inc: { count: 1 }, $setOnInsert: { expiresAt: windowEnd } },
-          { upsert: true, new: true },
+          { upsert: true, returnDocument: "after" },
         ).lean();
 
         const count = doc?.count ?? 1;

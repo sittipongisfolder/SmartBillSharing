@@ -51,7 +51,7 @@ export async function GET(req: Request) {
       ? await User.find({ _id: { $in: senderIds }, $or: [{ role: 'admin' }, { deletedAt: { $ne: null } }] }).distinct('_id')
       : [];
   // null also matches a notice with no sender.
-  const hideRequests = { $nor: [{ type: 'FRIEND_REQUEST', fromUserId: { $in: [null, ...hiddenSenders] } }] };
+  const hideRequests = { $nor: [{ type: 'FRIEND_REQUEST' as const, fromUserId: { $in: [null, ...hiddenSenders] } }] };
 
   const where = { userId: user._id, ...hideRequests, ...(filter === 'unread' ? { isRead: false } : {}) };
 

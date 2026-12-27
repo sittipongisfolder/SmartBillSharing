@@ -145,7 +145,7 @@ export async function POST(req: Request) {
         invite.guestId = slot.guestId as mongoose.Types.ObjectId;
         await invite.save();
       }
-      return redirectTo(await issueAccessLink(slot.guestId, bill._id));
+      return redirectTo(await issueAccessLink(slot.guestId as mongoose.Types.ObjectId, bill._id));
     }
 
     // A new guest can join only while the bill is a draft.
@@ -169,7 +169,7 @@ export async function POST(req: Request) {
         $or: [{ maxUses: null }, { $expr: { $lt: ["$usedCount", "$maxUses"] } }],
       },
       { $inc: { usedCount: 1 } },
-      { new: true },
+      { returnDocument: "after" },
     );
 
     if (!claimed) {

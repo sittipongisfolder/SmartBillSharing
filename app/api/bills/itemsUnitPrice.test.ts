@@ -76,14 +76,15 @@ describe("#99 a bill created from the form keeps each item's quantity and unit p
     // returned { items, price, splitMode, assignedParticipantIds }; Bill.create
     // then saved the schema defaults qty 1, unitPrice 0). Row 2: a row from
     // before afc25aa added qty and unitPrice to models/bill.ts (neither key).
+    const items = [
+      { items: "Pizza", qty: 1, unitPrice: 0, price: 80, splitMode: "equal", assignedParticipantIds: [] },
+      { items: "Cola", price: 40, splitMode: "equal", assignedParticipantIds: [] },
+    ];
     const billId = new mongoose.Types.ObjectId();
     await db().collection("bills").insertOne({
       _id: billId,
       title: "Old",
-      items: [
-        { items: "Pizza", qty: 1, unitPrice: 0, price: 80, splitMode: "equal", assignedParticipantIds: [] },
-        { items: "Cola", price: 40, splitMode: "equal", assignedParticipantIds: [] },
-      ],
+      items,
       totalPrice: 120,
       splitType: "equal",
       participants: [
@@ -103,10 +104,7 @@ describe("#99 a bill created from the form keeps each item's quantity and unit p
 
     const bill = await db().collection("bills").findOne({ _id: billId });
     expect(bill?.title).toBe("Renamed");
-    expect(bill?.items.map((it: Record<string, unknown>) => ({ items: it.items, qty: it.qty, unitPrice: it.unitPrice, price: it.price }))).toEqual([
-      { items: "Pizza", qty: 1, unitPrice: 0, price: 80 },
-      // The edit saves the document, so mongoose writes the schema defaults into row 2.
-      { items: "Cola", qty: 1, unitPrice: 0, price: 40 },
-    ]);
+    // Mongoose 7 wrote the schema defaults into row 2 here; Mongoose 9 leaves it alone.
+    expect(bill?.items).toEqual(items);
   });
 });

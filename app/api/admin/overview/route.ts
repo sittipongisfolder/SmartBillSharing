@@ -22,7 +22,7 @@ export async function GET() {
   const weekAgo = new Date(Date.now() - 7 * DAY);
   const fortnight = new Date(today.getTime() - 13 * DAY);
 
-  const published = { stage: { $ne: "draft" } };
+  const published = { stage: { $ne: "draft" as const } };
   const alive = { deletedAt: null };
 
   const [
