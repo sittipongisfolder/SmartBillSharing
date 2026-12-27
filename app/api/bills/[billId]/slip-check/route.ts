@@ -26,7 +26,7 @@ import {
   NOT_CONFIGURED,
   recordServiceResult,
   recordUpload,
-  slipOkFailure,
+  slipOkCode, slipOkFailure,
   thrownFailure,
 } from "@/lib/serviceHealth";
 import {
@@ -254,6 +254,8 @@ type SlipOkNormalized = {
   message: string;
   /** True when the slip service itself failed, not the slip. */
   unavailable?: boolean;
+  /** The bank has not confirmed the transfer yet: the same slip can pass later. */
+  tooEarly?: boolean;
   transRef?: string;
   transTimestamp?: string;
   amount?: number;
@@ -349,6 +351,12 @@ function normalizeSlipOk(json: unknown): SlipOkNormalized {
   };
 }
 
+// Vercel stops the function long after this. Not measured (no real call may be
+// made in development): the owner sizes it from real slips.
+const SLIPOK_LIMIT_MS = 25_000;
+/** This bank confirms a transfer only some minutes later (SlipOK's own code). */
+const SLIPOK_TOO_EARLY = 1010;
+
 async function slipokCheckSlip(args: {
   file: File;
   amount?: number;
@@ -381,6 +389,7 @@ async function slipokCheckSlip(args: {
       headers: { "x-authorization": apiKey },
       body: fd,
       cache: "no-store",
+      signal: AbortSignal.timeout(SLIPOK_LIMIT_MS),
     });
   } catch (error) {
     recordServiceResult("slipok", thrownFailure(error));
@@ -394,16 +403,24 @@ async function slipokCheckSlip(args: {
     // Not JSON goes by the status; an answer cut off half way is a lost call.
     const cutOff = (error as Error | null)?.name !== "SyntaxError";
     recordServiceResult("slipok", httpFailure(res.status) ?? (cutOff ? thrownFailure(error) : null));
-    return { ok: false, unavailable: classifyHttpFailure(res.status) !== null, message: `SlipOK: HTTP ${res.status} (invalid JSON)` };
+    const outOfTime = cutOff && thrownFailure(error).code === "timeout";
+    return { ok: false, unavailable: outOfTime || classifyHttpFailure(res.status) !== null, message: `SlipOK: HTTP ${res.status} (invalid JSON)` };
   }
 
   const normalized = normalizeSlipOk(json);
-  // SlipOK's own code is for the status row only: what the person is told goes by the HTTP status.
-  recordServiceResult("slipok", res.ok && normalized.ok ? { ok: true } : slipOkFailure(res.status, json));
+  // Our account's fault or SlipOK's own (package expired, quota used up, a bank's data out), whatever
+  // the HTTP status: then nothing is wrong with the slip.
+  const failure = res.ok && normalized.ok ? null : slipOkFailure(res.status, json);
+  recordServiceResult("slipok", res.ok && normalized.ok ? { ok: true } : failure);
+  if (failure) {
+    console.warn(`SlipOK answered HTTP ${res.status}:`, normalized.message);
+    return { ok: false, unavailable: true, message: normalized.message };
+  }
+  if (slipOkCode(json) === SLIPOK_TOO_EARLY) return { ok: false, tooEarly: true, message: normalized.message };
   if (!res.ok) {
     console.warn(`SlipOK answered HTTP ${res.status}:`, normalized.message);
     // `message` is SlipOK's own words only: the route may show them to the person.
-    return { ok: false, unavailable: classifyHttpFailure(res.status) !== null, message: normalized.message };
+    return { ok: false, message: normalized.message };
   }
   return normalized;
 }
@@ -734,6 +751,13 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
       return NextResponse.json<SlipCheckResponse>(
         { ok: false, message: "ระบบตรวจสลิปขัดข้องชั่วคราว สลิปของคุณยังไม่ถูกใช้ กรุณาลองใหม่ในอีกสักครู่" },
         { status: 502 },
+      );
+    }
+
+    if (slip.tooEarly) {
+      return NextResponse.json<SlipCheckResponse>(
+        { ok: false, message: "ธนาคารยังไม่ยืนยันรายการนี้ กรุณารอสักครู่แล้วส่งสลิปเดิมอีกครั้ง" },
+        { status: 400 },
       );
     }
 

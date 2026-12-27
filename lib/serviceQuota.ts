@@ -64,6 +64,13 @@ function count(value: unknown): number {
   return amount(value);
 }
 
+/** The field names of an answer and their types, two levels deep, without any value. */
+function shapeOf(body: unknown, depth = 2): unknown {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return Array.isArray(body) ? "array" : body === null ? "null" : typeof body;
+  if (depth === 0) return "object";
+  return Object.fromEntries(Object.entries(body).slice(0, 40).map(([key, value]) => [key, shapeOf(value, depth - 1)]));
+}
+
 const READERS: Record<QuotaService, (signal: AbortSignal) => Promise<Quota>> = {
   async slipok(signal) {
     const url = `https://api.slipok.com/api/line/apikey/${encodeURIComponent(process.env.SLIPOK_BRANCH_ID!)}/quota`;
@@ -98,6 +105,8 @@ const READERS: Record<QuotaService, (signal: AbortSignal) => Promise<Quota>> = {
       | { credits?: { usage?: unknown; limit?: unknown } | null }
       | null
       | undefined;
+    // Production's answer did not hold it on 27 December 2026 (#134): its shape is what is missing.
+    if (typeof body?.credits?.usage !== "number") console.warn("[quota] cloudinary answer has no credits.usage", JSON.stringify(shapeOf(body)));
     const used = amount(body?.credits?.usage);
     const limit = body?.credits?.limit;
     // A plan without a limit has none in its answer.
