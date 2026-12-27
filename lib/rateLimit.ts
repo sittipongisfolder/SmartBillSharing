@@ -34,6 +34,8 @@ export const RATE_LIMITS = {
   slipCheckPerActor: { limit: 10, windowSeconds: 10 * 60 },
   guestJoinPerIp: { limit: 60, windowSeconds: 60 * 60 },
   userSearchPerUser: { limit: 120, windowSeconds: 10 * 60 },
+  /** All Admins together: about 60 an hour of the 500 Admin API calls that Cloudinary's free plan allows. */
+  quotaCheckAllAdmins: { limit: 10, windowSeconds: 10 * 60 },
 } as const satisfies Record<string, RateLimitRule>;
 
 /**

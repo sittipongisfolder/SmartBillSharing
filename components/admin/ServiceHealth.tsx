@@ -11,12 +11,14 @@ import {
   XCircleIcon,
 } from '@heroicons/react/24/solid';
 import { Spinner } from '@/components/ui/Bits';
-import { formatThaiDateTime } from '@/lib/dates';
+import { bangkokDayKey, formatThaiDateTime } from '@/lib/dates';
 import type { CronHealth, HealthAnswer, ServiceState, ServiceStatus } from '@/lib/serviceHealth';
+import type { QuotaCheck, QuotaFailureCode } from '@/lib/serviceQuota';
 import type { FailureCode } from '@/models/serviceHealth';
 
 // The admin overview's part about the outside services and the daily cron (#36,
-// spec #12): a banner while something is failing or late, and a card for each.
+// spec #12): a banner while something is failing or late, and a card for each,
+// with the quota left and the button that reads it (#37).
 
 const PANEL_ID = 'service-health';
 const CRON_NAME = 'งานสรุปยอดค้างรายวัน';
@@ -55,6 +57,11 @@ const REASONS: Record<FailureCode, string> = {
   provider_error: 'ระบบของผู้ให้บริการขัดข้อง',
   not_configured: 'ตอนนั้นยังไม่ได้ตั้งค่า',
   crashed: 'หยุดกลางคัน',
+};
+
+const QUOTA_REASONS: Record<Exclude<QuotaFailureCode, 'not_configured'>, string> = {
+  ...REASONS,
+  unreadable: 'อ่านตัวเลขจากคำตอบของผู้ให้บริการไม่ได้',
 };
 
 const WHERE_KEYS_ARE = 'Vercel เมนู Settings > Environment Variables แล้วกด Redeploy (ชื่อตัวแปรดูได้ในไฟล์ .env.example)';
@@ -177,7 +184,86 @@ function Step({ children }: { children: ReactNode }) {
   );
 }
 
-function ServiceCard({ service }: { service: ServiceStatus }) {
+/** The last press of the button: running, refused or lost, or what each provider's check gave. */
+export type QuotaView = { busy: boolean; error: string; checks: QuotaCheck[] | null };
+
+/** The page's answer with the figures of a check; a provider that failed keeps its old one. */
+export function withQuotas(health: HealthAnswer, checks: QuotaCheck[]): HealthAnswer {
+  const services = health.services.map((service) => {
+    const check = checks.find((c) => c.key === service.key);
+    return check?.ok ? { ...service, quota: check.quota, quotaCheckedAt: check.quotaCheckedAt } : service;
+  });
+  return { ...health, services };
+}
+
+const figure = (value: number) => value.toLocaleString('th-TH', { maximumFractionDigits: 2 });
+
+/** What is left, then what the numbers count. The units are those of Quota in lib/serviceQuota.ts. */
+function quotaLines({ key, quota, quotaCheckedAt }: ServiceStatus): string[] {
+  const { used = 0, limit, remaining = 0, unit } = quota ?? {};
+  const of = limit === undefined ? figure(used) : `${figure(used)} จาก ${figure(limit)}`;
+  const left = limit === undefined ? '' : figure(Math.max(0, limit - used));
+  switch (unit) {
+    case 'messages': {
+      const thisMonth = bangkokDayKey(quotaCheckedAt).slice(0, 7) === bangkokDayKey(new Date()).slice(0, 7);
+      return [left ? `เหลือ ${left} ข้อความ` : 'ไม่จำกัดจำนวน', `ส่งแล้ว ${of} ข้อความ${thisMonth ? 'เดือนนี้' : 'ในเดือนที่ตรวจ'}`];
+    }
+    case 'slips':
+      return [`เหลือ ${figure(remaining)} สลิป`, ...(used > 0 ? [`ใช้เกินแพ็กเกจไปแล้ว ${figure(used)} สลิป`] : [])];
+    case 'credits':
+      return left ? [`เหลือ ${left} เครดิต`, `ใช้ไป ${of} เครดิต`] : [`ใช้ไป ${of} เครดิต`, `${SERVICES[key].name} ไม่ได้แจ้งเพดาน`];
+    default:
+      return [];
+  }
+}
+
+function QuotaFact({ service, check }: { service: ServiceStatus; check?: QuotaCheck }) {
+  const { site } = SERVICES[service.key];
+  // Typhoon has no endpoint that tells it.
+  if (service.key === 'typhoon') return <Fact label="โควตา">ดูที่{site}</Fact>;
+  const [first, ...rest] = quotaLines(service);
+  return (
+    <Fact label="โควตา">
+      {first ? (
+        <>
+          <span className="block font-semibold">{first}</span>
+          {rest.map((line) => (
+            <span key={line} className="block">
+              {line}
+            </span>
+          ))}
+          <span className="block text-ink-soft">
+            ตรวจเมื่อ <Moment at={service.quotaCheckedAt} />
+          </span>
+        </>
+      ) : (
+        <span className="block">ยังไม่เคยตรวจ</span>
+      )}
+      {check && !check.ok ? (
+        <span className="mt-1 block font-semibold text-owe">
+          {check.failureCode === 'not_configured'
+            ? 'ตรวจไม่ได้เพราะยังไม่ได้ตั้งค่าคีย์'
+            : `ตรวจครั้งล่าสุดไม่สำเร็จ: ${QUOTA_REASONS[check.failureCode]}${check.failureStatus ? ` (${check.failureStatus})` : ''}`}
+        </span>
+      ) : null}
+      {check && !check.ok && check.failureCode !== 'not_configured' ? <span className="block">ดูเองได้ที่{site}</span> : null}
+    </Fact>
+  );
+}
+
+/** Who gave a new figure and who did not, for the eye and for a screen reader. */
+function QuotaResult({ checks }: { checks: QuotaCheck[] }) {
+  const names = (ok: boolean) => checks.filter((c) => c.ok === ok).map((c) => SERVICES[c.key].name).join(', ');
+  const [read, failed] = [names(true), names(false)];
+  return (
+    <>
+      {read ? <span className="block">ได้ตัวเลขใหม่: {read}</span> : null}
+      {failed ? <span className="block">ไม่ได้ตัวเลขใหม่: {failed} (ดูเหตุผลที่บริการนั้น)</span> : null}
+    </>
+  );
+}
+
+function ServiceCard({ service, check }: { service: ServiceStatus; check?: QuotaCheck }) {
   const { name, does, ...sites } = SERVICES[service.key];
   const { state, failureCode, failureStatus, lastSuccessAt, lastFailureAt } = service;
   // The key came after the last thing recorded: nothing has tried it yet.
@@ -198,6 +284,7 @@ function ServiceCard({ service }: { service: ServiceStatus }) {
           ) : null}
           {keyIsNew ? <span className="block">ตอนนี้ตั้งค่าแล้ว จะรู้ผลเมื่อมีการใช้งานครั้งถัดไป</span> : null}
         </Fact>
+        <QuotaFact service={service} check={check} />
       </dl>
       {state === 'failing' ? <Step>{stepFor(failureCode, sites)}</Step> : null}
       {state === 'not_configured' ? <Step>บริการนี้ยังใช้ไม่ได้เพราะไม่มีคีย์ ให้ใส่คีย์ที่ {WHERE_KEYS_ARE}</Step> : null}
@@ -244,12 +331,16 @@ export function ServiceHealthPanel({
   error,
   busy,
   onRetry,
+  quota,
+  onCheckQuota,
 }: {
   health: HealthAnswer | null;
   error: string;
   /** Trying again: the error and its button stay until the answer. */
   busy: boolean;
   onRetry: () => void;
+  quota: QuotaView;
+  onCheckQuota: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const hadError = useRef(false);
@@ -262,12 +353,28 @@ export function ServiceHealthPanel({
 
   return (
     <section id={PANEL_ID} aria-labelledby="service-health-title" className="scroll-mt-20">
-      <h2 ref={heading} tabIndex={-1} id="service-health-title" className="font-bold text-ink">
-        บริการภายนอก
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <h2 ref={heading} tabIndex={-1} id="service-health-title" className="font-bold text-ink">
+          บริการภายนอก
+        </h2>
+        {health && !error ? (
+          <button type="button" className="btn btn-quiet" aria-disabled={quota.busy} onClick={quota.busy ? undefined : onCheckQuota}>
+            {quota.busy ? 'กำลังตรวจโควตา' : 'ตรวจโควตาตอนนี้'}
+          </button>
+        ) : null}
+      </div>
       <p className="mt-1 text-sm text-ink-soft">
         สถานะมาจากการใช้งานจริงครั้งล่าสุด เมื่อแก้ปัญหาแล้ว จะเปลี่ยนเป็นปกติหลังมีการใช้งานที่สำเร็จ
       </p>
+      {/* There and empty from the first render, so a screen reader hears what comes into it. */}
+      <div role="status" className="text-sm text-ink [&>*]:mt-2">
+        {quota.busy ? <span className="sr-only">กำลังตรวจโควตา</span> : quota.checks && !quota.error ? <QuotaResult checks={quota.checks} /> : null}
+      </div>
+      {quota.error ? (
+        <p role="alert" className="note note-error mt-2">
+          {quota.error}
+        </p>
+      ) : null}
       <div className="mt-3">
         {error ? (
           <div className="note note-error" role="alert">
@@ -280,7 +387,7 @@ export function ServiceHealthPanel({
         ) : health ? (
           <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             {health.services.map((service) => (
-              <ServiceCard key={service.key} service={service} />
+              <ServiceCard key={service.key} service={service} check={quota.checks?.find((c) => c.key === service.key)} />
             ))}
             <CronCard cron={health.cron} />
           </ul>

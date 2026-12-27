@@ -2,7 +2,7 @@
 import crypto from "crypto";
 import { httpFailure, NOT_CONFIGURED, recordServiceResult, thrownFailure } from "@/lib/serviceHealth";
 
-const LINE_API = "https://api.line.me/v2/bot";
+export const LINE_API = "https://api.line.me/v2/bot";
 
 function timingSafeEqual(a: string, b: string) {
   const ba = Buffer.from(a);

@@ -4,10 +4,11 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { Spinner } from '@/components/ui/Bits';
 import ActivityList, { type ActivityRow } from '@/components/admin/ActivityList';
-import { ServiceHealthBanner, ServiceHealthPanel } from '@/components/admin/ServiceHealth';
+import { ServiceHealthBanner, ServiceHealthPanel, withQuotas, type QuotaView } from '@/components/admin/ServiceHealth';
 import { api, errorText } from '@/lib/client/api';
 import { formatAmount } from '@/lib/money';
 import type { HealthAnswer } from '@/lib/serviceHealth';
+import type { QuotaCheck } from '@/lib/serviceQuota';
 
 type Overview = {
   stats: {
@@ -140,6 +141,7 @@ export default function AdminOverviewPage() {
   const [health, setHealth] = useState<HealthAnswer | null>(null);
   const [healthError, setHealthError] = useState('');
   const [healthBusy, setHealthBusy] = useState(false);
+  const [quota, setQuota] = useState<QuotaView>({ busy: false, error: '', checks: null });
 
   const load = useCallback(async () => {
     try {
@@ -160,6 +162,17 @@ export default function AdminOverviewPage() {
       setHealthError(errorText(e));
     } finally {
       setHealthBusy(false);
+    }
+  }, []);
+
+  const checkQuota = useCallback(async () => {
+    setQuota((q) => ({ ...q, busy: true, error: '' }));
+    try {
+      const { checks } = await api<{ checks: QuotaCheck[] }>('/api/admin/service-health/quota', { method: 'POST' });
+      setHealth((h) => h && withQuotas(h, checks));
+      setQuota({ busy: false, error: '', checks });
+    } catch (e) {
+      setQuota((q) => ({ ...q, busy: false, error: errorText(e) }));
     }
   }, []);
 
@@ -194,7 +207,14 @@ export default function AdminOverviewPage() {
         </div>
       )}
 
-      <ServiceHealthPanel health={health} error={healthError} busy={healthBusy} onRetry={() => void loadHealth()} />
+      <ServiceHealthPanel
+        health={health}
+        error={healthError}
+        busy={healthBusy}
+        onRetry={() => void loadHealth()}
+        quota={quota}
+        onCheckQuota={() => void checkQuota()}
+      />
 
       {data && !error ? <BillsAndActivity data={data} /> : null}
     </div>

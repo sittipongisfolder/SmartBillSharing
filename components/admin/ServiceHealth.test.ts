@@ -1,8 +1,9 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { ServiceHealthBanner, ServiceHealthPanel } from "@/components/admin/ServiceHealth";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ServiceHealthBanner, ServiceHealthPanel, withQuotas, type QuotaView } from "@/components/admin/ServiceHealth";
 import type { CronHealth, HealthAnswer, ServiceStatus } from "@/lib/serviceHealth";
+import type { QuotaCheck, QuotaFailureCode } from "@/lib/serviceQuota";
 import { FAILURE_CODES } from "@/models/serviceHealth";
 
 const SUCCESS = "2026-12-05T14:40:00.000Z"; // 21:40 in Bangkok
@@ -21,8 +22,9 @@ const health = (services: ServiceStatus[] = [], run = cron()): HealthAnswer => (
 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 const banner = (data: HealthAnswer | null) => renderToStaticMarkup(createElement(ServiceHealthBanner, { health: data }));
-const panel = (data: HealthAnswer | null, error = "", busy = false) =>
-  renderToStaticMarkup(createElement(ServiceHealthPanel, { health: data, error, busy, onRetry: () => {} }));
+const IDLE: QuotaView = { busy: false, error: "", checks: null };
+const panel = (data: HealthAnswer | null, error = "", busy = false, quota = IDLE) =>
+  renderToStaticMarkup(createElement(ServiceHealthPanel, { health: data, error, busy, onRetry: () => {}, quota, onCheckQuota: () => {} }));
 
 describe("the banner", () => {
   it.each<[string, HealthAnswer | null]>([
@@ -144,5 +146,110 @@ describe("the panel", () => {
     expect(text(html)).toContain("อ่านสถานะบริการไม่ได้");
     expect(text(html)).toContain("ลองอีกครั้ง");
     expect(html).not.toContain("SlipOK");
+  });
+});
+
+// #37: the button, the figure of each provider and what a check says.
+describe("the quota", () => {
+  const CHECKED = "2026-12-06T10:01:00.000Z"; // 17:01 in Bangkok
+  const NOW = new Date("2026-12-06T11:00:00.000Z");
+  beforeEach(() => void vi.useFakeTimers({ now: NOW }));
+  afterEach(() => void vi.useRealTimers());
+
+  const withFigure = (key: ServiceStatus["key"], quota: ServiceStatus["quota"], quotaCheckedAt = CHECKED) =>
+    health([service(key, { quota, quotaCheckedAt })]);
+  const good = (key: QuotaCheck["key"]): QuotaCheck => ({ key, ok: true, quota: { used: 1, unit: "messages" }, quotaCheckedAt: CHECKED });
+  const bad = (key: QuotaCheck["key"], failureCode: QuotaFailureCode, failureStatus: number | null = null): QuotaCheck => ({ key, ok: false, failureCode, failureStatus });
+  const button = (html: string) => html.match(/<button[^>]*>.*?<\/button>/)?.[0] ?? "";
+
+  it.each<[string, ServiceStatus["key"], ServiceStatus["quota"], string[], string[]]>([
+    ["LINE with a limit", "line", { used: 1120, limit: 15000, unit: "messages" }, ["เหลือ 13,880 ข้อความ", "ส่งแล้ว 1,120 จาก 15,000 ข้อความเดือนนี้"], ["ไม่จำกัด"]],
+    ["LINE past its limit", "line", { used: 205, limit: 200, unit: "messages" }, ["เหลือ 0 ข้อความ", "ส่งแล้ว 205 จาก 200 ข้อความเดือนนี้"], ["-5"]],
+    ["LINE without a limit", "line", { used: 120, unit: "messages" }, ["ไม่จำกัดจำนวน", "ส่งแล้ว 120 ข้อความเดือนนี้"], ["เหลือ", "จาก"]],
+    ["SlipOK", "slipok", { remaining: 12480, used: 0, unit: "slips" }, ["เหลือ 12,480 สลิป"], ["เกิน"]],
+    ["SlipOK past its package", "slipok", { remaining: 0, used: 1500, unit: "slips" }, ["เหลือ 0 สลิป", "ใช้เกินแพ็กเกจไปแล้ว 1,500 สลิป"], []],
+    ["Cloudinary", "cloudinary", { used: 1.1, limit: 25, unit: "credits" }, ["เหลือ 23.9 เครดิต", "ใช้ไป 1.1 จาก 25 เครดิต"], []],
+    ["Cloudinary without a limit", "cloudinary", { used: 1234.5, unit: "credits" }, ["ใช้ไป 1,234.5 เครดิต", "Cloudinary ไม่ได้แจ้งเพดาน"], ["เหลือ", "จาก"]],
+  ])("%s: what is left, what it counts, when it was read", (_name, key, quota, said, unsaid) => {
+    const t = text(panel(withFigure(key, quota))).split("โควตา ")[1];
+    for (const s of [...said, "ตรวจเมื่อ 6 ธ.ค. 2569 17:01"]) expect(t).toContain(s);
+    for (const s of [...unsaid, "undefined", "NaN"]) expect(t).not.toContain(s);
+  });
+
+  it("LINE's figure of an earlier month does not say this month", () => {
+    const t = text(panel(withFigure("line", { used: 120, limit: 200, unit: "messages" }, "2026-11-30T16:59:00.000Z")));
+    expect(t).toContain("ข้อความในเดือนที่ตรวจ");
+    expect(t).not.toContain("เดือนนี้");
+    // 17:00 UTC on the 30th is the 1st in Bangkok.
+    expect(text(panel(withFigure("line", { used: 120, limit: 200, unit: "messages" }, "2026-11-30T17:00:00.000Z")))).toContain("ข้อความเดือนนี้");
+  });
+
+  it("Typhoon tells no quota: where to look, never a figure; the others say it only when a check failed", () => {
+    expect(text(panel(health([service("typhoon")])))).toContain("โควตา ดูที่เว็บ Typhoon");
+    expect(text(panel(health([service("line")])))).toContain("โควตา ยังไม่เคยตรวจ");
+  });
+
+  it("every reason of a failed check is in Thai, its own, with where to look", () => {
+    const codes: QuotaFailureCode[] = ["limit_reached", "key_rejected", "timeout", "unreachable", "provider_error", "unreadable"];
+    const said = codes.map((code) => {
+      const t = text(panel(health([service("cloudinary")]), "", false, { ...IDLE, checks: [bad("cloudinary", code, 418)] })).split("โควตา ").slice(1).join(" ");
+      expect(t).toContain("ตรวจครั้งล่าสุดไม่สำเร็จ");
+      expect(t).toContain("(418)");
+      expect(t).toContain("ดูเองได้ที่เว็บ Cloudinary");
+      expect(t).not.toContain(code);
+      return t;
+    });
+    expect(new Set(said).size).toBe(codes.length);
+  });
+
+  it("a failed check beside an old figure: both, and the old figure keeps its old time", () => {
+    const t = text(panel(withFigure("line", { used: 120, limit: 200, unit: "messages" }, "2026-12-05T03:00:00.000Z"), "", false, { ...IDLE, checks: [bad("line", "timeout")] }));
+    expect(t).toContain("เหลือ 80 ข้อความ");
+    expect(t).toContain("ตรวจเมื่อ 5 ธ.ค. 2569 10:00");
+    expect(t).toContain("ตรวจครั้งล่าสุดไม่สำเร็จ");
+  });
+
+  it("a check without a key says that, not that it failed", () => {
+    const t = text(panel(health([service("slipok", { state: "not_configured" })]), "", false, { ...IDLE, checks: [bad("slipok", "not_configured")] }));
+    expect(t).toContain("ตรวจไม่ได้เพราะยังไม่ได้ตั้งค่าคีย์");
+    expect(t).not.toContain("ไม่สำเร็จ");
+  });
+
+  it("the button: there with the cards only", () => {
+    expect(button(panel(health([service("line")])))).toContain("ตรวจโควตาตอนนี้");
+    expect(panel(null)).not.toContain("<button");
+    expect(panel(null, "อ่านสถานะบริการไม่ได้")).not.toContain("ตรวจโควตา");
+  });
+
+  it("while it checks: the button stays, keeps the focus and says so; the wait is announced", () => {
+    const html = panel(health([service("line")]), "", false, { ...IDLE, busy: true });
+    expect(button(html)).toMatch(/aria-disabled="true"[^>]*>กำลังตรวจโควตา/);
+    // `disabled` would drop the focus.
+    expect(button(html)).not.toMatch(/ disabled/);
+    expect(html).toMatch(/<div role="status"[^>]*><span class="sr-only">กำลังตรวจโควตา/);
+  });
+
+  it("announces who answered and who did not, in a status box that is there and empty before", () => {
+    expect(panel(health([service("line")]))).toMatch(/<div role="status"[^>]*><\/div>/);
+    const checks = [good("slipok"), bad("line", "timeout"), bad("cloudinary", "not_configured")];
+    const said = (list: QuotaCheck[]) => text(panel(health([]), "", false, { ...IDLE, checks: list }).match(/<div role="status"[^>]*>(.*?)<\/div>/)![1]);
+    expect(said(checks)).toBe("ได้ตัวเลขใหม่: SlipOK ไม่ได้ตัวเลขใหม่: LINE, Cloudinary (ดูเหตุผลที่บริการนั้น)");
+    expect(said([good("slipok"), good("line")])).toBe("ได้ตัวเลขใหม่: SlipOK, LINE");
+    expect(said([bad("line", "timeout")])).toBe("ไม่ได้ตัวเลขใหม่: LINE (ดูเหตุผลที่บริการนั้น)");
+  });
+
+  it("a press that was refused or lost: the message as an alert, the cards and the button stay, no old result beside it", () => {
+    const html = panel(health([service("line")]), "", false, { busy: false, error: "ตรวจโควตาถี่เกินไป", checks: [good("line")] });
+    expect(html).toMatch(/role="alert"[^>]*>ตรวจโควตาถี่เกินไป/);
+    expect(button(html)).toContain("ตรวจโควตาตอนนี้");
+    expect(text(html)).toContain("ส่งข้อความแจ้งเตือน");
+    expect(html).not.toContain("ได้ตัวเลขใหม่");
+  });
+
+  it("withQuotas: new figures go into the page's answer, a failed one leaves the old, nothing else moves", () => {
+    const old = { quota: { remaining: 9, used: 0, unit: "slips" }, quotaCheckedAt: SUCCESS };
+    const before = health([failing("slipok", old), service("typhoon"), service("line")]);
+    const after = withQuotas(before, [bad("slipok", "timeout"), good("line")]);
+    expect(after).toEqual(health([failing("slipok", old), service("typhoon"), service("line", { quota: { used: 1, unit: "messages" }, quotaCheckedAt: CHECKED })]));
   });
 });

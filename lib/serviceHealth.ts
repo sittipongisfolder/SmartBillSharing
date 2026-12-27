@@ -163,10 +163,12 @@ function uploadFailure(error: unknown): ServiceFailure | null {
   const e = error as { http_code?: unknown; name?: unknown } | null | undefined;
   // The library gives its own time limit the number 499, which no server sent.
   if (typeof e?.http_code !== "number" || e.name === "TimeoutError") return thrownFailure(error);
-  // Cloudinary's own number for its rate limit (known, not looked up in its documents).
-  if (e.http_code === 420) return { ok: false, code: "limit_reached", status: 420 };
-  return httpFailure(e.http_code);
+  return cloudinaryFailure(e.http_code);
 }
+
+/** The shared rule, and 420: Cloudinary's own number for its rate limit (known, not looked up in its documents). */
+export const cloudinaryFailure = (status: number): ServiceFailure | null =>
+  status === 420 ? { ok: false, code: "limit_reached", status } : httpFailure(status);
 
 /**
  * Records a run of the daily cron. Awaited, unlike a service's result: no
@@ -181,8 +183,17 @@ export async function recordCronRun(run: { startedAt: Date; counts: CronCounts; 
   await save("daily-cron", stages);
 }
 
+/**
+ * Stores a quota figure and when it was read. Neither a success nor a failure
+ * of the service: the state speaks of real use only. Awaited, because the Admin
+ * who asked waits for the answer anyway.
+ */
+export async function recordQuota(service: OutsideService, quota: NonNullable<IServiceHealth["quota"]>, at: Date): Promise<void> {
+  await save(service, [newest("quotaCheckedAt", at, { quota })]);
+}
+
 type SetStage = { $set: Record<string, unknown> };
-type TimeField = "lastSuccessAt" | "lastFailureAt" | "lastRunAt";
+type TimeField = "lastSuccessAt" | "lastFailureAt" | "lastRunAt" | "quotaCheckedAt";
 
 /**
  * Sets a time and the fields that belong to it, only when it is newer than the

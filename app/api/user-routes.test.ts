@@ -86,6 +86,7 @@ const CLASSES: Record<string, Class> = {
   "admin/bills/[billId]": "admin",
   "admin/overview": "admin",
   "admin/service-health": "admin",
+  "admin/service-health/quota": "admin",
   "admin/users": "admin",
   "admin/users/[userId]": "admin",
 

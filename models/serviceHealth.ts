@@ -42,7 +42,9 @@ export interface IServiceHealth {
   lastFailureCode?: FailureCode;
   /** The HTTP status of that failure, when the provider answered with one. */
   lastFailureStatus?: number;
+  /** What the numbers count depends on the unit: see Quota in lib/serviceQuota.ts. */
   quota?: { used?: number; limit?: number; remaining?: number; unit?: string };
+  /** When that figure was read; a check that fails leaves both as they were. */
   quotaCheckedAt?: Date;
   /** When the last run began. */
   lastRunAt?: Date;
