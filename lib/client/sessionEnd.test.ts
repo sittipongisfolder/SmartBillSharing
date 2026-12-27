@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   announceServerEnd,
+  announceSignOut,
   isSignOutMessage,
   nextSessionEndCause,
   sessionEndRedirect,
@@ -45,12 +46,13 @@ describe("isSignOutMessage", () => {
 describe("nextSessionEndCause", () => {
   const signOut = JSON.stringify({ event: "session", data: { trigger: "signout" }, timestamp: 1 });
 
-  // The keys and values announceServerEnd() writes, caught from a stand-in storage.
-  const serverEndWrite = (): [string, string] => {
+  // The key and value an announcement writes, caught from a stand-in storage.
+  const writeOf = (announce: typeof announceServerEnd): [string, string] => {
     let write: [string, string] = ["", ""];
-    announceServerEnd({ setItem: (key, value) => void (write = [key, value]) });
+    announce({ setItem: (key, value) => void (write = [key, value]) });
     return write;
   };
+  const serverEndWrite = () => writeOf(announceServerEnd);
 
   // Plays storage events through nextSessionEndCause, then asks where the window goes.
   const redirectAfter = (events: [string, string][]) => {
@@ -65,6 +67,15 @@ describe("nextSessionEndCause", () => {
 
   it("drops the banner when the other window signed out on purpose", () => {
     expect(redirectAfter([["nextauth.message", signOut]])).toBe("/login?callbackUrl=%2Fhistory");
+  });
+
+  it("drops the banner when the session is seen gone before next-auth's message came (#73)", () => {
+    expect(redirectAfter([writeOf(announceSignOut)])).toBe("/login?callbackUrl=%2Fhistory");
+  });
+
+  it("keeps the banner when the server ended the session, whichever message came first", () => {
+    expect(redirectAfter([writeOf(announceSignOut), serverEndWrite()])).toContain("sessionExpired=1");
+    expect(redirectAfter([serverEndWrite(), writeOf(announceSignOut)])).toContain("sessionExpired=1");
   });
 
   it("keeps the banner when no other window said anything (expiry, suspension, another device)", () => {

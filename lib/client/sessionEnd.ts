@@ -5,7 +5,8 @@
 // banner (issue #60). The window that signed out goes to /login by itself.
 //
 // next-auth posts the same "signout" message to the other windows for every
-// signOut() call. A caller that signs out because the server already ended the
+// signOut() call, but only once the session is gone: a "sign out" button calls
+// announceSignOut() before it. A caller that signs out because the server already ended the
 // session (SecurityBlocks' keepThisSession) first calls announceServerEnd(), so
 // the other windows still show the banner.
 
@@ -14,6 +15,13 @@ const NEXTAUTH_MESSAGE_KEY = "nextauth.message";
 
 /** The localStorage key this app uses to say the next sign-out was the server's doing. */
 const SERVER_END_KEY = "smartbill.sessionEndedByServer";
+
+/**
+ * The localStorage key this app uses to say that the person pressed "sign out".
+ * next-auth's own message is posted only after the session is gone, so a window
+ * that asked for its session in between took it for an expiry (#73).
+ */
+const SIGN_OUT_KEY = "smartbill.signingOut";
 
 /** Why another window of this browser ended the session, as far as this window was told. */
 export type SessionEndCause = "server" | "onPurpose" | null;
@@ -39,19 +47,26 @@ export function nextSessionEndCause(
   newValue: string | null,
 ): SessionEndCause {
   if (key === SERVER_END_KEY && newValue) return "server";
-  if (isSignOutMessage(key, newValue)) return current === "server" ? "server" : "onPurpose";
+  if ((key === SIGN_OUT_KEY && newValue) || isSignOutMessage(key, newValue)) return current === "server" ? "server" : "onPurpose";
   return current;
 }
 
-/** Tells the other windows that the sign-out about to happen was forced by the server. */
-export function announceServerEnd(storage?: Pick<Storage, "setItem">): void {
+type Store = Pick<Storage, "setItem">;
+
+function announce(key: string, storage?: Store): void {
   try {
     // A new value each time: a storage event fires only when the value changes.
-    (storage ?? window.localStorage).setItem(SERVER_END_KEY, String(Date.now()));
+    (storage ?? window.localStorage).setItem(key, String(Date.now()));
   } catch {
-    // Storage blocked: the other windows show no banner, as for a sign-out.
+    // Storage blocked: next-auth's own message is blocked too, and the other windows learn nothing.
   }
 }
+
+/** Tells the other windows that the sign-out about to happen was forced by the server. */
+export const announceServerEnd = (storage?: Store): void => announce(SERVER_END_KEY, storage);
+
+/** Tells the other windows that the person is signing out: call it before next-auth's signOut(). */
+export const announceSignOut = (storage?: Store): void => announce(SIGN_OUT_KEY, storage);
 
 /** Where a window whose session is gone goes, or null to stay (already on /login). */
 export function sessionEndRedirect({

@@ -15,6 +15,7 @@ import {
 import type { ComponentType, ReactNode, SVGProps } from 'react';
 import { Avatar } from '@/components/ui/Bits';
 import { showsPhoneTabBar } from '@/lib/client/phoneNav';
+import { announceSignOut } from '@/lib/client/sessionEnd';
 import NotificationBell from './NotificationBell';
 
 /** Pages a visitor sees without signing in: they get no navigation. */
@@ -94,7 +95,10 @@ function UserMenu({ name, isAdmin }: { name: string; isAdmin: boolean }) {
         <MenuItem>
           <button
             type="button"
-            onClick={() => signOut({ callbackUrl: '/login' })}
+            onClick={() => {
+                announceSignOut();
+                void signOut({ callbackUrl: '/login' });
+              }}
             className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-owe data-[focus]:bg-owe-wash"
           >
             <ArrowRightStartOnRectangleIcon className="h-5 w-5" aria-hidden="true" />
