@@ -6,7 +6,7 @@
 import { after } from "next/server";
 import { connectMongoDB } from "@/lib/mongodb";
 import { isDuplicateKeyError } from "@/lib/validation";
-import ServiceHealth, { type CronCounts, type FailureCode, type IServiceHealth, type ServiceKey } from "@/models/serviceHealth";
+import ServiceHealth, { type CronCounts, type CronResult, type FailureCode, type IServiceHealth, type ServiceKey } from "@/models/serviceHealth";
 
 export type OutsideService = Exclude<ServiceKey, "daily-cron">;
 export type ServiceFailure = { ok: false; code: Exclude<FailureCode, "crashed">; status?: number };
@@ -64,6 +64,63 @@ export function thrownFailure(error: unknown): ServiceFailure {
 }
 
 export const NOT_CONFIGURED: ServiceFailure = { ok: false, code: "not_configured" };
+
+// ---------- What an Admin reads ----------
+
+/** The last three are the daily cron's only. */
+export type ServiceState = "ok" | "failing" | "never_called" | "not_configured" | "late" | "with_errors" | "unknown";
+
+/** One service in the answer of GET /api/admin/service-health; times are ISO text. */
+export type ServiceStatus = {
+  key: OutsideService;
+  state: ServiceState;
+  lastSuccessAt: string | null;
+  lastFailureAt: string | null;
+  failureCode: FailureCode | null;
+  failureStatus: number | null;
+  quota: IServiceHealth["quota"] | null;
+  quotaCheckedAt: string | null;
+};
+export type CronHealth = {
+  key: "daily-cron";
+  state: ServiceState;
+  /** Apart from the state: a cron whose secret is gone is not configured and, a day later, late too. */
+  late: boolean;
+  lastRunAt: string | null;
+  lastRunResult: CronResult | null;
+  lastRunCounts: CronCounts | null;
+};
+export type HealthAnswer = { services: ServiceStatus[]; cron: CronHealth };
+
+const CRON_LATE_MS = 26 * 60 * 60 * 1000;
+
+/** The cron runs once a day: 26 hours without a run is late. One that never ran has no time to be late from. */
+export function isCronLate(doc: IServiceHealth | null, now: Date): boolean {
+  return !!doc?.lastRunAt && now.getTime() - doc.lastRunAt.getTime() >= CRON_LATE_MS;
+}
+
+/**
+ * The state from the stored row, whether the key is set now, and the clock.
+ * The environment of now wins over the row: a missing key is "not_configured"
+ * whatever is stored. Once the key is there, a stored "not_configured" is no
+ * failure, but a success from before it proves nothing about the new key: the
+ * service counts as never called until the next call.
+ */
+export function deriveState(doc: IServiceHealth | null, configured: boolean, now: Date): ServiceState {
+  if (!configured) return "not_configured";
+  if (doc?._id === "daily-cron") {
+    if (!doc.lastRunAt) return "never_called";
+    if (isCronLate(doc, now)) return "late";
+    if (doc.lastRunResult === "crashed") return "failing";
+    return doc.lastRunResult === "ok" || doc.lastRunResult === "with_errors" ? doc.lastRunResult : "unknown";
+  }
+  const { lastSuccessAt, lastFailureAt, lastFailureCode } = doc ?? {};
+  // Both at the same time: the failure counts. The next success clears it.
+  if (lastFailureAt && (!lastSuccessAt || lastFailureAt >= lastSuccessAt)) {
+    return lastFailureCode === "not_configured" ? "never_called" : "failing";
+  }
+  return lastSuccessAt ? "ok" : "never_called";
+}
 
 // ---------- Writing it down ----------
 

@@ -8,10 +8,12 @@ vi.mock("next/server", async (original) => ({ ...(await original<object>()), aft
 import { clearTestMongo, startTestMongo, stopTestMongo } from "@/test/mongo";
 import { AfterContext } from "next/dist/server/after/after-context";
 import { later, leftForLater, runAfterAnswer, replaceAfter } from "@/test/afterAnswer";
-import ServiceHealth from "@/models/serviceHealth";
+import ServiceHealth, { type CronResult, type IServiceHealth } from "@/models/serviceHealth";
 import {
   classifyHttpFailure,
+  deriveState,
   httpFailure,
+  isCronLate,
   NOT_CONFIGURED,
   recordCronRun,
   recordServiceResult,
@@ -92,6 +94,60 @@ describe("thrownFailure", () => {
     ["no route", new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } }), "unreachable"],
     ["anything else", undefined, "unreachable"],
   ])("%s", (_name, error, code) => expect(thrownFailure(error)).toEqual({ ok: false, code }));
+});
+
+// Seam 1 of #36: what an Admin reads, from the row, the environment and the clock.
+describe("deriveState", () => {
+  const now = new Date("2026-12-06T12:00:00Z");
+  const early = new Date("2026-12-06T09:00:00Z");
+  const later = new Date("2026-12-06T10:00:00Z");
+  const row = (fields: Partial<IServiceHealth>): IServiceHealth => ({ _id: "slipok", ...fields });
+  const failed = (at: Date, code: IServiceHealth["lastFailureCode"] = "provider_error") => ({ lastFailureAt: at, lastFailureCode: code });
+
+  it.each<[string, IServiceHealth | null, boolean, string]>([
+    ["no row", null, true, "never_called"],
+    ["a row that holds no result", row({ quotaCheckedAt: early }), true, "never_called"],
+    ["a success", row({ lastSuccessAt: early }), true, "ok"],
+    ["a failure", row(failed(early)), true, "failing"],
+    ["success, then failure", row({ lastSuccessAt: early, ...failed(later) }), true, "failing"],
+    ["failure, then success", row({ lastSuccessAt: later, ...failed(early) }), true, "ok"],
+    ["both at the same time: warn, the next success clears it", row({ lastSuccessAt: early, ...failed(early) }), true, "failing"],
+    ["no key, no row", null, false, "not_configured"],
+    ["no key now, a success before", row({ lastSuccessAt: early }), false, "not_configured"],
+    ["no key now, a failure before", row(failed(early)), false, "not_configured"],
+    ["the key was added after the row said it was missing", row(failed(early, "not_configured")), true, "never_called"],
+    ["the same, with a success before that: nothing has worked since", row({ lastSuccessAt: early, ...failed(later, "not_configured") }), true, "never_called"],
+    ["the same, with a success since", row({ lastSuccessAt: later, ...failed(early, "not_configured") }), true, "ok"],
+  ])("%s", (_name, doc, configured, state) => expect(deriveState(doc, configured, now)).toBe(state));
+
+  const HOUR = 60 * 60 * 1000;
+  const ran = (hoursAgo: number, lastRunResult: CronResult = "ok"): IServiceHealth => ({
+    _id: "daily-cron",
+    lastRunAt: new Date(now.getTime() - hoursAgo * HOUR),
+    lastRunResult,
+  });
+  it.each<[string, IServiceHealth | null, boolean, string, boolean]>([
+    ["never run", null, true, "never_called", false],
+    ["ran just now", ran(0), true, "ok", false],
+    ["25 h ago", ran(25), true, "ok", false],
+    ["a millisecond under 26 h", ran(26 - 1 / HOUR), true, "ok", false],
+    ["26 h ago", ran(26), true, "late", true],
+    ["27 h ago", ran(27), true, "late", true],
+    ["crashed", ran(1, "crashed"), true, "failing", false],
+    ["crashed, and nothing for 27 h since", ran(27, "crashed"), true, "late", true],
+    ["with errors: it ran to its end", ran(1, "with_errors"), true, "with_errors", false],
+    ["with errors, and nothing for 27 h since", ran(27, "with_errors"), true, "late", true],
+    ["a result this version does not know", ran(1, "paused" as CronResult), true, "unknown", false],
+    ["a run without a result", { ...ran(1), lastRunResult: undefined }, true, "unknown", false],
+    ["ok, after an older crash", { ...ran(1), ...failed(new Date(now.getTime() - 25 * HOUR), "crashed") }, true, "ok", false],
+    ["no secret, never run", null, false, "not_configured", false],
+    ["no secret, ran an hour ago", ran(1), false, "not_configured", false],
+    // Without its secret the cron is refused, so it soon is late too: that must still be said.
+    ["no secret, 27 h ago", ran(27), false, "not_configured", true],
+  ])("cron: %s", (_name, doc, configured, state, late) => {
+    expect(deriveState(doc, configured, now)).toBe(state);
+    expect(isCronLate(doc, now)).toBe(late);
+  });
 });
 
 describe("the recorder", () => {
