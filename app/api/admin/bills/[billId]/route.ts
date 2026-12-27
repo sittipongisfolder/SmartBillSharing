@@ -13,8 +13,11 @@ import { CHARGES_FIXED_ADMIN_TEXT } from "@/lib/billCharges";
 import { hasCharges } from "@/lib/chargeView";
 import { BILL_CHANGED_TEXT, saveIfUnchanged } from "@/lib/billSave";
 import { changeShare, computeBillStatus, isOwnerRow, isParticipantPaid, markPaidByHand, markUnpaidByHand, paidAndDue, reconcilePaid } from "@/lib/billStatus";
-import { sharesMatchTotal } from "@/lib/money";
+import { addSatang, fromSatang, sharesMatchTotal, subtractSatang, toSatang } from "@/lib/money";
 import { DELETED_OWES_TEXT, keepDeletedName, reopensForDeleted } from "@/lib/billParticipants";
+
+type PricedItem = { price?: number };
+const itemsSatang = (items: PricedItem[]) => addSatang(...items.map((item) => toSatang(Number(item.price) || 0)));
 
 type SplitType = "equal" | "percentage" | "personal";
 type BillStatus = "unpaid" | "pending" | "paid";
@@ -224,10 +227,9 @@ export async function PUT(
   }
 
   if (Array.isArray(payload.items)) {
-    const normalizedItems = payload.items.map(normalizeItem);
-    update.items = normalizedItems;
-    update.totalPrice = round2(normalizedItems.reduce((sum, item) => sum + item.price, 0));
-  } else if (typeof payload.totalPrice === "number" && Number.isFinite(payload.totalPrice)) {
+    update.items = payload.items.map(normalizeItem);
+  }
+  if (typeof payload.totalPrice === "number" && Number.isFinite(payload.totalPrice)) {
     update.totalPrice = round2(payload.totalPrice);
   } else if (typeof payload.total === "number" && Number.isFinite(payload.total)) {
     update.totalPrice = round2(payload.total);
@@ -238,6 +240,13 @@ export async function PUT(
   const billDoc = await Bill.findById(billId);
   if (!billDoc) {
     return NextResponse.json({ ok: false, error: "ไม่พบบิลนี้" }, { status: 404 });
+  }
+
+  // Items sent without a total keep what the bill's total has beyond its items
+  // (a typed service charge or discount): only the items' own change moves it.
+  if (update.items !== undefined && update.totalPrice === undefined) {
+    const change = subtractSatang(itemsSatang(update.items as PricedItem[]), itemsSatang(billDoc.items as unknown as PricedItem[]));
+    update.totalPrice = fromSatang(addSatang(toSatang(Number(billDoc.totalPrice) || 0), change));
   }
 
   // Participants: an admin corrects a name, an amount or a payment status of
