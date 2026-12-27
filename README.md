@@ -47,9 +47,9 @@ npm run dev                    # http://localhost:3000
 | Links in messages | `PUBLIC_APP_URL` (the app's public address) |
 | Invite links | `INVITE_TOKEN_SECRET` (falls back to `NEXTAUTH_SECRET`) |
 | Daily cron | `CRON_SECRET` (Vercel runs `/api/cron/daily-unpaid-summary` every day at 09:00 UTC) |
-| Password-reset email | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` |
+| Confirmation and password-reset email | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` |
 
-Without SMTP, the password-reset link is printed in the server log instead of being emailed (in development only).
+Without SMTP, the confirmation and password-reset links are printed in the server log instead of being emailed (in development only). In production, registration is refused until SMTP is set: an account is created only from the emailed link (`docs/adr/0003-an-account-exists-only-after-its-email-is-verified.md`).
 
 To make an account an admin, set its `role` to `"admin"` in the `users` collection; after that, admins can promote others from `/admin/users`.
 

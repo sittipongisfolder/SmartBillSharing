@@ -9,6 +9,7 @@ import mongoose, { Schema, Document, Model } from "mongoose";
 export const AUDIT_ACTIONS = [
   // accounts
   "USER_REGISTERED",
+  "EMAIL_VERIFIED",
   "LOGIN",
   "LOGIN_FAILED",
   "LOGIN_BLOCKED",

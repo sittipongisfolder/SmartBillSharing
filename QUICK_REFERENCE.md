@@ -83,7 +83,7 @@
 | Numbers wrong | Refresh (F5) |
 | Image upload fails | Check Network tab for 413 error |
 | Database error | Restart: `npm run dev` |
-| Email not sending (dev) | Check terminal for reset link |
+| Email not sending (dev) | Check terminal for the confirmation or reset link |
 
 ---
 
