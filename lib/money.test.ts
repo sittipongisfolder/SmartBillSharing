@@ -17,7 +17,7 @@ import {
   proRataSatang,
   sharesMatchTotal,
   splitByItems,
-  splitEqually,
+  editedEqualShares, splitEqually,
   splitWithinCaps,
   subtractSatang,
   toSatang,
@@ -333,5 +333,26 @@ describe("moneyInSatang", () => {
   it("keeps the sign and refuses anything that is not money to the satang", () => {
     expect([331.12, -33.34, 0, 999_999.99].map(moneyInSatang)).toEqual([33112, -3334, 0, 99_999_999]);
     for (const bad of [1.005, "10", null, undefined, NaN, Infinity]) expect(moneyInSatang(bad), String(bad)).toBeNaN();
+  });
+});
+
+describe("the shares of an equal bill that is edited", () => {
+  const people = [{ userId: "a", amount: 33.33 }, { userId: "b", amount: 33.33 }, { userId: "c", amount: 33.35 }];
+  const stored = { total: 100.01, people };
+
+  it("keeps the stored ones for the same total and the same people", () => {
+    expect(editedEqualShares(100.01, ["a", "b", "c"], stored)).toEqual([33.33, 33.33, 33.35]);
+  });
+
+  it.each<[string, number, string[], typeof stored | null]>([
+    ["another total", 100.02, ["a", "b", "c"], stored],
+    ["another order", 100.01, ["b", "a", "c"], stored],
+    ["someone else", 100.01, ["a", "b", "d"], stored],
+    ["one fewer", 100.01, ["a", "b"], stored],
+    ["one more", 100.01, ["a", "b", "c", "d"], stored],
+    ["stored shares that do not add up", 100.01, ["a", "b", "c"], { total: 100.01, people: [{ userId: "a", amount: 50 }, ...people.slice(1)] }],
+    ["a bill that was split another way", 100.01, ["a", "b", "c"], null],
+  ])("splits anew for %s", (_name, total, ids, from) => {
+    expect(editedEqualShares(total, ids, from)).toEqual(splitEqually(total, ids.length));
   });
 });

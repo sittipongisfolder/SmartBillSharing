@@ -74,6 +74,20 @@ export async function keepDeletedName(stored: Array<{ userId?: unknown; name?: u
   return new Set(gone.map((u) => String(u._id)));
 }
 
+/** Why a settled share cannot be opened again: a deleted account can neither pay nor be paid. */
+export const DELETED_OWES_TEXT = "ทำไม่ได้ เพราะจะมียอดค้างของบัญชีที่ถูกลบไปแล้ว ซึ่งไม่มีใครจ่ายหรือรับได้";
+
+/**
+ * Whether an edit leaves money that nobody can settle: a person who owed
+ * nothing (`dueBefore`) owes something now, and they or the bill's owner are
+ * deleted. An account is deleted only once nothing is open
+ * (lib/eraseAccount.ts), and it has to stay so.
+ */
+export async function reopensForDeleted(rows: Array<{ userId?: unknown; dueBefore: number; due: number }>, billOwner: unknown): Promise<boolean> {
+  const reopened = rows.filter((p) => p.dueBefore === 0 && p.due > 0);
+  return reopened.length > 0 && anyDeleted([...reopened.map((p) => idOf(p.userId)), idOf(billOwner)]);
+}
+
 /** Whether one of these accounts was deleted. */
 export async function anyDeleted(ids: string[]): Promise<boolean> {
   return Boolean(await User.exists({ _id: { $in: ids.filter(isObjectIdString) }, deletedAt: { $ne: null } }));

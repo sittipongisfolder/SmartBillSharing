@@ -41,7 +41,7 @@ function isThaiPhone10Digits(v: string): boolean {
   return /^0\d{9}$/.test(v);
 }
 
-// The mail is sent after the answer, within this limit. A mail server that is
+// The mail is sent beside the answer, within this limit. A mail server that is
 // slow at every step can still pass it (the waits are in lib/mailer.ts).
 export const maxDuration = 60;
 

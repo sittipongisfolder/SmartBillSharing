@@ -28,6 +28,26 @@ export function splitEqually(total: number, count: number): number[] {
 }
 
 /**
+ * The shares of an equal bill that is edited. The same total for the same
+ * people in the same order keeps the stored shares, when they add up: an edit of
+ * the title or the note moves no satang, also where an older split put the odd
+ * one on another person. Anything else is split anew.
+ */
+export function editedEqualShares(
+  total: number,
+  userIds: string[],
+  stored: { total: number; people: Array<{ userId: string; amount: number }> } | null,
+): number[] {
+  const kept =
+    stored !== null &&
+    toSatang(stored.total) === toSatang(total) &&
+    stored.people.length === userIds.length &&
+    stored.people.every((p, index) => p.userId === userIds[index]) &&
+    sharesMatchTotal(stored.people.map((p) => p.amount), total);
+  return kept ? stored.people.map((p) => p.amount) : splitEqually(total, userIds.length);
+}
+
+/**
  * Money from a request: a number with at most two decimals, keeping its sign
  * so a check can refuse a negative. NaN when it is not a number at all.
  */

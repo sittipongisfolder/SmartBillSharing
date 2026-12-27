@@ -3,7 +3,8 @@ import { requireUser, isSessionUser } from '@/lib/adminAuth';
 import Bill from '@/models/bill';
 import { connectMongoDB } from '@/lib/mongodb';
 import { idOf } from '@/lib/billAccess';
-import { computeBillStatus, isOwnerRow, isParticipantPaid, markPaidByHand, markUnpaidByHand, paidAmountOf, type BillStatus } from '@/lib/billStatus';
+import { DELETED_OWES_TEXT, reopensForDeleted } from '@/lib/billParticipants';
+import { computeBillStatus, isOwnerRow, isParticipantPaid, markPaidByHand, markUnpaidByHand, paidAmountOf, paidAndDue, type BillStatus } from '@/lib/billStatus';
 import { BILL_CHANGED_TEXT, saveIfUnchanged } from '@/lib/billSave';
 import { isObjectIdString } from '@/lib/validation';
 import { notifyBillStatusChanged, notifyBillClosed } from '@/lib/notify';
@@ -93,6 +94,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const isTargetOwner = isOwnerRow(target, ownerId);
     const wasPaid = isParticipantPaid(target.paymentStatus);
     const wasCounted = paidAmountOf(target);
+    const dueBefore = paidAndDue(target, isTargetOwner).due;
 
     const prevBillStatus = (billDoc.billStatus as BillStatus) ?? 'unpaid';
 
@@ -101,6 +103,10 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     if (requested === 'unpaid') markUnpaidByHand(target, isTargetOwner);
     else markPaidByHand(target, isTargetOwner);
     const isPaidNow = isParticipantPaid(target.paymentStatus);
+    const due = paidAndDue(target, isTargetOwner).due;
+    if (await reopensForDeleted([{ userId: target.userId, dueBefore, due }], ownerId)) {
+      return NextResponse.json({ error: DELETED_OWES_TEXT }, { status: 409 });
+    }
 
     billDoc.billStatus = computeBillStatus(participants, ownerId);
     billDoc.markModified('participants');

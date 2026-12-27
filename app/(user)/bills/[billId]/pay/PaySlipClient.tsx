@@ -261,7 +261,7 @@ export default function PaySlipClient({
     };
   }, [owner?.promptPayPhone, phone, total, qrShouldCarry]);
 
-  const step = payStep({ isGuest: isGuestMode, paid, isDraft, notOnBill, share: myShare });
+  const step = payStep({ paid, isDraft, notOnBill, share: myShare });
   const canSubmit = useMemo(() => Boolean(file) && !checking && !paid && !isDraft, [file, checking, paid, isDraft]);
 
   async function saveQr() {

@@ -12,9 +12,9 @@ import { isObjectIdString } from "@/lib/validation";
 import { CHARGES_FIXED_ADMIN_TEXT } from "@/lib/billCharges";
 import { hasCharges } from "@/lib/chargeView";
 import { BILL_CHANGED_TEXT, saveIfUnchanged } from "@/lib/billSave";
-import { changeShare, computeBillStatus, isOwnerRow, isParticipantPaid, markPaidByHand, markUnpaidByHand, reconcilePaid } from "@/lib/billStatus";
+import { changeShare, computeBillStatus, isOwnerRow, isParticipantPaid, markPaidByHand, markUnpaidByHand, paidAndDue, reconcilePaid } from "@/lib/billStatus";
 import { sharesMatchTotal } from "@/lib/money";
-import { keepDeletedName } from "@/lib/billParticipants";
+import { DELETED_OWES_TEXT, keepDeletedName, reopensForDeleted } from "@/lib/billParticipants";
 
 type SplitType = "equal" | "percentage" | "personal";
 type BillStatus = "unpaid" | "pending" | "paid";
@@ -256,6 +256,7 @@ export async function PUT(
   }>;
 
   let moneyChanged = false;
+  const dues: Array<{ userId?: unknown; dueBefore: number; due: number }> = [];
   if (Array.isArray(payload.participants)) {
     const keepsName = await keepDeletedName(stored);
     for (const raw of payload.participants) {
@@ -268,6 +269,7 @@ export async function PUT(
       }
       const owners = isOwnerRow(row, billDoc.createdBy);
       const wasPaid = isParticipantPaid(row.paymentStatus);
+      const dueBefore = paidAndDue(row, owners).due;
       if (typeof raw.amount === "number" && Number.isFinite(raw.amount) && raw.amount >= 0) {
         if (round2(raw.amount) !== round2(row.amount)) {
           moneyChanged = true;
@@ -282,6 +284,7 @@ export async function PUT(
       } else if (raw.paymentStatus === "unpaid" && wasPaid) {
         markUnpaidByHand(row, owners);
       }
+      dues.push({ userId: row.userId, dueBefore, due: paidAndDue(row, owners).due });
     }
     billDoc.markModified("participants");
   }
@@ -306,6 +309,10 @@ export async function PUT(
       },
       { status: 400 },
     );
+  }
+
+  if (await reopensForDeleted(dues, billDoc.createdBy)) {
+    return NextResponse.json({ ok: false, error: DELETED_OWES_TEXT }, { status: 409 });
   }
 
   // The status always follows the participants; a status typed into the form

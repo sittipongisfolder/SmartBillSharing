@@ -13,7 +13,7 @@ import { useUnsavedGuard } from '@/lib/client/useUnsavedGuard';
 import { paidAmountOf } from '@/lib/billStatus';
 import { hasCharges, type ShownChargeLine } from '@/lib/chargeView';
 import { fixedMoney, fixedMoneyNote } from '@/lib/fixedMoney';
-import { formatAmount, normalizeMoneyText, splitEqually, toSatang } from '@/lib/money';
+import { editedEqualShares, formatAmount, normalizeMoneyText, toSatang } from '@/lib/money';
 import { editedShareText, shareMoney } from '@/lib/shareMoney';
 
 type IdRef = string | { _id: string } | undefined;
@@ -193,9 +193,10 @@ export default function EditBillSheet({
 
   // An equal split is worked out the way the server does it, so the preview is what gets saved.
   const shownAmounts = useMemo(() => {
-    if (!isEqual) return people.map((p) => Number(p.amount) || 0);
-    return splitEqually(effectiveTotal, people.length);
-  }, [isEqual, people, effectiveTotal]);
+    if (!isEqual || !bill) return people.map((p) => Number(p.amount) || 0);
+    const stored = { total: Number(bill.totalPrice) || 0, people: bill.participants.map((p) => ({ userId: idOf(p.userId), amount: Number(p.amount) || 0 })) };
+    return editedEqualShares(effectiveTotal, people.map((p) => p.userId), stored);
+  }, [isEqual, bill, people, effectiveTotal]);
 
   const sharesSum = shownAmounts.reduce((s, v) => s + toSatang(v), 0) / 100;
   const difference = Math.round((effectiveTotal - sharesSum) * 100) / 100;

@@ -5,7 +5,7 @@ import { NextRequest } from "next/server";
 
 // Ticket #45: the owner of an account from before proves its address, by a link
 // asked for in settings or by a password reset. Mocks: who is signed in,
-// nodemailer, and Next's after(). The routes, mongoose and the database are real.
+// nodemailer, and lib/afterResponse.ts. The routes, mongoose and the database are real.
 const { getServerSession, sendMail, afterTasks } = vi.hoisted(() => ({
   getServerSession: vi.fn(),
   sendMail: vi.fn(),
@@ -15,10 +15,10 @@ vi.mock("next-auth", () => ({ getServerSession }));
 vi.mock("@/lib/authOptions", () => ({ authOptions: {} }));
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail }) } }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
-vi.mock("next/server", async (original) => ({
-  ...(await original<typeof import("next/server")>()),
-  after: (task: () => Promise<void>) => void afterTasks.push(task),
-}));
+vi.mock("@/lib/afterResponse", async (original) => {
+  const { runLogged } = await original<typeof import("@/lib/afterResponse")>();
+  return { afterResponse: (what: string, work: () => Promise<unknown>) => void afterTasks.push(() => runLogged(what, work)) };
+});
 
 import { ADMIN_NOT_A_USER } from "@/lib/adminAuth";
 import { messageFrom } from "@/lib/client/api";

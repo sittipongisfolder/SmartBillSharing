@@ -5,16 +5,16 @@ import { NextRequest } from "next/server";
 
 // Tickets #6 and #5: register stores the form and mails a link; it creates no
 // account, and answers the same for an address that has one.
-// Mocks: nodemailer (nothing leaves the machine) and Next's after(), whose tasks
+// Mocks: nodemailer (nothing leaves the machine) and lib/afterResponse.ts, whose tasks
 // wait in a list until the test runs them. The route, the mail templates,
 // mongoose and the database are real.
 const { sendMail, afterTasks } = vi.hoisted(() => ({ sendMail: vi.fn(), afterTasks: [] as Array<() => Promise<void>> }));
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail }) } }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
-vi.mock("next/server", async (original) => ({
-  ...(await original<typeof import("next/server")>()),
-  after: (task: () => Promise<void>) => void afterTasks.push(task),
-}));
+vi.mock("@/lib/afterResponse", async (original) => {
+  const { runLogged } = await original<typeof import("@/lib/afterResponse")>();
+  return { afterResponse: (what: string, work: () => Promise<unknown>) => void afterTasks.push(() => runLogged(what, work)) };
+});
 
 import { tombstoneOf } from "@/lib/deletedUser";
 import { hashToken } from "@/lib/tokens";
