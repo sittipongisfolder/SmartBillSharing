@@ -59,6 +59,9 @@ function amount(value: unknown): number {
   return value;
 }
 
+/** A plausible figure below zero as 0; anything else as it is, for `amount` to judge. */
+const notBelowZero = (value: unknown) => (typeof value === "number" && value < 0 && value >= -MAX ? 0 : value);
+
 function count(value: unknown): number {
   if (!Number.isInteger(value)) throw new QuotaError("unreadable");
   return amount(value);
@@ -109,12 +112,13 @@ const READERS: Record<QuotaService, (signal: AbortSignal) => Promise<Quota>> = {
       | null
       | undefined;
     try {
-      const used = amount(body?.credits?.usage);
+      // Usage below zero is a real answer (production, 27 December 2026, #134): nothing of the limit is used.
+      const used = amount(notBelowZero(body?.credits?.usage));
       const limit = body?.credits?.limit;
       // A plan without a limit has none in its answer.
       return limit === undefined || limit === null ? { used, unit: "credits" } : { used, limit: amount(limit), unit: "credits" };
     } catch (error) {
-      // Production's answer could not be read on 27 December 2026 (#134): this shows which field is not as documented.
+      // This shows which field is not as documented.
       console.warn("[quota] cloudinary answer unreadable", JSON.stringify(shapeOf({ credits: body?.credits, answer: body })));
       throw error;
     }
