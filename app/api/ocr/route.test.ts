@@ -692,6 +692,24 @@ describe("POST /api/ocr when the read adds up to the receipt's total", () => {
     expect(read.items.map((it) => it.line_total)).toEqual([160, 120, 65]);
   });
 
+  it("takes a cancelled row off once, also when the model did so already", async () => {
+    answers[OCR_MODEL] = { afterMs: 5_000, content: REAL_SHAPE.replace(row("4", "Water", "120.00"), "") };
+    answers[TEXT_MODEL] = { afterMs: 5_000, content: JSON.stringify({ title: "Baan", total: 756, items: [["Vegetable Fried Rice", 1, 160], ["Omelette", 2, 300], ["ทับทิมกรอบ", 1, 65]] }) };
+    const read = (await scan()).body.parsed as unknown as Full;
+    expect(read.items.map((it) => [it.name, it.qty])).toEqual([["Vegetable Fried Rice", 1], ["Omelette", 2], ["ทับทิมกรอบ", 1]]);
+    // 645 - 525: the water.
+    expect(read).toMatchObject({ total: 756, items_total: 645 });
+  });
+
+  it.each([
+    ["a cancelled row whose dish was lost", REAL_SHAPE.replace(row("2", "ทับทิมกรอบ", "130.00"), "")],
+    ["a VAT alone, which the prices may hold", `<table>${row("2", "Rice", "400.00")}</table>\nSub Total 953.27\nVAT 7% 66.73\nTotal 1020.00`],
+  ])("does not say how much food is missing for %s", async (_what, content) => {
+    answers[OCR_MODEL] = { afterMs: 5_000, content };
+    answers[TEXT_MODEL] = { status: 500 };
+    expect((await scan()).body.parsed).toMatchObject({ items_total: null, charges: [] });
+  });
+
   it.each([
     ["an unnumbered charge among numbered dishes", "Baan Test\n1  Rice  100.00\n2  Soup  80.00\nCorkage  40.00\nTotal 220.00"],
     ["บริการ by itself is a charge, not a dish", "Baan Test\n2  Rice  100.00\n1  Soup  80.00\nบริการ  18.00\nTotal 180.00"],

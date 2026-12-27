@@ -100,8 +100,10 @@ export async function readReceipt(rawText: string, markup: string, askModel: () 
   if (items.length === 0) return null;
 
   // The lines under the dishes add up among themselves: only a dish was lost or misread.
-  const under = proveSummary(items, table.voids, underModel);
-  if (under) return { ...answer(model.title, under, looksRight ? "model" : "pattern", under.itemsTotal), proven: false };
+  // The model may have taken a cancelled row off already, so then the table's own rows are used.
+  const useOwn = table.voids.length > 0;
+  const under = proveSummary(useOwn ? ownItems : items, table.voids, underModel);
+  if (under) return { ...answer(model.title, under, looksRight && !useOwn ? "model" : "pattern", under.itemsTotal), proven: false };
 
   // The model's total goes with the model's rows; without them it counts only when no
   // total line was read here and the receipt does print that amount.

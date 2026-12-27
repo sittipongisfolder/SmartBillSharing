@@ -66,13 +66,17 @@ export function withCharges(read: OcrRead, ticked: boolean[]): OcrRead {
 /** What the bill's total follows: the receipt's printed total, or the ticked rows and the charges. */
 export type TotalSource = "receipt" | "items";
 
+/** Whether the person took a dish off that was read as one. */
+export function tookDishOff(rows: ReviewRow[]): boolean {
+  return rows.some((r) => !r.checked && tickedByDefault(r.row.name));
+}
+
 /**
  * The printed total, until the person takes a charge off, or a dish that was read as one:
  * then the bill is no longer the whole receipt.
  */
 export function totalSource(rows: ReviewRow[], read: OcrRead, tookChargeOff = false): TotalSource {
-  const tookOneOff = rows.some((r) => !r.checked && tickedByDefault(r.row.name));
-  return read.printedTotal === null || tookOneOff || tookChargeOff ? "items" : "receipt";
+  return read.printedTotal === null || tookDishOff(rows) || tookChargeOff ? "items" : "receipt";
 }
 
 export type ReviewBill = {

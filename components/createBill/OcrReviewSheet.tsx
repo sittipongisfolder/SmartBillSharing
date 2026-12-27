@@ -13,7 +13,7 @@ import { Sheet } from "@/components/ui/Sheet";
 import { formatAmount, parseMoney } from "@/lib/money";
 import { lineTotal, quantity } from "@/lib/createBill";
 import type { AcceptedRead } from "@/lib/createBill/ocrAccept";
-import { chargeLabel, reviewBill, reviewRows, tickedRows, totalSource, withCharges, withUnreadDish, type OcrRead, type ReviewRow, type TotalSource } from "@/lib/createBill/ocrReview";
+import { chargeLabel, reviewBill, reviewRows, tickedRows, tookDishOff, totalSource, withCharges, withUnreadDish, type OcrRead, type ReviewRow, type TotalSource } from "@/lib/createBill/ocrReview";
 import type { ChargeRow } from "@/lib/createBill/types";
 import { MoneyField, QtyStepper, Segmented } from "./kit";
 
@@ -47,6 +47,7 @@ export function OcrReviewSheet({
   const [rows, setRows] = useState<ReviewRow[]>(() => reviewRows(whole.items, newId));
   const [charged, setCharged] = useState<boolean[]>(() => whole.charges.map(() => true));
   const read = useMemo(() => withCharges(whole, charged), [whole, charged]);
+  const billRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(false);
   // The zoom sits inside the sheet's dialog: the Escape or the tap that closes the zoom reaches
   // the dialog too, and would drop the read with it. A ref (not the state) because the state is
@@ -207,7 +208,7 @@ export function OcrReviewSheet({
             </section>
           ) : null}
 
-          <div className="panel mt-3 space-y-1.5 bg-table p-3 text-sm" data-testid="ocr-bill">
+          <div className="panel mt-3 space-y-1.5 bg-table p-3 text-sm" data-testid="ocr-bill" ref={billRef} tabIndex={-1} role="group" aria-label="ยอดรวมบิลจากใบเสร็จ">
             <p className="flex justify-between text-ink-soft">
               รวมรายการที่เลือก <span className="amount font-semibold text-ink">{formatAmount(bill.itemsTotal)}</span>
             </p>
@@ -222,7 +223,7 @@ export function OcrReviewSheet({
             </p>
             {read.printedTotal === null ? (
               <p className="text-ink-soft">อ่านยอดรวมบนใบเสร็จไม่ได้ กรุณาเทียบกับใบเสร็จก่อนใช้</p>
-            ) : bill.missing === 0 ? (
+            ) : bill.missing === 0 && bill.total === read.printedTotal ? (
               <p className="font-medium text-paid">✓ ตรงกับยอดบนใบเสร็จ</p>
             ) : null}
           </div>
@@ -234,8 +235,12 @@ export function OcrReviewSheet({
                   : `ใบเสร็จ ${formatAmount(read.printedTotal)} ฿ ${bill.missing > 0 ? "มากกว่า" : "น้อยกว่า"}ยอดที่คิดจากรายการ ${formatAmount(bill.missing > 0 ? bill.missing : -bill.missing)} ฿`}{" "}
                 กรุณาตรวจว่ามีรายการขาดหรืออ่านผิดไหม
               </p>
-              {bill.missingFood !== null && bill.missingFood > 0 ? (
-                <button type="button" className="btn btn-quiet mt-2 min-h-11 w-full" onClick={() => setRows((prev) => withUnreadDish(prev, bill.missingFood ?? 0, newId))}>
+              {bill.missingFood !== null && bill.missingFood > 0 && !tookDishOff(rows) ? (
+                <button type="button" className="btn btn-quiet mt-2 min-h-11 w-full" onClick={() => {
+                    setRows((prev) => withUnreadDish(prev, bill.missingFood ?? 0, newId));
+                    // This button goes away: the sums it changed are read out next.
+                    billRef.current?.focus();
+                  }}>
                   เพิ่มรายการที่ขาด {formatAmount(bill.missingFood)} ฿
                 </button>
               ) : null}

@@ -133,13 +133,18 @@ export type ProvenSummary = ProvenRead & { itemsTotal: number };
  * lost a dish: the charges can be used, and what the dishes lack is known.
  */
 export function proveSummary(items: ReceiptItem[], voids: VoidRow[], summary: string): ProvenSummary | null {
+  if (items.length === 0) return null;
   for (const { itemsTotal } of summaryReadings(summary)) {
     if (itemsTotal === null || !(itemsTotal > 0)) continue;
     const asOne: ReceiptItem = { name: "food", qty: 1, unit_price: itemsTotal, line_total: itemsTotal };
     const proven = proveRead([asOne], [], summary);
     if (!proven) continue;
     const left = withoutCancelled(items, voids);
-    const food = left.discounts.length > 0 ? items : left.items;
+    // A cancelled row without its dish is part of what was lost: how much is missing is not known.
+    if (left.discounts.length > 0) return null;
+    // With a VAT alone, the food total may be printed before a VAT the prices hold: the two cannot be told apart.
+    if (proven.charges.length > 0 && proven.charges.every((charge) => charge.kind === "vat")) return null;
+    const food = left.items;
     if (addSatang(...food.map((item) => toSatang(item.line_total))) >= toSatang(itemsTotal)) continue;
     return { items: food, charges: proven.charges, total: proven.total, itemsTotal };
   }
