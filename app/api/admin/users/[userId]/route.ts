@@ -11,7 +11,7 @@ import { isObjectIdString } from "@/lib/validation";
 import { buildPasswordResetUrl, createPasswordResetToken } from "@/lib/passwordReset";
 import { isEmailConfigured, sendPasswordResetEmail } from "@/lib/mailer";
 import { auditMetaForDisplay } from "@/lib/auditMeta";
-import { AdminGuardBusyError, withAdminGuard } from "@/lib/adminGuard";
+import { actorRefused, lastAdminRefused, withGuardedAccount } from "@/lib/adminAccountGuard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -172,45 +172,11 @@ export async function PATCH(req: Request, ctx: RouteContext) {
   const actor = { kind: "user" as const, id: admin.id, email: admin.email };
   const target = { targetType: "user" as const, targetId: userId };
 
-  const otherAdmins = async () =>
-    User.countDocuments({ role: "admin", disabledAt: null, _id: { $ne: new mongoose.Types.ObjectId(userId) } });
-
-  // Both actions that can remove an active admin run under one lock, and read
-  // the account again inside it: the count and the write cannot interleave with
-  // another admin's request. (Nothing else removes an admin: no account delete.)
-  // requireAdmin() decided before the wait for the lock, so the acting admin is
-  // read again inside it, after the last-admin check (that refusal comes first).
-  const actorRefused = async (): Promise<NextResponse | null> => {
-    const actingAdmin = await User.findById(admin.id).select("role disabledAt").lean<UserRow | null>();
-    if (!actingAdmin || actingAdmin.role !== "admin" || actingAdmin.disabledAt) {
-      return NextResponse.json({ ok: false, error: "สำหรับผู้ดูแลระบบเท่านั้น" }, { status: 403 });
-    }
-    return null;
-  };
-
-  const guarded = async (run: (user: UserRow) => Promise<NextResponse>) => {
-    try {
-      return await withAdminGuard(async () => {
-        const fresh = await User.findById(userId).select("name email role disabledAt").lean<UserRow | null>();
-        if (!fresh) return NextResponse.json({ ok: false, error: "ไม่พบผู้ใช้นี้" }, { status: 404 });
-        return run(fresh);
-      });
-    } catch (error) {
-      if (error instanceof AdminGuardBusyError) {
-        return NextResponse.json({ ok: false, error: "ระบบกำลังประมวลผลคำสั่งอื่นอยู่ กรุณาลองอีกครั้ง" }, { status: 503 });
-      }
-      throw error;
-    }
-  };
-
   if (action === "set-role") {
     const role = body.role === "admin" ? "admin" : "user";
     if (isSelf) return NextResponse.json({ ok: false, error: "เปลี่ยนสิทธิ์ของตัวเองไม่ได้" }, { status: 409 });
-    return guarded(async (fresh) => {
-      if (role === "user" && fresh.role === "admin" && (await otherAdmins()) === 0) {
-        return NextResponse.json({ ok: false, error: "ต้องมีผู้ดูแลระบบที่ใช้งานได้อย่างน้อย 1 คน" }, { status: 409 });
-      }
-      const refused = await actorRefused();
+    return withGuardedAccount(userId, async (fresh) => {
+      const refused = (role === "user" ? await lastAdminRefused(userId, fresh) : null) ?? (await actorRefused(admin.id));
       if (refused) return refused;
       if ((fresh.role === "admin" ? "admin" : "user") === role) return NextResponse.json({ ok: true });
       // An Admin is a separate account (ADR 0001): an account that already
@@ -229,11 +195,8 @@ export async function PATCH(req: Request, ctx: RouteContext) {
 
   if (action === "suspend") {
     if (isSelf) return NextResponse.json({ ok: false, error: "ระงับบัญชีของตัวเองไม่ได้" }, { status: 409 });
-    return guarded(async (fresh) => {
-      if (fresh.role === "admin" && (await otherAdmins()) === 0) {
-        return NextResponse.json({ ok: false, error: "ต้องมีผู้ดูแลระบบที่ใช้งานได้อย่างน้อย 1 คน" }, { status: 409 });
-      }
-      const refused = await actorRefused();
+    return withGuardedAccount(userId, async (fresh) => {
+      const refused = (await lastAdminRefused(userId, fresh)) ?? (await actorRefused(admin.id));
       if (refused) return refused;
       if (fresh.disabledAt) return NextResponse.json({ ok: true });
       // The session check reads disabledAt on every request, so this signs the

@@ -7,16 +7,12 @@ import { isAdminUser, requireAdmin } from "@/lib/adminAuth";
 import { recordAudit } from "@/lib/audit";
 import { AUDIT_GROUPS, auditActionLabel } from "@/lib/auditLabels";
 import { escapeRegex } from "@/lib/validation";
-import { bangkokDayRange, csvCell, toInt } from "@/lib/adminQuery";
+import { AUDIT_EXPORT_LIMIT, bangkokDayRange, csvCell, toInt } from "@/lib/adminQuery";
 
 const OBJECT_ID = /^[0-9a-fA-F]{24}$/;
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-/** The most rows a CSV export holds. */
-const EXPORT_LIMIT = 5000;
-
 
 /**
  * The audit trail, newest first. Filters: action or group, the person
@@ -75,7 +71,7 @@ export async function GET(req: Request) {
   if (range) match.createdAt = range;
 
   if (format === "csv") {
-    const rows = await AuditLog.find(match).sort({ createdAt: -1 }).limit(EXPORT_LIMIT).lean();
+    const rows = await AuditLog.find(match).sort({ createdAt: -1 }).limit(AUDIT_EXPORT_LIMIT).lean();
     await recordAudit({
       actor: { kind: "user", id: admin.id, email: admin.email },
       action: "ADMIN_AUDIT_EXPORTED",

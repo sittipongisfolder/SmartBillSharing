@@ -89,6 +89,7 @@ const CLASSES: Record<string, Class> = {
   "admin/service-health/quota": "admin",
   "admin/users": "admin",
   "admin/users/[userId]": "admin",
+  "admin/users/[userId]/export": "admin",
 
   "account/change-password": "auth-security",
   "account/sessions": "auth-security",

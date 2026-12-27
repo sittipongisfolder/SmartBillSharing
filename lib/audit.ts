@@ -23,7 +23,8 @@ async function requestOrigin(): Promise<{ ip: string | null; userAgent: string |
 
 /**
  * Adds one row to the audit trail. Best effort: a failure is logged and never
- * stops the action it records.
+ * stops the action it records. The answer says whether the row was written, for
+ * the caller that must not go on without it.
  */
 export async function recordAudit(input: {
   actor: AuditActor;
@@ -31,7 +32,7 @@ export async function recordAudit(input: {
   targetType: AuditTargetType;
   targetId?: string | null;
   meta?: Record<string, unknown>;
-}): Promise<void> {
+}): Promise<boolean> {
   try {
     await connectMongoDB();
     const { ip, userAgent } = await requestOrigin();
@@ -47,8 +48,10 @@ export async function recordAudit(input: {
       ip,
       userAgent,
     });
+    return true;
   } catch (error) {
     console.error("Audit trail write failed:", input.action, error);
+    return false;
   }
 }
 
