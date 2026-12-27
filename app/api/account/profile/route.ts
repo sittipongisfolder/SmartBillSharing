@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/authOptions';
+import { requireUser, isSessionUser } from '@/lib/adminAuth';
 import { connectMongoDB } from '@/lib/mongodb';
 import User from '@/models/user';
+import { isKnownBank, normalizeBankName } from '@/lib/banks';
+import { recordAudit, userActor } from '@/lib/audit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -14,24 +15,19 @@ type PatchBody = {
   promptPayPhone?: string;
 };
 
-const BANKS = [
-  'กสิกรไทย', 'กรุงไทย', 'กรุงเทพ', 'ไทยพาณิชย์', 'กรุงศรีอยุธยา',
-  'ทหารไทยธนชาต (ttb)', 'ออมสิน', 'ธ.ก.ส.', 'ยูโอบี (UOB)',
-  'ซีไอเอ็มบี ไทย (CIMB Thai)', 'เกียรตินาคินภัทร (KKP)',
-  'แลนด์ แอนด์ เฮ้าส์ (LH Bank)', 'ไอซีบีซี (ICBC Thai)', 'สแตนดาร์ดชาร์เตอร์ด (ไทย)',
-];
 
 export async function GET() {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user?.email) {
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    if (!sessionUser.email) {
       return NextResponse.json({ ok: false, message: 'Unauthorized' }, { status: 401 });
     }
 
     await connectMongoDB();
 
-    const user = await User.findOne({ email: session.user.email }).select(
-      'name email bank bankAccountNumber promptPayPhone role'
+    const user = await User.findOne({ email: sessionUser.email }).select(
+      'name email bank bankAccountNumber promptPayPhone role emailVerifiedAt'
     );
 
     if (!user) {
@@ -48,6 +44,7 @@ export async function GET() {
           bankAccountNumber: user.bankAccountNumber,
           promptPayPhone: user.promptPayPhone,
           role: user.role,
+          emailVerified: Boolean(user.emailVerifiedAt),
         },
       },
       { status: 200 }
@@ -60,21 +57,23 @@ export async function GET() {
 
 export async function PATCH(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user?.email) {
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    if (!sessionUser.email) {
       return NextResponse.json({ ok: false, message: 'Unauthorized' }, { status: 401 });
     }
 
-    const body = (await req.json()) as PatchBody;
+    const body = ((await req.json().catch(() => null)) ?? {}) as PatchBody;
 
-    const name = typeof body.name === 'string' ? body.name.trim() : undefined;
-    const bank = typeof body.bank === 'string' ? body.bank.trim() : undefined;
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 60) : undefined;
+    // Saved under the bank's one spelling, whatever the page sent.
+    const bank = typeof body.bank === 'string' ? normalizeBankName(body.bank) : undefined;
     const bankAccountNumber =
       typeof body.bankAccountNumber === 'string' ? body.bankAccountNumber.trim() : undefined;
     const promptPayPhone =
       typeof body.promptPayPhone === 'string' ? body.promptPayPhone.trim() : undefined;
     // validate
-    if (bank !== undefined && bank.length > 0 && !BANKS.includes(bank)) {
+    if (bank !== undefined && bank.length > 0 && !isKnownBank(bank)) {
       return NextResponse.json({ ok: false, message: 'ธนาคารไม่ถูกต้อง' }, { status: 400 });
     }
 
@@ -115,7 +114,7 @@ export async function PATCH(req: Request) {
     await connectMongoDB();
 
     const res = await User.updateOne(
-      { email: session.user.email },
+      { email: sessionUser.email },
       {
         ...(Object.keys(updateSet).length > 0 ? { $set: updateSet } : {}),
         ...(Object.keys(updateUnset).length > 0 ? { $unset: updateUnset } : {}),
@@ -125,9 +124,27 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ ok: false, message: 'ไม่พบบัญชีผู้ใช้' }, { status: 404 });
     }
 
+    // Which fields changed, not their values: an account number is not for the trail.
+    await recordAudit({
+      actor: userActor(sessionUser),
+      action: 'PROFILE_UPDATED',
+      targetType: 'user',
+      targetId: sessionUser.id,
+      meta: { fields: [...Object.keys(updateSet), ...Object.keys(updateUnset)] },
+    });
+
     return NextResponse.json({ ok: true, message: 'บันทึกข้อมูลสำเร็จ' }, { status: 200 });
   } catch (err) {
+    // Another account already holds this name, account number or PromptPay phone.
+    if (typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 11000) {
+      const field = Object.keys((err as { keyPattern?: Record<string, unknown> }).keyPattern ?? {})[0] ?? '';
+      const message =
+        field === 'promptPayPhone'
+          ? 'เบอร์พร้อมเพย์นี้ถูกใช้งานแล้ว'
+          : 'ข้อมูลนี้ถูกใช้โดยบัญชีอื่นแล้ว';
+      return NextResponse.json({ ok: false, message }, { status: 409 });
+    }
     console.error(err);
-    return NextResponse.json({ ok: false, message: 'Server error' }, { status: 500 });
+    return NextResponse.json({ ok: false, message: 'บันทึกไม่สำเร็จ กรุณาลองอีกครั้ง' }, { status: 500 });
   }
 }

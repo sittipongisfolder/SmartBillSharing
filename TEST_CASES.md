@@ -25,9 +25,10 @@
 4. คลิก Register
 
 **Expected Result:**
-- ✅ Account สร้างสำเร็จ
-- ✅ ถูกเปลี่ยนไปหน้า login
-- ✅ Email unique validation ทำงาน (ไม่สามารถสร้าง account ซ้ำได้)
+- ✅ หน้า register แสดง "เช็กอีเมลของคุณ" และยังไม่มี account
+- ✅ เปิดลิงก์จากอีเมล (หรือ server logs) แล้วกดยืนยัน จึงสร้าง account และเข้าสู่ระบบได้
+- ✅ ลิงก์ใช้ได้ครั้งเดียว ภายใน 24 ชั่วโมง
+- ✅ Email ที่มี account แล้ว: หน้าแสดงเหมือนอีเมลใหม่ ไม่สร้าง account ซ้ำ และเจ้าของอีเมลได้รับแจ้งทางอีเมล
 - ✅ Password validation ทำงาน (ต้องตรงกัน)
 - ✅ Bank info บันทึกถูกต้อง
 
@@ -97,7 +98,7 @@
 ### TC-BILL-001: Create Equal Split Bill
 **Prerequisite:** ล็อกอินแล้ว
 **Steps:**
-1. ไปที่ `/open-bill/create-equal`
+1. ไปที่ `/open-bill/new?type=equal`
 2. กรอก bill name "Dinner with friends"
 3. กรอก items: Pad Thai 300 บาท (qty 1), Larb 250 บาท (qty 1)
 4. รวม 550 บาท
@@ -115,7 +116,7 @@
 
 ### TC-BILL-002: Create Percentage Split Bill
 **Steps:**
-1. ไปที่ `/open-bill/create-percent`
+1. ไปที่ `/open-bill/new?type=percentage`
 2. กรอก items: Steak 1000 บาท
 3. เพิ่ม 3 participants
 4. ตั้ง percentage: คน1 = 50%, คน2 = 30%, คน3 = 20%
@@ -130,7 +131,7 @@
 
 ### TC-BILL-003: Create Separate Bill (Item Assignment)
 **Steps:**
-1. ไปที่ `/open-bill/create-separated`
+1. ไปที่ `/open-bill/new?type=personal`
 2. สร้าง 2 items: Item A (500 บาท), Item B (300 บาท)
 3. Item A กำหนดให้คน1 + คน2
 4. Item B กำหนดให้คน2 + คน3

@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/authOptions';
+import { requireUser, isSessionUser } from '@/lib/adminAuth';
 import { connectMongoDB } from '@/lib/mongodb';
 import User from '@/models/user';
 import Notification from '@/models/notification';
@@ -26,8 +25,9 @@ function buildBillHistoryHref(billId?: string) {
 }
 
 export async function GET(req: Request) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.email) {
+  const sessionUser = await requireUser();
+  if (!isSessionUser(sessionUser)) return sessionUser;
+  if (!sessionUser.email) {
     return NextResponse.json({ ok: false, message: 'Unauthorized' }, { status: 401 });
   }
 
@@ -39,10 +39,21 @@ export async function GET(req: Request) {
 
   await connectMongoDB();
 
-  const user = await User.findOne({ email: session.user.email }).select('_id');
+  const user = await User.findOne({ email: sessionUser.email }).select('_id');
   if (!user) return NextResponse.json({ ok: false, message: 'User not found' }, { status: 404 });
 
-  const where = { userId: user._id, ...(filter === 'unread' ? { isRead: false } : {}) };
+  // An Admin cannot be a friend, so a friend-request notice from an Admin (stored before the
+  // promotion) is left out of the list and the count; a missing role is a User. Nothing is deleted.
+  // So is one from a deleted user: an erasure takes its sender away (lib/eraseAccount.ts).
+  const senderIds = await Notification.distinct('fromUserId', { userId: user._id, type: 'FRIEND_REQUEST' });
+  const hiddenSenders =
+    senderIds.length > 0
+      ? await User.find({ _id: { $in: senderIds }, $or: [{ role: 'admin' }, { deletedAt: { $ne: null } }] }).distinct('_id')
+      : [];
+  // null also matches a notice with no sender.
+  const hideRequests = { $nor: [{ type: 'FRIEND_REQUEST', fromUserId: { $in: [null, ...hiddenSenders] } }] };
+
+  const where = { userId: user._id, ...hideRequests, ...(filter === 'unread' ? { isRead: false } : {}) };
 
   const [items, unreadCount] = await Promise.all([
     Notification.find(where)
@@ -50,7 +61,7 @@ export async function GET(req: Request) {
       .sort({ createdAt: -1 })
       .limit(limit)
       .lean(),
-    Notification.countDocuments({ userId: user._id, isRead: false }),
+    Notification.countDocuments({ userId: user._id, ...hideRequests, isRead: false }),
   ]);
 
   const [incomingRelations, acceptedRelations] = await Promise.all([

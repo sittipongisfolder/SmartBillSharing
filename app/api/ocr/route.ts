@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/authOptions";
+import { requireUser, isSessionUser } from "@/lib/adminAuth";
+import { RATE_LIMITS, consumeRateLimit, minutesText } from "@/lib/rateLimit";
+import { keepLineTotal } from "@/lib/ocrItems";
+import { htmlToText } from "@/lib/htmlToText";
+import { httpFailure, NOT_CONFIGURED, recordServiceResult, thrownFailure } from "@/lib/serviceHealth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,8 +43,59 @@ const ALLOWED_MIME_TYPES = new Set([
 ]);
 
 const MAX_FILE_SIZE_BYTES = 12 * 1024 * 1024; // 12MB
-const OCR_TIMEOUT_MS = 60_000;
-const TEXT_PARSE_TIMEOUT_MS = 45_000;
+// The create pages show this after their own "OCR ไม่สำเร็จ: " prefix.
+const SCAN_FAILED = "สแกนใบเสร็จไม่สำเร็จ กรุณาลองอีกครั้ง หรือกรอกรายการเอง";
+// The create pages give up after 90 s, so the whole scan has one deadline below
+// it. Typhoon's time for the same 18-row receipt varies a lot: the OCR call took
+// 5.5 to 7.4 s on most runs and 24 s, over 30 s and 77 s on others (2026-12-07).
+// The text model gets what the OCR left, and is skipped when too little is left:
+// the OCR table's rows are then the answer.
+const SCAN_DEADLINE_MS = 80_000;
+const OCR_TIMEOUT_MS = 70_000;
+const TEXT_PARSE_TIMEOUT_MS = 50_000;
+const TEXT_PARSE_MIN_MS = 10_000;
+
+// Typhoon OCR 1.5 (model "typhoon-ocr") works only with its own prompt, sent as the
+// one user message before the image, with no system message; any other prompt gives
+// a one-line word list. Copied from the provider's package (typhoon_ocr 0.4.1,
+// ocr_utils.py, PROMPTS_SYS["v1.5"] with figure_language "Thai"), with its sampling.
+const TYPHOON_OCR_PROMPT = `Extract all text from the image.
+
+
+Instructions:
+- Only return the clean Markdown.
+- Do not include any explanation or extra text.
+- You must include all information on the page.
+
+
+Formatting Rules:
+- Tables: Render tables using <table>...</table> in clean HTML format.
+- Equations: Render equations using LaTeX syntax with inline ($...$) and block ($$...$$).
+- Images/Charts/Diagrams: Wrap any clearly defined visual areas (e.g. charts, diagrams, pictures) in:
+
+
+<figure>
+Describe the image's main elements (people, objects, text), note any contextual clues (place, event, culture), mention visible text and its meaning, provide deeper analysis when relevant (especially for financial charts, graphs, or documents), comment on style or architecture if relevant, then give a concise overall summary. Describe in Thai.
+</figure>
+
+
+- Page Numbers: Wrap page numbers in <page_number>...</page_number> (e.g., <page_number>14</page_number>).
+- Checkboxes: Use ☐ for unchecked and ☑ for checked boxes.
+    `;
+const TYPHOON_OCR_SAMPLING = { temperature: 0.1, top_p: 0.6, repetition_penalty: 1.1 };
+
+// An amount as a receipt prints it: "1,234.00", "1234.00", "120" or "80.5".
+// Plain digits longer than three need decimals, so an order or phone number is
+// not read as money.
+const MONEY = String.raw`(?:\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d{4,}\.\d{1,2})`;
+// An amount with exactly two decimals, as a receipt prints a price or a total.
+const MONEY_2DP = String.raw`(?:\d{1,3}(?:,\d{3})*|\d+)\.\d{2}`;
+// The sign is read so a negative summary amount ("Total Vat Included -0.06") is
+// skipped rather than taken as the total. Used with matchAll only (it is global).
+const SUMMARY_MONEY = new RegExp(`(-?${MONEY_2DP})`, "g");
+// The amount in a table cell: the column says it is money, so plain digits of
+// any length count, and a currency mark or a trailing ".-" is left out.
+const AMOUNT_CELL = /^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/;
 
 function stripCodeFences(s: string) {
   const m = s.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
@@ -107,24 +161,6 @@ function compactForCompare(value: string) {
 function positiveNumberOrNull(v: unknown) {
   const n = toNumber(v, Number.NaN);
   return Number.isFinite(n) && n > 0 ? round2(n) : null;
-}
-
-function htmlToText(input: string) {
-  const s = input || "";
-  if (!s) return s;
-
-  return s
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|tr|li|h\d)>/gi, "\n")
-    .replace(/<\/t[dh]>/gi, "\t")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
 }
 
 function stripMarkdownTableToPlainLines(text: string): string {
@@ -521,7 +557,7 @@ function parseItemsFromText(text: string) {
       .replace(/[:\-–—]+$/g, "")
       .trim();
 
-  const out: Array<{ name: string; price: number; qty: number }> = [];
+  const out: Array<{ name: string; price: number; qty: number; lineTotal?: number }> = [];
   let carryName = "";
   let lastIdx = -1;
 
@@ -533,10 +569,10 @@ function parseItemsFromText(text: string) {
     if (!line0) continue;
 
     // Skip discount/negative-price lines
-    if (/^\s*-\s*\d{1,3}(?:,\d{3})*\.\d{2}/.test(line0)) continue;
-    if (/\s-\d{1,3}(?:,\d{3})*\.\d{2}\s*$/.test(line0)) continue;
+    if (new RegExp(`^\\s*-\\s*${MONEY_2DP}`).test(line0)) continue;
+    if (new RegExp(`\\s-${MONEY_2DP}\\s*$`).test(line0)) continue;
 
-    const hasMoney = /\d{1,3}(?:,\d{3})*\.\d{2}/.test(line0);
+    const hasMoney = new RegExp(MONEY_2DP).test(line0);
     const hasLetters = /[A-Za-z\u0E00-\u0E7F]/.test(line0);
 
     const mOpt = line0.match(/^\s*(\d{1,2})\s*x\s*(.+)$/i);
@@ -553,18 +589,19 @@ function parseItemsFromText(text: string) {
       continue;
     }
 
-    // ── QTY-first: "1  (Box)Thai Milk Tea  100.00" ──
+    // ── QTY-first: "1  (Box)Thai Milk Tea  100.00". The amount is the row's
+    // printed total (Typhoon OCR 1.5's table rows: "4  Water  60.00" is 15 each). ──
     const mLeadQty = line0.match(
-      /^\s*(\d{1,3})\s{1,}(.*?)\s{1,}(-?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)\s*$/,
+      new RegExp(`^\\s*(\\d{1,3})\\s{1,}(.*?)\\s{1,}(-?${MONEY})\\s*$`),
     );
     if (mLeadQty && hasLetters) {
       const qty = Math.max(1, Math.floor(toNumber(mLeadQty[1], 1)));
       const raw = cleanName(`${carryName} ${mLeadQty[2] || ""}`.trim());
       carryName = "";
-      const price = toNumber(mLeadQty[3], -1);
+      const lineTotal = toNumber(mLeadQty[3], -1);
 
-      if (raw && !isBadItemName(raw) && qty > 0 && Number.isFinite(price) && price >= 0) {
-        out.push({ name: raw, qty, price: round2(price) });
+      if (raw && !isBadItemName(raw) && qty > 0 && Number.isFinite(lineTotal) && lineTotal >= 0) {
+        out.push({ name: raw, qty, price: round2(lineTotal / qty), lineTotal: round2(lineTotal) });
         lastIdx = out.length - 1;
         continue;
       }
@@ -573,7 +610,7 @@ function parseItemsFromText(text: string) {
     // ── Price-only line paired with carryName ──
     if (!hasLetters && hasMoney && carryName) {
       const mPriceOnly = line0.match(
-        /^\s*(-?\d{1,3}(?:,\d{3})*\.\d{2})\s*$/,
+        new RegExp(`^\\s*(-?${MONEY_2DP})\\s*$`),
       );
       if (mPriceOnly) {
         const name = cleanName(carryName);
@@ -589,7 +626,7 @@ function parseItemsFromText(text: string) {
     }
 
     const mCols = line0.match(
-      /^(.*?)(?:\s{1,}|\t+)(\d{1,3})\s+(-?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)\s+(-?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)\s*$/,
+      new RegExp(`^(.*?)(?:\\s{1,}|\\t+)(\\d{1,3})\\s+(-?${MONEY})\\s+(-?${MONEY})\\s*$`),
     );
     if (mCols) {
       const name = cleanName(`${carryName} ${mCols[1] || ""}`.trim());
@@ -609,7 +646,7 @@ function parseItemsFromText(text: string) {
     }
 
     const mQtyUnit = line0.match(
-      /^(.*?)(?:\s{1,}|\t+)(\d{1,3})\s+(-?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)\s*$/,
+      new RegExp(`^(.*?)(?:\\s{1,}|\\t+)(\\d{1,3})\\s+(-?${MONEY})\\s*$`),
     );
     if (mQtyUnit) {
       const name = cleanName(`${carryName} ${mQtyUnit[1] || ""}`.trim());
@@ -626,7 +663,7 @@ function parseItemsFromText(text: string) {
     }
 
     const m = line0.match(
-      /^(.*?)(?:\s{1,}|\s*[-:]\s*)(-?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:บาท|฿|baht)?\s*$/i,
+      new RegExp(`^(.*?)(?:\\s{1,}|\\s*[-:]\\s*)(-?${MONEY})\\s*(?:บาท|฿|baht)?\\s*$`, "i"),
     );
     if (!m) continue;
 
@@ -651,6 +688,62 @@ function parseItemsFromText(text: string) {
     .filter((it) => it.name);
 }
 
+// Typhoon OCR 1.5 renders a receipt's item rows as an HTML table: quantity,
+// name, then the row's printed amount (a unit-price column may sit between).
+// Read from that table alone, the fallback cannot take a header or a summary
+// line ("Rounding 1,250.04") for an item. A row that starts with a label rather
+// than a quantity ("Grand Total | 506") is a summary row: it joins the text
+// outside the table, where the total is looked for. A row that starts with a
+// quantity but is no item (a void "-1" row, "1 x") is left out of both, so an
+// item named with "รวม" is not taken for the total.
+function readOcrTable(markup: string) {
+  const hasTable = /<table[\s>]/i.test(markup);
+  const items: Array<{ name: string; qty: number; price: number; lineTotal: number }> = [];
+  const otherRows: string[] = [];
+  for (const row of markup.match(/<tr[\s\S]*?<\/tr>/gi) ?? []) {
+    const cells = (row.match(/<t[dh][^>]*>[\s\S]*?<\/t[dh]>/gi) ?? []).map((c) =>
+      cleanSpaces(htmlToText(c)),
+    );
+    const item = itemFromTableCells(cells);
+    if (item) items.push(item);
+    else if (cells.length > 0 && !/^-?\d/.test(cells[0])) otherRows.push(summaryLineFromCells(cells));
+  }
+  const outside = htmlToText(markup.replace(/<table[\s\S]*?<\/table>/gi, "\n"));
+  const summaryText = normalizeRawTextForParsing([outside, ...otherRows].join("\n"));
+  return { hasTable, items, summaryText };
+}
+
+// A table cell's amount without its currency mark or a trailing ".-":
+// "฿120", "120฿", "95.00 THB", "80 บาท" and "95.-" all read as the number.
+function amountFromCell(text: string) {
+  const bare = text
+    .replace(/^(?:฿|THB)\s*/i, "")
+    .replace(/\s*(?:฿|บาท|baht|THB)$/i, "")
+    .replace(/\.-$/, "");
+  return AMOUNT_CELL.test(bare) ? bare : null;
+}
+
+// A summary row as a line the total search reads: its amount gets two decimals,
+// so "Grand Total | 506" reads like "Grand Total 506.00".
+function summaryLineFromCells(cells: string[]) {
+  const amount = amountFromCell(cells[cells.length - 1]);
+  if (cells.length < 2 || amount == null) return cells.join("  ");
+  return [...cells.slice(0, -1), toNumber(amount, 0).toFixed(2)].join("  ");
+}
+
+function itemFromTableCells(cells: string[]) {
+  if (cells.length < 3) return null;
+  const qtyText = cells[0];
+  const amountText = amountFromCell(cells[cells.length - 1]);
+  if (!/^\d{1,3}(?:\.0+)?$/.test(qtyText)) return null;
+  if (amountText == null) return null;
+  const qty = Number(qtyText);
+  const lineTotal = toNumber(amountText, -1);
+  const name = cells[1];
+  if (qty < 1 || lineTotal < 0 || !name || isBadItemName(name)) return null;
+  return { name, qty, price: round2(lineTotal / qty), lineTotal: round2(lineTotal) };
+}
+
 function findTotalFromText(text: string) {
   const lines = (text || "")
     .split(/\r?\n/)
@@ -658,14 +751,14 @@ function findTotalFromText(text: string) {
     .filter(Boolean);
 
   const lastMoneyOnLine = (line: string) => {
-    const matches = [...line.matchAll(/(\d{1,3}(?:,\d{3})*\.\d{2})/g)];
+    const matches = [...line.matchAll(SUMMARY_MONEY)];
     if (matches.length === 0) return null;
     return toNumber(matches[matches.length - 1][1], 0);
   };
 
   const priority = [
     /(grand\s*total|amount\s*net|ทั้งหมด|รวมทั้งสิ้น|ยอดสุทธิ)/i,
-    /(^|\b)total(\b|$)/i,
+    /(?<!sub\s{0,3})\btotal\b/i,
     /(sub\s*total|subtotal|ยอดรวม|รวมสุทธิ|สุทธิ|รวม)/i,
   ];
 
@@ -685,19 +778,19 @@ function normalizeStructuredItems(itemsUnknown: unknown): OCRNormalizedItem[] {
 
   return itemsUnknown
     .map((it: unknown) => {
-      const obj = isRecord(it) ? it : {};
+      // The text model's compact row: [name, qty, the row's printed amount].
+      const obj: Record<string, unknown> = Array.isArray(it)
+        ? { name: it[0], qty: it[1], line_total: it[2] }
+        : isRecord(it) ? it : {};
 
       const name = cleanSpaces(String(obj.name ?? "").trim());
       const qty = Math.max(1, Math.floor(toNumber(obj.qty, 1)));
 
-      const unitPrice = toNumber(
-        obj.unit_price ?? obj.price ?? obj.unitPrice,
-        Number.NaN,
-      );
-      const lineTotal = toNumber(
-        obj.line_total ?? obj.lineTotal ?? obj.total,
-        Number.NaN,
-      );
+      // A missing value stays unknown: toNumber reads undefined as "", which is 0.
+      const numberOrNaN = (v: unknown) =>
+        v == null || v === "" ? Number.NaN : toNumber(v, Number.NaN);
+      const unitPrice = numberOrNaN(obj.unit_price ?? obj.price ?? obj.unitPrice);
+      const lineTotal = numberOrNaN(obj.line_total ?? obj.lineTotal ?? obj.total);
 
       const safeUnitPrice =
         Number.isFinite(unitPrice) && unitPrice >= 0
@@ -735,7 +828,7 @@ function normalizeStructuredItems(itemsUnknown: unknown): OCRNormalizedItem[] {
 }
 
 function normalizeSimpleItems(
-  items: Array<{ name: string; qty: number; price: number }>,
+  items: Array<{ name: string; qty: number; price: number; lineTotal?: number }>,
 ): OCRNormalizedItem[] {
   return items
     .map((it) => {
@@ -756,7 +849,7 @@ function normalizeSimpleItems(
         name,
         qty,
         unit_price: unitPrice,
-        line_total: round2(unitPrice * qty),
+        line_total: it.lineTotal ?? round2(unitPrice * qty),
       };
     })
     .filter((it): it is OCRNormalizedItem => it !== null);
@@ -766,44 +859,38 @@ function sumLineTotals(items: OCRNormalizedItem[]) {
   return round2(items.reduce((sum, item) => sum + item.line_total, 0));
 }
 
-function dedupeItems(items: OCRNormalizedItem[]) {
-  const seen = new Set<string>();
-  const out: OCRNormalizedItem[] = [];
-
-  for (const item of items) {
-    const key = `${compactForCompare(item.name)}|${item.qty}|${item.unit_price}|${item.line_total}`;
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    out.push(item);
-  }
-
-  return out;
-}
+type TyphoonStage = "ocr" | "text";
+const USUAL_LIMIT_MS: Record<TyphoonStage, number> = { ocr: OCR_TIMEOUT_MS, text: TEXT_PARSE_TIMEOUT_MS };
 
 async function callTyphoonChat({
+  stage,
   baseUrl,
   apiKey,
   model,
   messages,
   timeoutMs = 60_000,
   maxTokens = 1800,
+  sampling = { temperature: 0 },
 }: {
+  stage: TyphoonStage;
   baseUrl: string;
   apiKey: string;
   model: string;
   messages: TyphoonMessage[];
   timeoutMs?: number;
   maxTokens?: number;
+  sampling?: { temperature: number; top_p?: number; repetition_penalty?: number };
 }) {
   const payload = {
     model,
     messages,
-    temperature: 0,
+    ...sampling,
     max_tokens: maxTokens,
   };
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const startedAt = Date.now();
 
   try {
     const r = await fetch(`${baseUrl}/chat/completions`, {
@@ -827,9 +914,13 @@ async function callTyphoonChat({
     }
 
     if (!r.ok) {
+      recordServiceResult("typhoon", httpFailure(r.status));
       console.error("[OCR] OpenTyphoon failed", {
-        status: r.status,
+        stage,
         model,
+        reason: "http",
+        status: r.status,
+        elapsedMs: Date.now() - startedAt,
         raw: raw.slice(0, 2000),
       });
 
@@ -846,7 +937,10 @@ async function callTyphoonChat({
       };
     }
 
-    const content = json?.choices?.[0]?.message?.content ?? raw;
+    const answer = json?.choices?.[0]?.message?.content;
+    // No text is an unreadable receipt, not a sign of how the service is.
+    if (typeof answer === "string" && answer.trim()) recordServiceResult("typhoon", { ok: true });
+    const content = answer ?? raw;
 
     return {
       ok: true as const,
@@ -856,11 +950,21 @@ async function callTyphoonChat({
       content,
     };
   } catch (err: unknown) {
+    // Cut off early because the scan's own deadline was near: that says nothing about Typhoon.
+    const cutShort = controller.signal.aborted && timeoutMs < USUAL_LIMIT_MS[stage];
+    if (!cutShort) recordServiceResult("typhoon", thrownFailure(err));
     const isTimeout = err instanceof Error && err.name === "AbortError";
+    // Stage, model and time only: the request and any answer carry the receipt's text.
+    console.error("[OCR] OpenTyphoon failed", {
+      stage,
+      model,
+      reason: isTimeout ? "timeout" : "network",
+      elapsedMs: Date.now() - startedAt,
+    });
 
     return {
       ok: false as const,
-      status: isTimeout ? 408 : 500,
+      status: isTimeout ? 504 : 500,
       error: isTimeout
         ? `OCR request timeout (${timeoutMs}ms)`
         : `Network error: ${err instanceof Error ? err.message : "Unknown"}`,
@@ -877,33 +981,27 @@ async function extractRawTextFromImage({
   apiKey,
   ocrModel,
   dataUrl,
+  timeoutMs,
 }: {
   baseUrl: string;
   apiKey: string;
   ocrModel: string;
   dataUrl: string;
+  timeoutMs: number;
 }) {
-  const system = `
-Return ONLY plain text.
-Extract ALL visible text from the receipt in reading order.
-Preserve line breaks as much as possible.
-Do not explain. Do not summarize. Do not wrap in markdown.
-`.trim();
-
-  const user = `อ่านข้อความทั้งหมดจากภาพใบเสร็จนี้ออกมาให้ครบทุกบรรทัด`;
-
   const r = await callTyphoonChat({
+    stage: "ocr",
     baseUrl,
     apiKey,
     model: ocrModel,
-    timeoutMs: OCR_TIMEOUT_MS,
-    maxTokens: 2200,
+    timeoutMs,
+    maxTokens: 4096,
+    sampling: TYPHOON_OCR_SAMPLING,
     messages: [
-      { role: "system", content: system },
       {
         role: "user",
         content: [
-          { type: "text", text: user },
+          { type: "text", text: TYPHOON_OCR_PROMPT },
           { type: "image_url", image_url: { url: dataUrl } },
         ],
       },
@@ -912,9 +1010,8 @@ Do not explain. Do not summarize. Do not wrap in markdown.
 
   if (!r.ok) return r;
 
-  const rawText = normalizeRawTextForParsing(
-    htmlToText((r.content || "").trim()),
-  );
+  const markup = (r.content || "").trim();
+  const rawText = normalizeRawTextForParsing(htmlToText(markup));
 
   return {
     ok: true as const,
@@ -922,6 +1019,7 @@ Do not explain. Do not summarize. Do not wrap in markdown.
     error: null,
     detail: r.detail,
     content: rawText,
+    markup,
   };
 }
 
@@ -930,11 +1028,13 @@ async function parseBillFromRawTextWithLLM({
   apiKey,
   textModel,
   rawText,
+  timeoutMs,
 }: {
   baseUrl: string;
   apiKey: string;
   textModel: string;
   rawText: string;
+  timeoutMs: number;
 }): Promise<{
   title: string | null;
   items: OCRNormalizedItem[];
@@ -943,22 +1043,12 @@ async function parseBillFromRawTextWithLLM({
   const system = `
 You are a receipt-to-JSON parser for Thai food/drink/retail bills.
 
-Return ONLY valid JSON.
+Return ONLY one line of compact JSON (no spaces or line breaks between tokens).
 No markdown. No code fence. No explanation.
 
 Schema:
-{
-  "title": string | null,
-  "items": [
-    {
-      "name": string,
-      "qty": number,
-      "unit_price": number,
-      "line_total": number
-    }
-  ],
-  "total": number | null
-}
+{"title":string|null,"total":number|null,"items":[[name,qty,amount],...]}
+Each item is an array of 3 values: name (string), qty (number), amount (number) = the money amount printed on that item row, exactly as printed (it is already qty times the unit price; do not multiply it).
 
 Rules:
 - Extract only actual purchased food/drink/product item rows.
@@ -968,9 +1058,6 @@ Rules:
 - Items with 0.00 price that are standalone (like complimentary items or free add-ons) CAN be included.
 - title = short merchant/store/restaurant name only. Do NOT include "CO.,LTD" or "COMPANY LIMITED".
 - qty must be integer >= 1.
-- unit_price must be price per unit.
-- If only line total is available, infer unit_price = line_total / qty.
-- line_total should equal qty * unit_price when possible.
 - total = final amount to pay (Grand Total or the last total before payment info).
 - Return numbers only, no commas, no currency symbols.
 `.trim();
@@ -981,10 +1068,11 @@ ${rawText}
 `.trim();
 
   const r = await callTyphoonChat({
+    stage: "text",
     baseUrl,
     apiKey,
     model: textModel,
-    timeoutMs: TEXT_PARSE_TIMEOUT_MS,
+    timeoutMs,
     maxTokens: 1800,
     messages: [
       { role: "system", content: system },
@@ -998,6 +1086,7 @@ ${rawText}
 
   const obj = extractJsonObject(r.content);
   if (!isRecord(obj)) {
+    console.warn("[OCR] text model answer unreadable", { stage: "text", model: textModel, chars: r.content.length });
     return { title: null, items: [], total: null };
   }
 
@@ -1009,13 +1098,33 @@ ${rawText}
 }
 
 export async function POST(req: Request) {
+  // The page's clock starts when it sends, so the deadline counts from arrival.
+  const scanStartedAt = Date.now();
+  const msLeft = () => SCAN_DEADLINE_MS - (Date.now() - scanStartedAt);
+
   try {
     // Signed-in users only: every call spends paid OCR quota.
-    const session = await getServerSession(authOptions);
-    if (!session?.user) {
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+
+    // Refused before the body is read into memory (the form adds a little to the file).
+    const declaredLength = Number(req.headers.get("content-length") ?? "");
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_FILE_SIZE_BYTES + 512 * 1024) {
       return NextResponse.json(
-        { ok: false, error: "Unauthorized" },
-        { status: 401 },
+        { ok: false, error: "ไฟล์มีขนาดใหญ่เกินกำหนด" },
+        { status: 413 },
+      );
+    }
+
+    const ocrUserId = sessionUser.id;
+    const limit = await consumeRateLimit(`ocr:${ocrUserId}`, RATE_LIMITS.ocrPerUser);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `สแกนใบเสร็จถี่เกินไป กรุณาลองใหม่ในอีก ${minutesText(limit.retryAfterSeconds)}`,
+        },
+        { status: 429 },
       );
     }
 
@@ -1024,7 +1133,7 @@ export async function POST(req: Request) {
 
     if (!(file instanceof Blob)) {
       return NextResponse.json(
-        { ok: false, error: "Missing file" },
+        { ok: false, error: "กรุณาเลือกรูปใบเสร็จ" },
         { status: 400 },
       );
     }
@@ -1035,11 +1144,10 @@ export async function POST(req: Request) {
       process.env.TYPHOON_OCR_API_KEY;
 
     if (!apiKey) {
+      recordServiceResult("typhoon", NOT_CONFIGURED);
+      console.error("[OCR] not configured: no Typhoon API key");
       return NextResponse.json(
-        {
-          ok: false,
-          error: "Missing API key (set OPENTYPHOON_API_KEY in .env.local)",
-        },
+        { ok: false, error: "ระบบสแกนใบเสร็จยังไม่พร้อมใช้งาน" },
         { status: 500 },
       );
     }
@@ -1070,7 +1178,7 @@ export async function POST(req: Request) {
 
     if (!buf.length) {
       return NextResponse.json(
-        { ok: false, error: "Empty file" },
+        { ok: false, error: "ไฟล์ว่างเปล่า" },
         { status: 400 },
       );
     }
@@ -1091,25 +1199,21 @@ export async function POST(req: Request) {
 
     const dataUrl = `data:${mime};base64,${buf.toString("base64")}`;
 
-    console.log("[OCR] start", {
-      mime,
-      size: buf.length,
-      ocrModel,
-      textModel,
-    });
 
-    // 1) OCR เอา raw_text ก่อน
+    // 1) Typhoon OCR reads the receipt's text.
     const ocrResp = await extractRawTextFromImage({
       baseUrl,
       apiKey,
       ocrModel,
       dataUrl,
+      timeoutMs: Math.min(OCR_TIMEOUT_MS, msLeft()),
     });
 
     if (!ocrResp.ok) {
+      // callTyphoonChat has logged the failure with its stage (and the service's answer).
       return NextResponse.json(
-        { ok: false, error: ocrResp.error, detail: ocrResp.detail },
-        { status: ocrResp.status },
+        { ok: false, error: SCAN_FAILED },
+        { status: ocrResp.status >= 400 && ocrResp.status < 600 ? ocrResp.status : 502 },
       );
     }
 
@@ -1124,35 +1228,43 @@ export async function POST(req: Request) {
       );
     }
 
-    // 2) parse ด้วย regex/heuristic ในเครื่องก่อน
-    const regexItems = normalizeSimpleItems(parseItemsFromText(rawText));
-    const regexTotal = findTotalFromText(rawText);
-    const regexTitle = sanitizeTitle(null, rawText);
+    // 2) The fallback, used when the text model fails or looks wrong. An OCR answer
+    // with a table gives its items from the table's rows only (owner, 2026-12-07).
+    // A word list ("**OCR Detected Words:** a, b") has no lines to read.
+    const table = readOcrTable(ocrResp.markup);
+    const isWordList = /(?:^|\n)[#*\s]*(?:OCR\s+)?Detected Words[*\s]*:/i.test(ocrResp.markup);
+    // Rows are separate rows on the receipt: two "1 Water 15.00" rows are two orders.
+    const fallbackItems = normalizeSimpleItems(
+      table.hasTable ? table.items : isWordList ? [] : parseItemsFromText(rawText),
+    );
+    const fallbackTotal = findTotalFromText(table.hasTable ? table.summaryText : rawText);
+    const fallbackTitle = sanitizeTitle(null, rawText);
 
-    console.log("[OCR] regex parsed", {
-      regexItemCount: regexItems.length,
-      regexTotal,
-      regexTitle,
-      regexItems: regexItems.slice(0, 10),
-      normalizedTextSample: rawText.slice(0, 500),
-    });
 
-    // 3) parse ด้วย text model เพิ่มความแม่นยำ
-    const llmParsed = await parseBillFromRawTextWithLLM({
-      baseUrl,
-      apiKey,
-      textModel,
-      rawText,
-    });
+    // 3) The text model reads the items and the total from the OCR text.
+    const textMsLeft = msLeft();
+    let llmParsed: Awaited<ReturnType<typeof parseBillFromRawTextWithLLM>>;
+    if (textMsLeft < TEXT_PARSE_MIN_MS) {
+      console.warn("[OCR] text model skipped", { stage: "text", model: textModel, reason: "deadline", msLeft: textMsLeft });
+      llmParsed = { title: null, items: [], total: null };
+    } else {
+      llmParsed = await parseBillFromRawTextWithLLM({
+        baseUrl,
+        apiKey,
+        textModel,
+        rawText,
+        timeoutMs: Math.min(TEXT_PARSE_TIMEOUT_MS, textMsLeft),
+      });
+    }
 
-    const llmItems = dedupeItems(llmParsed.items);
-    const regexItemsDeduped = dedupeItems(regexItems);
+    // The model gives one row per receipt row; two equal rows are two orders.
+    const llmItems = llmParsed.items;
 
     const llmSum = llmItems.length > 0 ? sumLineTotals(llmItems) : null;
-    const regexSum =
-      regexItemsDeduped.length > 0 ? sumLineTotals(regexItemsDeduped) : null;
+    const fallbackSum =
+      fallbackItems.length > 0 ? sumLineTotals(fallbackItems) : null;
 
-    const expectedTotal = llmParsed.total ?? regexTotal ?? regexSum;
+    const expectedTotal = llmParsed.total ?? fallbackTotal ?? fallbackSum;
 
     const llmLooksReasonable =
       llmItems.length > 0 &&
@@ -1161,37 +1273,39 @@ export async function POST(req: Request) {
         llmSum == null ||
         Math.abs(llmSum - expectedTotal) <= Math.max(5, expectedTotal * 0.2));
 
-    const items = llmLooksReasonable ? llmItems : regexItemsDeduped;
+    const items = llmLooksReasonable ? llmItems : fallbackItems;
 
-    const computedTotal = items.length > 0 ? sumLineTotals(items) : null;
+    // Nothing read is a failure the page can show, never an empty success.
+    if (items.length === 0) {
+      console.info("[OCR] done", { items: 0, hasTotal: false, source: "none" });
+      return NextResponse.json({ ok: false, error: SCAN_FAILED }, { status: 422 });
+    }
+
+    // A total printed on the receipt, else the chosen items' own sum. The model's
+    // total goes with the model's rows only.
+    const computedTotal = sumLineTotals(items);
     const totalSource =
-      llmParsed.total ?? regexTotal ?? regexSum ?? computedTotal;
+      (llmLooksReasonable ? llmParsed.total : null) ?? fallbackTotal ?? computedTotal;
     const total =
       totalSource != null && Number.isFinite(totalSource) && totalSource > 0
         ? round2(totalSource)
         : null;
 
-    const title = sanitizeTitle(llmParsed.title ?? regexTitle, rawText);
+    const title = sanitizeTitle(llmParsed.title ?? fallbackTitle, rawText);
 
     const response: OCRParsedPayload = {
       title,
-      items,
+      items: items.map(keepLineTotal),
       total,
       raw_text: rawText || null,
     };
 
-    console.log("[OCR] success", {
-      title: response.title,
+    // Counts only: a receipt's text is the user's own data and stays out of the log.
+    console.info("[OCR] done", {
       items: response.items.length,
-      total: response.total,
-      regexItemCount: regexItemsDeduped.length,
-      llmItemCount: llmItems.length,
-      llmLooksReasonable,
+      hasTotal: response.total != null,
+      source: llmLooksReasonable ? "model" : "pattern",
     });
-
-    if (response.items.length === 0) {
-      console.warn("[OCR] No items extracted. rawText (first 800 chars):", rawText.slice(0, 800));
-    }
 
     return NextResponse.json({
       ok: true,
@@ -1204,16 +1318,11 @@ export async function POST(req: Request) {
       },
     });
   } catch (e: unknown) {
-    const msg =
-      typeof e === "object" &&
-      e !== null &&
-      "message" in e &&
-      typeof (e as { message: unknown }).message === "string"
-        ? (e as { message: string }).message
-        : "Server error";
-
     console.error("[OCR] unhandled error", e);
 
-    return NextResponse.json({ ok: false, error: msg }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: SCAN_FAILED },
+      { status: 500 },
+    );
   }
 }

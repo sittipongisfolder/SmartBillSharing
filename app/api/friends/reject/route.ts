@@ -1,15 +1,10 @@
 import mongoose from "mongoose";
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession, DefaultUser } from "next-auth";
 
-import { authOptions } from "@/lib/authOptions";
+import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import Notification from "@/models/notification";
 import FriendRelation, { buildPairKey } from "@/models/friendRelation";
-
-interface SessionUserWithId extends DefaultUser {
-  id: string;
-}
 
 interface RejectRequestBody {
   fromUserId?: string;
@@ -22,17 +17,12 @@ function parseId(raw: string): mongoose.Types.ObjectId | null {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = (await getServerSession(authOptions)) as {
-      user: SessionUserWithId;
-    } | null;
-
-    if (!session?.user?.id) {
-      return NextResponse.json({ error: "ต้องเข้าสู่ระบบก่อน" }, { status: 401 });
-    }
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
 
     const { fromUserId, notificationId } = (await req.json()) as RejectRequestBody;
 
-    const currentUserId = parseId(session.user.id);
+    const currentUserId = parseId(sessionUser.id);
     if (!currentUserId) {
       return NextResponse.json({ error: "รหัสผู้ใช้ไม่ถูกต้อง" }, { status: 400 });
     }

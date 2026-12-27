@@ -1,104 +1,56 @@
 import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
-import { getServerSession, DefaultUser } from "next-auth";
-import { authOptions } from "@/lib/authOptions";
+import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import Bill from "@/models/bill";
 import { connectMongoDB } from "@/lib/mongodb";
 import { notifyBillAddedYou, notifyBillCreatedOwner } from "@/lib/notify";
-import { redactSlipsForViewer } from "@/lib/billAccess";
+import { redactForViewer } from "@/lib/billAccess";
+import { computeBillStatus, type BillStatus } from "@/lib/billStatus";
+import {
+  MAX_ITEMS,
+  MAX_PARTICIPANTS,
+  addableUserIds,
+  goneMeanwhile,
+  NOT_ADDABLE_TEXT,
+  isSplitType,
+} from "@/lib/billParticipants";
+import { parseMoney, toSatang } from "@/lib/money";
+import { isObjectIdString, ownCloudinaryUrl } from "@/lib/validation";
+import { recordAudit } from "@/lib/audit";
+import { cleanQtyAndUnitPrice } from "@/lib/billDraft";
+import { settleBillMoney } from "@/lib/billCharges";
 
 type ParticipantPaymentStatus = "unpaid" | "paid";
-type BillStatus = "unpaid" | "pending" | "paid";
-type SplitType = "equal" | "percentage" | "personal";
-
-interface SessionUserWithId extends DefaultUser {
-  id: string;
-}
+type ItemSplitMode = "equal" | "single" | "shared";
 
 interface CreateBillBody {
-  title: string;
-  items: Array<{
-    items: string;
-    price: number | string;
-    splitMode?: "equal" | "single" | "shared";
-    assignedParticipantKeys?: string[];
+  title?: unknown;
+  items?: Array<{
+    items?: unknown;
+    qty?: unknown;
+    unit_price?: unknown;
+    price?: unknown;
+    splitMode?: unknown;
+    assignedParticipantKeys?: unknown;
   }>;
-  totalPrice?: number | string;
-  splitType: SplitType;
-  participants: Array<{
-    userId: string;
-    name: string;
-    amount: number | string;
-    paymentStatus?: ParticipantPaymentStatus | "pending";
-  }>;
-  description?: string;
-
-  // ✅ เพิ่ม 2 field นี้
-  receiptImageUrl?: string;
-  receiptImagePublicId?: string;
-}
-
-// ✅ แปลงข้อมูลเก่า: pending -> paid (กันพังถ้ามี record เก่า)
-function normalizeParticipantStatus(v: unknown): ParticipantPaymentStatus {
-  if (v === "paid" || v === "pending") return "paid";
-  return "unpaid";
-}
-
-// ✅ helper: แปลง id ให้เป็น string แบบปลอดภัย (รองรับ populate)
-function toIdString(v: unknown): string {
-  if (!v) return "";
-  if (typeof v === "string") return v;
-
-  if (typeof v === "object" && v !== null) {
-    if ("_id" in v) {
-      const idVal = (v as { _id?: unknown })._id;
-      if (idVal) return String(idVal);
-    }
-    if (
-      "toString" in v &&
-      typeof (v as { toString?: unknown }).toString === "function"
-    ) {
-      return (v as { toString(): string }).toString();
-    }
-  }
-
-  return "";
-}
-
-// ✅ Hybrid: คิด billStatus จาก “ลูกบิล” เท่านั้น (ไม่นับ createdBy)
-// ✅ FIX: ข้าม userId ว่าง/undefined และรองรับ populate object
-function computeBillStatusHybrid(
-  participants: Array<{ userId?: unknown; paymentStatus?: unknown }>,
-  createdById: string,
-): BillStatus {
-  const others = participants.filter((p) => {
-    const pid = toIdString(p.userId);
-    if (!pid) return false;
-    return pid !== String(createdById);
-  });
-
-  if (others.length === 0) return "paid";
-
-  const statuses = others.map((p) =>
-    normalizeParticipantStatus(p.paymentStatus),
-  );
-
-  if (statuses.every((s) => s === "paid")) return "paid";
-  if (statuses.some((s) => s === "paid")) return "pending";
-  return "unpaid";
-}
-
-function getCreatedById(createdBy: unknown): string {
-  return toIdString(createdBy);
+  totalPrice?: unknown;
+  splitType?: unknown;
+  chargeLines?: unknown;
+  wholeBaht?: unknown;
+  participants?: Array<{ userId?: unknown; name?: unknown; amount?: unknown; parts?: unknown }>;
+  description?: unknown;
+  receiptImageUrl?: unknown;
+  receiptImagePublicId?: unknown;
 }
 
 // The caller's own bills only: the ones they created or take part in.
 export async function GET() {
   try {
-    const session = await getServerSession(authOptions);
-    const sessionUserId = (session?.user as { id?: string } | undefined)?.id ?? "";
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    const sessionUserId = sessionUser.id;
 
-    if (!mongoose.Types.ObjectId.isValid(sessionUserId)) {
+    if (!isObjectIdString(sessionUserId)) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -118,22 +70,14 @@ export async function GET() {
     const mapped = bills.map((b) => {
       const bill = b as unknown as {
         billStatus?: BillStatus;
-        participants?: Array<{ userId?: unknown; paymentStatus?: unknown }>;
+        participants?: Array<{ userId?: unknown; paymentStatus?: unknown; slipInfo?: unknown; parts?: unknown }>;
         createdBy?: unknown;
-        receiptImageUrl?: string;
-        receiptImagePublicId?: string;
       };
 
-      const createdById = getCreatedById(bill.createdBy);
-      const fallbackStatus = computeBillStatusHybrid(
-        bill.participants ?? [],
-        createdById,
-      );
-
-      return redactSlipsForViewer(
+      return redactForViewer(
         {
-          ...(b as { createdBy?: unknown; participants?: Array<{ userId?: unknown; slipInfo?: unknown }> }),
-          billStatus: bill.billStatus ?? fallbackStatus,
+          ...(b as { createdBy?: unknown; participants?: Array<{ userId?: unknown; slipInfo?: unknown; parts?: unknown }> }),
+          billStatus: bill.billStatus ?? computeBillStatus(bill.participants, bill.createdBy),
         },
         sessionUserId,
       );
@@ -146,147 +90,162 @@ export async function GET() {
   }
 }
 
+// A bill made in one step, without a draft. Registered users only: a guest
+// joins through a draft's invite link.
 export async function POST(req: NextRequest) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user)
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    const userId = sessionUser.id;
+    if (!isObjectIdString(userId)) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-    const user = session.user as SessionUserWithId;
-    const userId = user.id;
-    if (!userId) {
-      return NextResponse.json(
-        { error: "Unauthorized: User ID missing" },
-        { status: 401 },
-      );
     }
 
-    const body = (await req.json()) as CreateBillBody;
+    const body = (await req.json().catch(() => null)) as CreateBillBody | null;
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
+    }
 
-    // ✅ ดึง receiptImageUrl / receiptImagePublicId ออกมาด้วย
-    const {
-      title,
-      items,
-      totalPrice,
-      splitType,
-      participants,
-      description,
-      receiptImageUrl,
-      receiptImagePublicId,
-    } = body;
+    const title = typeof body.title === "string" ? body.title.trim().slice(0, 120) : "";
+    if (!title) return NextResponse.json({ error: "กรุณากรอกชื่อบิล" }, { status: 400 });
+
+    if (!isSplitType(body.splitType)) {
+      return NextResponse.json({ error: "วิธีหารไม่ถูกต้อง" }, { status: 400 });
+    }
+    const splitType = body.splitType;
+
+    // One row per account; a row naming something that is not an id is dropped.
+    const seen = new Set<string>();
+    const rawParticipants = (Array.isArray(body.participants) ? body.participants : [])
+      .map((p) => ({
+        userId: typeof p?.userId === "string" ? p.userId.trim() : "",
+        name: typeof p?.name === "string" ? p.name.trim().slice(0, 80) : "",
+        amount: parseMoney(p?.amount),
+        sentParts: p?.parts as unknown,
+      }))
+      .filter((p) => {
+        if (!isObjectIdString(p.userId) || !p.name || seen.has(p.userId)) return false;
+        seen.add(p.userId);
+        return true;
+      });
+
+    // The owner is always on their own bill.
+    if (!seen.has(userId)) {
+      rawParticipants.unshift({
+        userId,
+        name: (sessionUser.name ?? "").trim().slice(0, 80) || "เจ้าของบิล",
+        amount: 0,
+        sentParts: undefined,
+      });
+    }
+
+    if (rawParticipants.length < 2) {
+      return NextResponse.json({ error: "ต้องมีผู้ร่วมบิลอย่างน้อย 2 คน" }, { status: 400 });
+    }
+    if (rawParticipants.length > MAX_PARTICIPANTS) {
+      return NextResponse.json({ error: "ผู้ร่วมบิลมากเกินไป" }, { status: 400 });
+    }
 
     await connectMongoDB();
 
-    const cleanedTitle = (title || "").trim();
-    if (!cleanedTitle)
-      return NextResponse.json({ error: "title is required" }, { status: 400 });
-
-    if (!splitType)
-      return NextResponse.json(
-        { error: "splitType is required" },
-        { status: 400 },
-      );
-
-    const cleanedParticipants = (Array.isArray(participants) ? participants : [])
-      .filter((p) => p.userId && p.name)
-      .map((p) => {
-        const isOwner = String(p.userId) === String(userId);
-        return {
-          _id: new mongoose.Types.ObjectId(),
-          userId: p.userId,
-          name: p.name,
-          amount: Number(p.amount) || 0,
-          paymentStatus: (isOwner ? "paid" : "unpaid") as ParticipantPaymentStatus,
-        };
-      });
-
-    if (cleanedParticipants.length === 0) {
-      return NextResponse.json(
-        { error: "participants is required" },
-        { status: 400 },
-      );
+    const known = await addableUserIds(userId, rawParticipants.map((p) => p.userId));
+    if (rawParticipants.some((p) => !known.has(p.userId))) {
+      return NextResponse.json({ error: NOT_ADDABLE_TEXT }, { status: 400 });
     }
 
-    // Build userId → participant._id map for resolving assignedParticipantIds
-    const userIdToParticipantId = new Map<string, string>();
-    for (const p of cleanedParticipants) {
-      userIdToParticipantId.set(String(p.userId), String(p._id));
-    }
+    const rows = rawParticipants.map((p) => ({
+      _id: new mongoose.Types.ObjectId(),
+      kind: "user" as const,
+      userId: p.userId,
+      name: p.name,
+      amount: p.amount,
+      sentParts: p.sentParts,
+      paymentStatus: "unpaid" as ParticipantPaymentStatus,
+      paidAt: undefined as Date | undefined,
+    }));
 
-    const cleanedItems = (Array.isArray(items) ? items : [])
+    const participantIdByUserId = new Map(rows.map((p) => [p.userId, String(p._id)]));
+
+    const rawItems = Array.isArray(body.items) ? body.items.slice(0, MAX_ITEMS) : [];
+    const items = rawItems
       .map((it) => {
-        const name = (it.items || "").trim();
-        const price = Number(it.price) || 0;
+        const name = typeof it?.items === "string" ? it.items.trim().slice(0, 120) : "";
+        const price = parseMoney(it?.price);
         if (!name || !(price > 0)) return null;
 
-        const splitModeRaw = it.splitMode;
-        const splitMode: "equal" | "single" | "shared" =
-          splitModeRaw === "single" || splitModeRaw === "shared"
-            ? splitModeRaw
-            : "equal";
-
-        const rawKeys = Array.isArray(it.assignedParticipantKeys)
-          ? it.assignedParticipantKeys
-          : [];
-        const assignedParticipantIds = rawKeys
-          .map((key) => {
-            if (key.startsWith("user:"))
-              return userIdToParticipantId.get(key.slice(5)) ?? null;
-            return null;
-          })
+        const splitMode: ItemSplitMode =
+          it?.splitMode === "single" || it?.splitMode === "shared" ? it.splitMode : "equal";
+        const keys = Array.isArray(it?.assignedParticipantKeys) ? it.assignedParticipantKeys : [];
+        const assignedParticipantIds = keys
+          .map((key) =>
+            typeof key === "string" && key.startsWith("user:")
+              ? (participantIdByUserId.get(key.slice(5)) ?? null)
+              : null,
+          )
           .filter((id): id is string => id !== null);
 
-        return { items: name, price, splitMode, assignedParticipantIds };
+        return { items: name, ...cleanQtyAndUnitPrice(it), price, splitMode, assignedParticipantIds };
       })
-      .filter(
-        (it): it is {
-          items: string;
-          price: number;
-          splitMode: "equal" | "single" | "shared";
-          assignedParticipantIds: string[];
-        } => it !== null,
-      );
+      .filter((it): it is NonNullable<typeof it> => it !== null);
 
-    if (cleanedItems.length === 0) {
-      return NextResponse.json(
-        { error: "items must have at least 1 row (items+price)" },
-        { status: 400 },
-      );
+    if (items.length === 0) {
+      return NextResponse.json({ error: "กรุณาเพิ่มรายการอย่างน้อย 1 รายการ" }, { status: 400 });
     }
 
-    const itemsTotal = cleanedItems.reduce((sum, it) => sum + it.price, 0);
-    const finalTotal =
-      Number(totalPrice) && Number(totalPrice) > 0
-        ? Number(totalPrice)
-        : itemsTotal;
+    const money = settleBillMoney({
+      body,
+      splitType,
+      items,
+      participants: rows,
+      ownerId: userId,
+      draft: false,
+    });
+    if (!money.ok) return NextResponse.json({ error: money.message }, { status: 400 });
+    const { participants, totalPrice: total } = money;
 
-    if (!(finalTotal > 0)) {
-      return NextResponse.json(
-        { error: "totalPrice must be greater than 0" },
-        { status: 400 },
-      );
+    // The owner paid the shop, and a share of 0 owes nothing: both start paid.
+    const now = new Date();
+    for (const p of participants) {
+      if (p.userId === userId || toSatang(p.amount) === 0) {
+        p.paymentStatus = "paid";
+        p.paidAt = now;
+      }
     }
-
-    const billStatus = computeBillStatusHybrid(cleanedParticipants, userId);
 
     const newBill = await Bill.create({
-      title: cleanedTitle,
-      items: cleanedItems,
-      totalPrice: finalTotal,
+      title,
+      items,
+      totalPrice: total,
       splitType,
-      participants: cleanedParticipants,
-      description: description || "",
-
-      // ✅ บันทึกรูปบิลลง DB
-      receiptImageUrl: (receiptImageUrl || "").trim(),
-      receiptImagePublicId: receiptImagePublicId || undefined,
-
+      chargeLines: money.chargeLines,
+      wholeBaht: money.wholeBaht,
+      participants,
+      description: typeof body.description === "string" ? body.description.trim().slice(0, 500) : "",
+      receiptImageUrl: ownCloudinaryUrl(body.receiptImageUrl),
+      receiptImagePublicId:
+        ownCloudinaryUrl(body.receiptImageUrl) && typeof body.receiptImagePublicId === "string"
+          ? body.receiptImagePublicId.slice(0, 200)
+          : undefined,
       createdBy: userId,
       createdAt: new Date(),
-      billStatus,
+      publishedAt: new Date(),
+      billStatus: computeBillStatus(participants, userId),
     });
 
+    const gone = await goneMeanwhile(userId, participants.map((p) => p.userId));
+    if (gone) {
+      await Bill.deleteOne({ _id: newBill._id });
+      return NextResponse.json({ error: gone.error }, { status: gone.status });
+    }
+
     try {
+      await recordAudit({
+        actor: { kind: "user", id: userId, email: sessionUser.email ?? null },
+        action: "BILL_CREATED",
+        targetType: "bill",
+        targetId: String(newBill._id),
+        meta: { title, total, splitType, people: participants.length },
+      });
       await notifyBillAddedYou({ billId: newBill._id, actorUserId: userId });
     } catch (err) {
       console.error("⚠️ notifyBillAddedYou failed:", err);
@@ -298,10 +257,7 @@ export async function POST(req: NextRequest) {
       console.error("⚠️ notifyBillCreatedOwner failed:", err);
     }
 
-    return NextResponse.json(
-      { message: "Bill created successfully", bill: newBill },
-      { status: 201 },
-    );
+    return NextResponse.json({ message: "Bill created successfully", bill: newBill }, { status: 201 });
   } catch (error) {
     console.error("❌ Error creating bill:", error);
     return NextResponse.json({ error: "Server error" }, { status: 500 });

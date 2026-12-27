@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { idOf, isBillOwner, isBillParticipant, redactSlipsForViewer } from "@/lib/billAccess";
+import { idOf, isBillOwner, isBillParticipant, redactForViewer } from "@/lib/billAccess";
 
 const slip = (url: string) => ({ imageUrl: url, reference: "ref-" + url });
 
@@ -42,19 +42,19 @@ describe("bill roles", () => {
   });
 });
 
-describe("redactSlipsForViewer", () => {
+describe("redactForViewer", () => {
   it("lets the owner see every slip", () => {
-    expect(redactSlipsForViewer(bill, "owner")).toBe(bill);
+    expect(redactForViewer(bill, "owner")).toBe(bill);
   });
 
   it("lets a participant see only their own slip", () => {
-    const seen = redactSlipsForViewer(bill, "ann").participants;
+    const seen = redactForViewer(bill, "ann").participants;
     expect(seen.map((p) => p.slipInfo?.imageUrl)).toEqual([undefined, "ann.jpg", undefined, undefined]);
     expect(seen.map((p) => p.name)).toEqual(["Owner", "Ann", "Bob", "Guest"]);
   });
 
   it("shows no slip at all to a viewer with no id", () => {
-    const seen = redactSlipsForViewer(bill, "").participants;
+    const seen = redactForViewer(bill, "").participants;
     expect(seen.every((p) => p.slipInfo === undefined)).toBe(true);
   });
 });

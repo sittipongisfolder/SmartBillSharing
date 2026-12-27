@@ -1,25 +1,17 @@
 // app/api/line/unlink/route.ts
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import type { Session } from "next-auth";
-import { authOptions } from "@/lib/authOptions";
+import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import User from "@/models/user";
+import { recordAudit } from "@/lib/audit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-type SessionUserLike = { _id?: string; id?: string };
-
-function getSessionUserId(session: Session | null): string | null {
-  const u = session?.user as SessionUserLike | undefined;
-  return u?._id ?? u?.id ?? null;
-}
-
 export async function POST() {
-  const session = (await getServerSession(authOptions)) as Session | null;
-  const userId = getSessionUserId(session);
-  if (!userId) return NextResponse.json({ ok: false, message: "Unauthorized" }, { status: 401 });
+  const sessionUser = await requireUser();
+  if (!isSessionUser(sessionUser)) return sessionUser;
+  const userId = sessionUser.id;
 
   await connectMongoDB();
 
@@ -41,6 +33,13 @@ export async function POST() {
       },
     }
   );
+
+  await recordAudit({
+    actor: { kind: "user", id: userId, email: sessionUser.email ?? null },
+    action: "LINE_UNLINKED",
+    targetType: "user",
+    targetId: userId,
+  });
 
   return NextResponse.json({ ok: true, message: "Unlinked" });
 }

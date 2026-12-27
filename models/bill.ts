@@ -13,6 +13,41 @@ const slipInfoSchema = new Schema(
     reference: { type: String, default: "" },
     checkedAt: { type: Date },
     verified: { type: Boolean, default: false },
+    // SlipOK's receiver was this bill's owner and the slip was not too old, so it
+    // could have paid this bill, passed or not. Missing means false.
+    receiverMatched: { type: Boolean },
+  },
+  { _id: false },
+);
+
+// The parts of a Share (spec #86): signed amounts that sum to `amount`. `lines`
+// holds one amount per Charge line, in the order of the bill's chargeLines.
+const partsSchema = new Schema(
+  {
+    items: { type: Number, required: true },
+    lines: { type: [Number], default: [] },
+    // Only with whole-baht rounding on.
+    rounding: { type: Number },
+  },
+  { _id: false },
+);
+
+const chargeLineSchema = new Schema(
+  {
+    kind: {
+      type: String,
+      enum: ["service_charge", "vat", "fee", "food_discount", "fee_discount", "adjustment"],
+      required: true,
+    },
+    name: { type: String, default: "" },
+    // As typed, in `unit`; for an adjustment, its amount.
+    value: { type: Number, required: true },
+    unit: { type: String, enum: ["percent", "baht"], required: true },
+    // By-item bills only: the other split types have one rule for every line.
+    rule: { type: String, enum: ["in_proportion", "equally"] },
+    // As a receipt prints it: a discount is positive, only an adjustment can be
+    // negative. A person's part of a discount is negative.
+    amount: { type: Number, required: true },
   },
   { _id: false },
 );
@@ -37,9 +72,19 @@ const participantSchema = new Schema(
     // จำนวนเงินสุดท้ายของ participant คนนี้
     amount: { type: Number, required: true, default: 0 },
 
+    // Missing on a bill without Charge lines or rounding, and on a half-done draft.
+    parts: { type: partsSchema, default: undefined },
+
+    // The part of `amount` counted as received, in baht. Missing on a row
+    // written before it existed: read it through paidAmountOf (lib/billStatus.ts).
+    paidAmount: { type: Number, min: 0 },
+
+    // "pending" is only in rows written before payments became paid or unpaid;
+    // it is read as paid. Kept in the list so saving a bill that still holds
+    // such a row does not fail validation.
     paymentStatus: {
       type: String,
-      enum: ["unpaid", "paid"],
+      enum: ["unpaid", "paid", "pending"],
       default: "unpaid",
       index: true,
     },
@@ -89,6 +134,11 @@ const billSchema = new Schema(
     },
 
     participants: { type: [participantSchema], default: [] },
+
+    // Both are missing on a bill without Charge lines or rounding, as on every
+    // bill from before them. Read them through hasCharges (lib/chargeView.ts).
+    chargeLines: { type: [chargeLineSchema], default: undefined },
+    wholeBaht: { type: Boolean },
     description: { type: String, default: "" },
 
     // ✅ Receipt image from OCR upload
@@ -116,6 +166,26 @@ const billSchema = new Schema(
   },
   { timestamps: false },
 );
+
+// Mongoose checks no version for a bill that was read without one (stored
+// without __v, or with null). Such a save writes the participants only while
+// there is still none, so it cannot undo a write made in the meantime
+// (lib/eraseAccount.ts).
+billSchema.pre("save", function () {
+  const unversioned = !this.isNew && this.isSelected("__v") && this.get("__v") == null && this.isModified("participants");
+  // null matches a missing version and a null one.
+  if (unversioned) this.$where = { __v: null };
+});
+
+// $where stays on the document: left there, a later doc.deleteOne() of a bill
+// that has a version by then would delete nothing.
+billSchema.post("save", function () {
+  this.$where = undefined as never;
+});
+billSchema.post("save", function (error: Error, _doc: unknown, next: (error: Error) => void) {
+  (this as unknown as { $where?: unknown }).$where = undefined;
+  next(error);
+});
 
 billSchema.index({ stage: 1, createdBy: 1 });
 billSchema.index({ createdBy: 1 });

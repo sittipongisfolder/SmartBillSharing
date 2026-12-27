@@ -1,18 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/authOptions";
+import { requireUser, isSessionUser, type SessionUser } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
+import SlipReference from "@/models/slipReference";
+import { notifyBillUpdated, notifyBillAddedYou, notifyBillClosed } from "@/lib/notify";
+import { idOf, redactForViewer } from "@/lib/billAccess";
+import { changeShare, computeBillStatus, isOwnerRow, isParticipantPaid, paidAmountOf, paidAndDue, type BillStatus } from "@/lib/billStatus";
+import { CHARGES_FIXED_TEXT, type StoredParts } from "@/lib/billCharges";
+import { hasCharges } from "@/lib/chargeView";
+import { fixedMoney, type FixedMoney } from "@/lib/fixedMoney";
+import { BILL_CHANGED_TEXT, saveIfUnchanged } from "@/lib/billSave";
 import {
-  notifyBillUpdated,
-  notifyBillAddedYou,
-  notifyBillClosed,
-} from "@/lib/notify";
-
-type PaymentStatus = "unpaid" | "pending" | "paid";
-type SplitType = "equal" | "percentage" | "personal";
-
-type IdLike = string | { toString(): string };
+  MAX_ITEMS,
+  MAX_PARTICIPANTS,
+  checkShares,
+  addableUserIds,
+  keepDeletedName,
+  reopensForDeleted,
+  DELETED_OWES_TEXT,
+  NOT_ADDABLE_TEXT,
+  isSplitType,
+  type SplitType,
+} from "@/lib/billParticipants";
+import { addSatang, editedEqualShares, fromSatang, moneyInSatang, parseMoney, toSatang } from "@/lib/money";
+import { isObjectIdString } from "@/lib/validation";
+import { recordAudit } from "@/lib/audit";
+import { DELETED_USER_NAME } from "@/lib/deletedUser";
 
 type SlipInfo = {
   imageUrl?: string;
@@ -20,18 +33,22 @@ type SlipInfo = {
   provider?: string;
   reference?: string;
   checkedAt?: Date;
-    verified?: boolean;
+  verified?: boolean;
 };
 
 type ParticipantDoc = {
-  userId?: IdLike;
-  guestId?: IdLike;
+  _id?: unknown;
+  userId?: unknown;
+  guestId?: unknown;
   kind?: "user" | "guest_placeholder" | "guest";
   name: string;
   amount: number;
-  paymentStatus?: PaymentStatus;
+  parts?: StoredParts;
+  paidAmount?: number;
+  paymentStatus?: string;
   slipInfo?: SlipInfo;
   paidAt?: Date;
+  joinedAt?: Date;
 };
 
 type BillItemDoc = {
@@ -40,89 +57,25 @@ type BillItemDoc = {
   qty?: number;
   unitPrice?: number;
   splitMode?: "equal" | "single" | "shared";
-  assignedParticipantIds?: string[];
+  assignedParticipantIds?: unknown[];
 };
 
 type UpdateBillBody = {
-  title?: string;
-  description?: string;
-  items?: Array<{ items: string; price: number | string }>;
-  totalPrice?: number | string;
-  splitType?: SplitType;
-  participants?: Array<{
-    userId: string;
-    name: string;
-    amount: number | string;
-    paymentStatus?: PaymentStatus;
-  }>;
+  title?: unknown;
+  description?: unknown;
+  items?: Array<{ items?: unknown; price?: unknown }>;
+  totalPrice?: unknown;
+  splitType?: unknown;
+  participants?: Array<{ userId?: unknown; name?: unknown; amount?: unknown }>;
 };
 
-function toIdString(v: IdLike | null | undefined): string {
-  if (!v) return "";
-  return typeof v === "string" ? v : v.toString();
-}
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null;
 }
 
-/** รองรับทั้ง string/ObjectId และ populated { _id: ... } */
-function getIdFromMaybePopulated(v: unknown): string {
-  if (!v) return "";
-
-  if (typeof v === "string") return v;
-
-  if (
-    typeof (v as { toString?: unknown }).toString === "function" &&
-    !isObject(v)
-  ) {
-    return String((v as { toString: () => string }).toString());
-  }
-
-  if (isObject(v) && "_id" in v) {
-    const inner = (v as { _id?: unknown })._id;
-    return toIdString(inner as IdLike);
-  }
-
-  if (
-    isObject(v) &&
-    typeof (v as { toString?: unknown }).toString === "function"
-  ) {
-    return String((v as { toString: () => string }).toString());
-  }
-
-  return "";
-}
-
-function normalizeIdLike(v: unknown): string {
-  if (!v) return "";
-  if (typeof v === "string") return v;
-
-  if (typeof v === "object" && v !== null && "_id" in v) {
-    const inner = (v as { _id?: unknown })._id;
-    return typeof inner === "string" ? inner : String(inner ?? "");
-  }
-
-  if (
-    typeof v === "object" &&
-    v !== null &&
-    "toString" in v &&
-    typeof (v as { toString?: unknown }).toString === "function"
-  ) {
-    return String((v as { toString(): string }).toString());
-  }
-
-  return "";
-}
-
-function normalizeSlipInfo(slipInfo?: {
-  imageUrl?: string;
-  publicId?: string;
-  provider?: string;
-  reference?: string;
-  checkedAt?: Date;
-  verified?: boolean;
-}) {
+function normalizeSlipInfo(slipInfo?: SlipInfo) {
   if (!slipInfo) return undefined;
 
   return {
@@ -130,9 +83,7 @@ function normalizeSlipInfo(slipInfo?: {
     publicId: slipInfo.publicId ?? "",
     provider: slipInfo.provider ?? "",
     reference: slipInfo.reference ?? "",
-    checkedAt: slipInfo.checkedAt
-      ? new Date(slipInfo.checkedAt).toISOString()
-      : "",
+    checkedAt: slipInfo.checkedAt ? new Date(slipInfo.checkedAt).toISOString() : "",
     verified: Boolean(slipInfo.verified),
   };
 }
@@ -143,42 +94,45 @@ function toPlain<T>(doc: T): T {
   return typeof maybe?.toObject === "function" ? maybe.toObject() : doc;
 }
 
-/** ✅ Hybrid: billStatus คิดจาก "ลูกบิล" เท่านั้น (ไม่นับ createdBy) */
-function computeBillStatusHybrid(
-  participants: Array<{
-    userId?: IdLike | null;
-    paymentStatus?: PaymentStatus;
-  }>,
-  createdById: string,
-): PaymentStatus {
-  if (!participants || participants.length === 0) return "unpaid";
+const itemsSignature = (items: Array<{ items?: unknown; price?: unknown }>) =>
+  items.map((it) => `${String(it.items ?? "").trim()}:${toSatang(Number(it.price) || 0)}`).join("|");
 
-  // Everyone but the owner counts, guests included (a guest row has no userId).
-  const others = participants.filter(
-    (p) => toIdString(p.userId) !== createdById,
-  );
-
-  if (others.length === 0) return "paid";
-
-  const statuses = others.map((p) => p.paymentStatus ?? "unpaid");
-  if (statuses.every((s) => s === "paid")) return "paid";
-  if (statuses.some((s) => s === "pending" || s === "paid")) return "pending";
-  return "unpaid";
+/** True when the sent list asks for other people, names or Shares than the bill holds. */
+function peopleDiffer(sent: unknown, stored: ParticipantDoc[]): boolean {
+  // No list, or an empty one, leaves the people as they are.
+  if (!Array.isArray(sent) || sent.length === 0) return false;
+  if (sent.length !== stored.length) return true;
+  const keyOf = (p: { userId?: unknown; guestId?: unknown; _id?: unknown }) => idOf(p.userId) || idOf(p.guestId) || idOf(p._id);
+  const left = new Map(stored.map((p) => [keyOf(p), p]));
+  return sent.some((row: ParticipantDoc | null) => {
+    const old = left.get(keyOf(row ?? {}));
+    // Each stored person answers for one sent row.
+    if (!row || !old || !left.delete(keyOf(row))) return true;
+    const renamed = typeof row.name === "string" && row.name.trim() !== "" && row.name.trim() !== old.name;
+    const moved = row.amount !== undefined && moneyInSatang(parseMoney(row.amount)) !== toSatang(Number(old.amount) || 0);
+    return renamed || moved;
+  });
 }
 
-export async function GET(
-  _req: NextRequest,
-  ctx: { params: Promise<{ billId: string }> },
-) {
-  try {
-    const session = await getServerSession(authOptions);
-    const sessionUserId = (session?.user as { id?: string } | undefined)?.id;
+/** The refusal of a money change on a bill whose money is fixed. */
+const FIXED_TEXT: Record<FixedMoney, string> = {
+  guests: "บิลนี้มีผู้ร่วมบิลแบบ Guest จึงแก้ได้เฉพาะชื่อบิลและหมายเหตุ หากรายการหรือยอดผิด ให้ลบบิลแล้วสร้างใหม่",
+  charges: CHARGES_FIXED_TEXT,
+  by_item: "บิลแบบตามรายการแก้ได้เฉพาะชื่อบิลและหมายเหตุ หากรายการหรือยอดผิด ให้ลบบิลแล้วสร้างใหม่",
+};
 
-    if (!sessionUserId) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+type RouteContext = { params: Promise<{ billId: string }> };
+
+export async function GET(_req: NextRequest, ctx: RouteContext) {
+  try {
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    const sessionUserId = sessionUser.id;
 
     const { billId } = await ctx.params;
+    if (!isObjectIdString(billId)) {
+      return NextResponse.json({ error: "Bill not found" }, { status: 404 });
+    }
 
     await connectMongoDB();
 
@@ -192,16 +146,11 @@ export async function GET(
     }
 
     const rawCreatedBy = (bill as unknown as { createdBy?: unknown }).createdBy;
-    const ownerId = getIdFromMaybePopulated(rawCreatedBy);
-    const isOwner = String(ownerId) === String(sessionUserId);
+    const ownerId = idOf(rawCreatedBy);
+    const isOwner = ownerId === String(sessionUserId);
 
-    const rawParticipants =
-      (bill as unknown as { participants?: ParticipantDoc[] }).participants ?? [];
-
-    const isParticipant = rawParticipants.some((p) => {
-      const participantUserId = getIdFromMaybePopulated(p.userId);
-      return String(participantUserId) === String(sessionUserId);
-    });
+    const rawParticipants = (bill as unknown as { participants?: ParticipantDoc[] }).participants ?? [];
+    const isParticipant = rawParticipants.some((p) => idOf(p.userId) === String(sessionUserId));
 
     if (!isOwner && !isParticipant) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -213,359 +162,220 @@ export async function GET(
 
       createdBy: isObject(rawCreatedBy)
         ? {
-            _id: getIdFromMaybePopulated(rawCreatedBy),
+            _id: ownerId,
             name: (rawCreatedBy as { name?: string }).name ?? "",
             email: (rawCreatedBy as { email?: string }).email ?? "",
             bank: (rawCreatedBy as { bank?: string }).bank ?? "",
-            bankAccountNumber:
-              (rawCreatedBy as { bankAccountNumber?: string })
-                .bankAccountNumber ?? "",
-            promptPayPhone:
-              (rawCreatedBy as { promptPayPhone?: string }).promptPayPhone ?? "",
+            bankAccountNumber: (rawCreatedBy as { bankAccountNumber?: string }).bankAccountNumber ?? "",
+            promptPayPhone: (rawCreatedBy as { promptPayPhone?: string }).promptPayPhone ?? "",
           }
         : rawCreatedBy,
 
       participants: rawParticipants.map((p) => ({
-        _id:
-          "_id" in (p as object)
-            ? String((p as { _id?: unknown })._id ?? "")
-            : "",
+        _id: String(p._id ?? ""),
         kind: p.kind ?? (p.guestId ? "guest" : "user"),
-        userId: getIdFromMaybePopulated(p.userId),
-        guestId: getIdFromMaybePopulated(p.guestId),
+        userId: idOf(p.userId),
+        guestId: idOf(p.guestId),
         name: p.name ?? "",
         amount: Number(p.amount ?? 0),
-        paymentStatus: p.paymentStatus ?? "unpaid",
+        parts: p.parts,
+        paymentStatus: isParticipantPaid(p.paymentStatus) ? "paid" : "unpaid",
+        ...paidAndDue(p, isOwnerRow(p, ownerId)),
         slipInfo: normalizeSlipInfo(p.slipInfo),
         paidAt: p.paidAt ? new Date(p.paidAt).toISOString() : null,
+        joinedAt: p.joinedAt ? new Date(p.joinedAt).toISOString() : null,
       })),
     };
 
-    if (isOwner) {
-      return NextResponse.json({ bill: normalizedBill }, { status: 200 });
-    }
-
-    const safeBill = {
-      ...normalizedBill,
-      participants: normalizedBill.participants.map((p) => {
-        if (String(p.userId) === String(sessionUserId)) return p;
-        return { ...p, slipInfo: undefined };
-      }),
-    };
-
-    return NextResponse.json({ bill: safeBill }, { status: 200 });
+    return NextResponse.json({ bill: redactForViewer(normalizedBill, String(sessionUserId)) }, { status: 200 });
   } catch (error) {
     console.error("❌ Error GET bill:", error);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
   }
 }
 
-/* ====== ส่วนอื่นห้ามยุ่งตามที่คุณสั่ง ====== */
+/** How often an edit starts over when a payment lands while it is being worked out. */
+const EDIT_ATTEMPTS = 3;
 
-export async function PATCH(
-  req: NextRequest,
-  ctx: { params: Promise<{ billId: string }> },
-) {
+// Editing a published bill. Two rules keep the money right:
+//  - a person who has paid stays on the bill, and what they paid stays counted:
+//    a changed share leaves them owing, or owed, the difference;
+//  - on a bill split by item, one with guests, or one with Charge lines, the
+//    shares come from the create page, so only the title and the note can
+//    change here. Changing the items or the total there would leave shares that
+//    no longer add up to it.
+export async function PATCH(req: NextRequest, ctx: RouteContext) {
   try {
-    const session = await getServerSession(authOptions);
-    const sessionUserId = (session?.user as { id?: string } | undefined)?.id;
-
-    if (!sessionUserId) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
 
     const { billId } = await ctx.params;
-    const body = (await req.json()) as UpdateBillBody;
-
-    await connectMongoDB();
-
-    const billDoc = await Bill.findById(billId);
-    if (!billDoc) {
+    if (!isObjectIdString(billId)) {
       return NextResponse.json({ error: "Bill not found" }, { status: 404 });
     }
 
-    const ownerId = toIdString(billDoc.createdBy as unknown as IdLike);
-    const isOwner = String(sessionUserId) === String(ownerId);
-
-    if (!isOwner) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    const body = (await req.json().catch(() => null)) as UpdateBillBody | null;
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
     }
 
-    const prevTitle = String(billDoc.title ?? "");
-    const prevDesc = String(billDoc.description ?? "");
-    const prevTotal = Number(billDoc.totalPrice ?? 0) || 0;
-    const prevSplit = billDoc.splitType as unknown as SplitType | undefined;
-    const prevBillStatus =
-      (billDoc.billStatus as unknown as PaymentStatus) ?? "unpaid";
+    await connectMongoDB();
 
-    const prevItems =
-      (billDoc.items as unknown as Array<{ items: string; price: number }>) ?? [];
-    const prevItemsSig = prevItems
-      .map((it) => `${String(it.items ?? "").trim()}:${Number(it.price) || 0}`)
-      .join("|");
-
-    const nextTitle = (body.title ?? billDoc.title ?? "").trim();
-    if (!nextTitle) {
-      return NextResponse.json({ error: "title is required" }, { status: 400 });
+    const first: FirstRead = {};
+    for (let attempt = 0; attempt < EDIT_ATTEMPTS; attempt += 1) {
+      const res = await editBill(billId, body, sessionUser, first);
+      if (res) return res;
     }
+    return NextResponse.json({ error: BILL_CHANGED_TEXT }, { status: 409 });
+  } catch (error) {
+    console.error("❌ Error updating bill:", error);
+    return NextResponse.json({ error: "Server error" }, { status: 500 });
+  }
+}
 
-    const nextDescription = (
-      body.description ??
-      billDoc.description ??
-      ""
-    ).trim();
+/** The bill as the edit first read it, as editSignature puts it. */
+type FirstRead = { signature?: string };
 
-    const prevItemsRaw = (
-      (billDoc.items as unknown as BillItemDoc[]) ?? []
-    ).map((it) => toPlain(it));
+/** Everything an edit can change and a payment leaves alone. */
+function editSignature(bill: {
+  title?: unknown;
+  description?: unknown;
+  items?: unknown;
+  splitType?: unknown;
+  totalPrice?: unknown;
+  participants?: unknown;
+}): string {
+  const people = ((bill.participants as ParticipantDoc[] | undefined) ?? [])
+    .map((p) => JSON.stringify([idOf(p.userId) || idOf(p.guestId) || idOf(p._id), p.name ?? "", toSatang(Number(p.amount) || 0)]))
+    .sort();
+  return JSON.stringify([
+    String(bill.title ?? ""),
+    String(bill.description ?? ""),
+    itemsSignature((bill.items as BillItemDoc[] | undefined) ?? []),
+    bill.splitType,
+    toSatang(Number(bill.totalPrice) || 0),
+    people,
+  ]);
+}
 
-    const rawItems = Array.isArray(body.items)
-      ? body.items
-      : (billDoc.items as Array<{ items: string; price: number }>);
+/**
+ * One reading, change and save of the bill. Null when the bill was written by
+ * someone else in between: nothing was saved, and the edit has to be worked out
+ * again on what is stored now (a person may have paid). It is saved then only if
+ * payments are all that changed: the body was written for the bill as first read,
+ * and saving it over another edit would undo that edit. A bill that already holds
+ * what the body asks for (the same save sent twice) is answered as saved.
+ */
+async function editBill(billId: string, body: UpdateBillBody, sessionUser: SessionUser, first: FirstRead): Promise<NextResponse | null> {
+  const sessionUserId = sessionUser.id;
+  const billDoc = await Bill.findById(billId);
+  if (!billDoc) {
+    return NextResponse.json({ error: "Bill not found" }, { status: 404 });
+  }
 
-    const effectiveSplitType =
-      (body.splitType ?? (billDoc.splitType as unknown as SplitType)) as SplitType;
+  const ownerId = idOf(billDoc.createdBy);
+  if (String(sessionUserId) !== ownerId) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
 
-    const cleanedItems = rawItems
-      .map((it, idx) => {
-        const base = {
-          items: (it.items || "").trim(),
-          price: Number(it.price) || 0,
-        };
+  const stored = editSignature(billDoc);
+  first.signature ??= stored;
+  const editedMeanwhile = stored !== first.signature;
 
-        if (effectiveSplitType !== "personal") {
-          return base;
-        }
+  const prevTitle = String(billDoc.title ?? "");
+  const prevDesc = String(billDoc.description ?? "");
+  const prevTotal = Number(billDoc.totalPrice ?? 0) || 0;
+  const prevSplit = billDoc.splitType as SplitType;
+  const prevBillStatus = (billDoc.billStatus as BillStatus) ?? "unpaid";
+  const prevItems = ((billDoc.items as unknown as BillItemDoc[]) ?? []).map((it) => toPlain(it));
+  const prevItemsSig = itemsSignature(prevItems);
 
-        const old = prevItemsRaw[idx];
-        if (!old) return base;
+  const nextTitle = (typeof body.title === "string" ? body.title : prevTitle).trim().slice(0, 120);
+  if (!nextTitle) {
+    return NextResponse.json({ error: "กรุณากรอกชื่อบิล" }, { status: 400 });
+  }
+  const nextDescription = (typeof body.description === "string" ? body.description : prevDesc)
+    .trim()
+    .slice(0, 500);
 
-        return {
-          ...old,
-          items: base.items,
-          price: base.price,
-        };
-      })
-      .filter((it) => it.items.length > 0 && it.price > 0);
+  // Plain copies: spreading a Mongoose subdocument copies its internals, not
+  // its fields, so `{ ...p }` had no userId or paymentStatus.
+  const oldParticipants = ((billDoc.participants as unknown as ParticipantDoc[]) ?? []).map((p) => toPlain(p));
 
-    if (cleanedItems.length === 0) {
-      return NextResponse.json(
-        { error: "items must have at least 1 row (items+price)" },
-        { status: 400 },
-      );
-    }
+  const withCharges = hasCharges(billDoc);
+  const fixed = fixedMoney({
+    splitType: prevSplit,
+    participants: oldParticipants,
+    chargeLines: billDoc.chargeLines,
+    wholeBaht: billDoc.wholeBaht,
+  });
 
-    const itemsTotal = cleanedItems.reduce((sum, it) => sum + it.price, 0);
-    const finalTotal =
-      Number(body.totalPrice) && Number(body.totalPrice) > 0
-        ? Number(body.totalPrice)
-        : itemsTotal;
-
-    // Plain copies: spreading a Mongoose subdocument copies its internals, not
-    // its fields, so `{ ...p }` had no userId or paymentStatus.
-    const oldParticipants = (
-      (billDoc.participants as unknown as ParticipantDoc[]) ?? []
-    ).map((p) => toPlain(p));
-
-    const hasGuestParticipants = oldParticipants.some(
-      (p) =>
-        normalizeIdLike(p.guestId) !== "" ||
-        p.kind === "guest" ||
-        p.kind === "guest_placeholder",
-    );
-
-    const oldMap = new Map<string, ParticipantDoc>();
-    for (const p of oldParticipants) {
-      const uid = toIdString(p.userId);
-      if (uid) oldMap.set(uid, p);
-    }
-
-    const oldIds = new Set<string>();
-    for (const [id] of oldMap) {
-      if (id && id !== String(ownerId)) oldIds.add(id);
-    }
-
-    let cleanedParticipants: ParticipantDoc[] = oldParticipants.map((p) => ({ ...p }));
-    let participantsChanged = false;
-    let addedIds: string[] = [];
-    let warning: string | undefined;
-
-    if (hasGuestParticipants) {
-      warning =
-        "บิลนี้มี guest/guest placeholder อยู่แล้ว ระบบจึงอัปเดตได้เฉพาะรายละเอียดบิล และจะไม่แก้ participants เพื่อป้องกันข้อมูลสลิปหาย";
-    } else if (effectiveSplitType === "personal") {
-      warning =
-        "บิลประเภท personal จะคง participants เดิมจากการแมปรายการอาหาร และจะไม่แก้ผู้ร่วมบิลจากหน้านี้";
-    } else {
-      if (!Array.isArray(body.participants) || body.participants.length === 0) {
-        return NextResponse.json(
-          { error: "participants is required" },
-          { status: 400 },
-        );
-      }
-
-      cleanedParticipants = body.participants
-        .filter((p) => p.userId && p.name)
-        .map((p) => {
-          const id = String(p.userId);
-          const old = oldMap.get(id);
-
-          const isOwnerRow = id === String(ownerId);
-          const nextStatus: PaymentStatus = (
-            isOwnerRow
-              ? "paid"
-              : (p.paymentStatus ?? old?.paymentStatus ?? "unpaid")
-          ) as PaymentStatus;
-
-          const next: ParticipantDoc = {
-            userId: id,
-            name: String(p.name).trim(),
-            amount: Number(p.amount) || 0,
-            paymentStatus: nextStatus,
-            slipInfo: old?.slipInfo,
-            paidAt: old?.paidAt,
-          };
-
-          if (next.paymentStatus === "paid" && !next.paidAt) {
-            next.paidAt = new Date();
-          }
-          if (next.paymentStatus !== "paid") {
-            next.paidAt = undefined;
-          }
-
-          return next;
+  // ----- items and total -----
+  const bodyItems = Array.isArray(body.items) ? body.items.slice(0, MAX_ITEMS) : null;
+  const nextItems = bodyItems
+    ? bodyItems
+        .map((it, index) => {
+          const name = typeof it?.items === "string" ? it.items.trim().slice(0, 120) : "";
+          const price = parseMoney(it?.price);
+          if (!name || !(price > 0)) return null;
+          // The same row keeps its quantity when its price did not change.
+          const old = prevItems[index];
+          const samePrice = old && toSatang(old.price) === toSatang(price);
+          return samePrice ? { ...old, items: name, price } : { items: name, price };
         })
-        .filter((p) => p.name.length > 0 && Number.isFinite(p.amount));
+        .filter((it): it is NonNullable<typeof it> => it !== null)
+    : prevItems;
 
-      const newMap = new Map<
-        string,
-        { amount: number; paymentStatus: PaymentStatus }
-      >();
+  // On a bill with charges, taking every item off is a money change like any other: refused below.
+  if (nextItems.length === 0 && !(withCharges && bodyItems)) {
+    return NextResponse.json({ error: "กรุณาเพิ่มรายการอย่างน้อย 1 รายการ" }, { status: 400 });
+  }
 
-      for (const p of cleanedParticipants) {
-        const id = toIdString(p.userId);
-        if (!id) continue;
-        newMap.set(id, {
-          amount: Number(p.amount) || 0,
-          paymentStatus: (p.paymentStatus ?? "unpaid") as PaymentStatus,
-        });
-      }
+  const givenTotal = parseMoney(body.totalPrice);
+  const itemsChanged = itemsSignature(nextItems) !== prevItemsSig;
+  // A typed total wins. Without one the bill keeps its total (it may hold a
+  // service charge the items do not show) unless the items themselves changed.
+  const nextTotal =
+    givenTotal > 0
+      ? givenTotal
+      : itemsChanged
+        ? round2(nextItems.reduce((sum, it) => sum + it.price, 0))
+        : prevTotal;
+  // Elsewhere a total of 0, or one that is not money, counts as not sent.
+  const refusedTotal = withCharges && body.totalPrice !== undefined && body.totalPrice !== null && !(givenTotal > 0);
+  const totalChanged = refusedTotal || toSatang(nextTotal) !== toSatang(prevTotal);
 
-      const newIds = new Set<string>();
-      for (const id of newMap.keys()) {
-        if (id && id !== String(ownerId)) newIds.add(id);
-      }
+  const requestedSplit = isSplitType(body.splitType) ? body.splitType : prevSplit;
 
-      addedIds = [];
-      for (const id of newIds) {
-        if (!oldIds.has(id)) addedIds.push(id);
-      }
+  if (fixed) {
+    // Such a bill's edit writes no share, so it never starts over because of one.
+    if (editedMeanwhile) return NextResponse.json({ error: BILL_CHANGED_TEXT }, { status: 409 });
 
-      if (oldIds.size !== newIds.size) {
-        participantsChanged = true;
-      } else {
-        for (const id of newIds) {
-          if (!oldIds.has(id)) {
-            participantsChanged = true;
-            break;
-          }
-          const old = oldMap.get(id);
-          const neu = newMap.get(id);
-          const oldAmount = Number(old?.amount ?? 0) || 0;
-          const oldStatus = (old?.paymentStatus ?? "unpaid") as PaymentStatus;
-          const newAmount = Number(neu?.amount ?? 0) || 0;
-          const newStatus = (neu?.paymentStatus ?? "unpaid") as PaymentStatus;
-          if (oldAmount !== newAmount || oldStatus !== newStatus) {
-            participantsChanged = true;
-            break;
-          }
-        }
-      }
-
-      const hasOwner = cleanedParticipants.some(
-        (p) => toIdString(p.userId) === String(ownerId),
-      );
-
-      if (!hasOwner) {
-        const oldOwner = oldMap.get(String(ownerId));
-        cleanedParticipants.push(
-          oldOwner
-            ? { ...oldOwner, paymentStatus: "paid" }
-            : {
-                userId: String(ownerId),
-                name:
-                  (session?.user as { name?: string } | undefined)?.name ??
-                  "Owner",
-                amount: 0,
-                paymentStatus: "paid",
-              },
-        );
-      }
+    const peopleChanged = withCharges && peopleDiffer(body.participants, oldParticipants);
+    if (itemsChanged || totalChanged || requestedSplit !== prevSplit || peopleChanged) {
+      return NextResponse.json({ error: FIXED_TEXT[fixed] }, { status: 409 });
     }
 
     billDoc.title = nextTitle;
     billDoc.description = nextDescription;
-    billDoc.items = cleanedItems as unknown as typeof billDoc.items;
-    billDoc.totalPrice = finalTotal;
-
-    if (body.splitType) {
-      billDoc.splitType = body.splitType;
-    }
-
-    if (!hasGuestParticipants) {
-      billDoc.participants =
-        cleanedParticipants as unknown as typeof billDoc.participants;
-    }
-
-    billDoc.billStatus = computeBillStatusHybrid(
-      cleanedParticipants,
-      String(ownerId),
-    );
-
     await billDoc.save();
+    await recordAudit({
+      actor: { kind: "user", id: String(sessionUserId), email: sessionUser.email ?? null },
+      action: "BILL_UPDATED",
+      targetType: "bill",
+      targetId: billId,
+      meta: { title: nextTitle, fields: [prevTitle !== nextTitle ? "title" : "", prevDesc !== nextDescription ? "description" : ""].filter(Boolean) },
+    });
 
-    const itemsSigNow = cleanedItems
-      .map((it) => `${String(it.items ?? "").trim()}:${Number(it.price) || 0}`)
-      .join("|");
-
-    const titleChanged = prevTitle.trim() !== nextTitle.trim();
-    const descChanged = prevDesc.trim() !== nextDescription.trim();
-    const itemsChanged = prevItemsSig !== itemsSigNow;
-    const totalChanged = prevTotal !== finalTotal;
-    const splitChanged =
-      (prevSplit ?? "") !== ((billDoc.splitType as unknown as string) ?? "");
-
-    const hintParts: string[] = [];
-    if (titleChanged) hintParts.push("ชื่อบิล");
-    if (itemsChanged) hintParts.push("เมนู/ราคา");
-    if (totalChanged) hintParts.push("ยอดรวม");
-    if (splitChanged) hintParts.push("วิธีหาร");
-    if (participantsChanged) hintParts.push("สมาชิก/จำนวนเงิน");
-    if (descChanged) hintParts.push("คำอธิบาย");
-
-    const hint = hintParts.length > 0 ? hintParts.join(", ") : "แก้ไขข้อมูลบิล";
-
-    try {
-      await notifyBillUpdated({ billId, actorUserId: sessionUserId, hint });
-    } catch (err) {
-      console.error("⚠️ notifyBillUpdated failed:", err);
-    }
-
-    if (!hasGuestParticipants && addedIds.length > 0) {
+    const changed = prevTitle !== nextTitle || prevDesc !== nextDescription;
+    if (changed) {
+      const hint = [prevTitle !== nextTitle ? "ชื่อบิล" : "", prevDesc !== nextDescription ? "หมายเหตุ" : ""]
+        .filter(Boolean)
+        .join(", ");
       try {
-        await notifyBillAddedYou({ billId, actorUserId: sessionUserId });
+        await notifyBillUpdated({ billId, actorUserId: sessionUserId, hint });
       } catch (err) {
-        console.error("⚠️ notifyBillAddedYou (on edit) failed:", err);
-      }
-    }
-
-    const nextBillStatus =
-      (billDoc.billStatus as unknown as PaymentStatus) ?? "unpaid";
-    if (prevBillStatus !== "paid" && nextBillStatus === "paid") {
-      try {
-        await notifyBillClosed({ billId });
-      } catch (err) {
-        console.error("⚠️ notifyBillClosed failed:", err);
+        console.error("⚠️ notifyBillUpdated failed:", err);
       }
     }
 
@@ -573,30 +383,224 @@ export async function PATCH(
       .populate("createdBy", "name email bank bankAccountNumber promptPayPhone")
       .populate("participants.userId", "name email")
       .lean();
-
-    return NextResponse.json(
-      { bill: updated, warning },
-      { status: 200 },
-    );
-  } catch (error) {
-    console.error("❌ Error updating bill:", error);
-    return NextResponse.json({ error: "Server error" }, { status: 500 });
+    return NextResponse.json({ bill: updated }, { status: 200 });
   }
+
+  if (requestedSplit === "personal") {
+    return NextResponse.json(
+      { error: "เปลี่ยนเป็นแบบตามรายการจากหน้านี้ไม่ได้ กรุณาสร้างบิลใหม่" },
+      { status: 400 },
+    );
+  }
+
+  // ----- participants -----
+  const oldByUserId = new Map<string, ParticipantDoc>();
+  for (const p of oldParticipants) {
+    const uid = idOf(p.userId);
+    if (uid) oldByUserId.set(uid, p);
+  }
+
+  const seen = new Set<string>();
+  const requested = (Array.isArray(body.participants) ? body.participants : [])
+    .map((p) => ({
+      userId: typeof p?.userId === "string" ? p.userId.trim() : idOf(p?.userId),
+      name: typeof p?.name === "string" ? p.name.trim().slice(0, 80) : "",
+      amount: parseMoney(p?.amount),
+    }))
+    .filter((p) => {
+      if (!isObjectIdString(p.userId) || seen.has(p.userId)) return false;
+      seen.add(p.userId);
+      return true;
+    });
+
+  // Without a participant list the people stay as they are.
+  const rows = requested.length > 0
+    ? requested
+    : oldParticipants.map((p) => ({ userId: idOf(p.userId), name: p.name, amount: Number(p.amount) || 0 }));
+
+  if (!rows.some((p) => isOwnerRow(p, ownerId))) {
+    const oldOwner = oldByUserId.get(ownerId);
+    rows.unshift({
+      userId: ownerId,
+      name: oldOwner?.name ?? sessionUser.name ?? "เจ้าของบิล",
+      amount: 0,
+    });
+  }
+
+  if (rows.length > MAX_PARTICIPANTS) {
+    return NextResponse.json({ error: "ผู้ร่วมบิลมากเกินไป" }, { status: 400 });
+  }
+
+  const addedIds = rows.map((p) => p.userId).filter((id) => !oldByUserId.has(id));
+  if (addedIds.length > 0) {
+    const known = await addableUserIds(ownerId, addedIds);
+    if (addedIds.some((id) => !known.has(id))) {
+      return NextResponse.json({ error: NOT_ADDABLE_TEXT }, { status: 400 });
+    }
+  }
+
+  if (requestedSplit === "equal") {
+    const stored = { total: prevTotal, people: oldParticipants.map((p) => ({ userId: idOf(p.userId), amount: Number(p.amount) || 0 })) };
+    const shares = editedEqualShares(nextTotal, rows.map((p) => p.userId), prevSplit === "equal" ? stored : null);
+    rows.forEach((p, index) => {
+      p.amount = shares[index] ?? 0;
+    });
+  }
+
+  const check = checkShares(
+    rows.map((p) => p.amount),
+    nextTotal,
+  );
+  if (!check.ok) return NextResponse.json({ error: check.message }, { status: 400 });
+
+  // A person with money counted keeps their place on the bill, or the money
+  // would vanish with them. That includes one who is short after a raise.
+  const nextIds = new Set(rows.map((p) => p.userId));
+  const paidOthers = oldParticipants.filter((p) => !isOwnerRow(p, ownerId) && paidAmountOf(p) > 0);
+  for (const paid of paidOthers) {
+    if (!nextIds.has(idOf(paid.userId))) {
+      return NextResponse.json(
+        {
+          error: `${paid.name} จ่ายแล้ว จึงเปลี่ยนยอดหรือนำออกจากบิลไม่ได้ หากต้องแก้ ให้เปลี่ยนสถานะของ ${paid.name} กลับเป็นยังไม่จ่ายก่อน`,
+        },
+        { status: 409 },
+      );
+    }
+  }
+
+  const keepsName = await keepDeletedName(oldParticipants);
+  const nextParticipants: ParticipantDoc[] = rows.map((p) => {
+    const old = oldByUserId.get(p.userId);
+    const next: ParticipantDoc = {
+      ...(old?._id ? { _id: old._id } : {}),
+      kind: "user",
+      userId: p.userId,
+      name: keepsName.has(p.userId) ? DELETED_USER_NAME : p.name || old?.name || "",
+      amount: old?.amount ?? 0,
+      paidAmount: old?.paidAmount,
+      paymentStatus: old?.paymentStatus ?? "unpaid",
+      slipInfo: old?.slipInfo,
+      paidAt: old?.paidAt,
+      joinedAt: old?.joinedAt,
+    };
+    changeShare(next, p.amount, isOwnerRow(p, ownerId));
+    return next;
+  });
+
+  if (nextParticipants.some((p) => !p.name)) {
+    return NextResponse.json({ error: "ผู้ร่วมบิลต้องมีชื่อ" }, { status: 400 });
+  }
+
+  const participantsChanged =
+    nextParticipants.length !== oldParticipants.length ||
+    nextParticipants.some((p) => {
+      const old = oldByUserId.get(idOf(p.userId));
+      return !old || toSatang(Number(old.amount) || 0) !== toSatang(p.amount);
+    });
+
+  if (editedMeanwhile) {
+    const asked = editSignature({
+      title: nextTitle,
+      description: nextDescription,
+      items: nextItems,
+      splitType: requestedSplit,
+      totalPrice: nextTotal,
+      participants: nextParticipants,
+    });
+    if (asked !== stored) return NextResponse.json({ error: BILL_CHANGED_TEXT }, { status: 409 });
+    return NextResponse.json({ bill: await populatedBill(billId) }, { status: 200 });
+  }
+
+  const dues = nextParticipants.flatMap((p) => {
+    const old = oldByUserId.get(idOf(p.userId));
+    const owners = isOwnerRow(p, ownerId);
+    return old ? [{ userId: p.userId, dueBefore: paidAndDue(old, owners).due, due: paidAndDue(p, owners).due }] : [];
+  });
+  if (await reopensForDeleted(dues, ownerId)) {
+    return NextResponse.json({ error: DELETED_OWES_TEXT }, { status: 409 });
+  }
+
+  billDoc.title = nextTitle;
+  billDoc.description = nextDescription;
+  billDoc.items = nextItems as unknown as typeof billDoc.items;
+  billDoc.totalPrice = nextTotal;
+  billDoc.splitType = requestedSplit;
+  billDoc.participants = nextParticipants as unknown as typeof billDoc.participants;
+  billDoc.billStatus = computeBillStatus(nextParticipants, ownerId);
+
+  if (!(await saveIfUnchanged(billDoc))) return null;
+
+  // What the people other than the owner have paid and still owe, together.
+  const others = nextParticipants.filter((p) => !isOwnerRow(p, ownerId)).map((p) => paidAndDue(p, false));
+  await recordAudit({
+    actor: { kind: "user", id: String(sessionUserId), email: sessionUser.email ?? null },
+    action: "BILL_UPDATED",
+    targetType: "bill",
+    targetId: billId,
+    meta: {
+      title: nextTitle,
+      total: nextTotal,
+      previousTotal: prevTotal,
+      splitType: requestedSplit,
+      people: nextParticipants.length,
+      paidAmount: fromSatang(addSatang(...others.map((p) => toSatang(p.paidAmount)))),
+      due: fromSatang(addSatang(...others.map((p) => toSatang(p.due)))),
+    },
+  });
+
+  const hintParts: string[] = [];
+  if (prevTitle !== nextTitle) hintParts.push("ชื่อบิล");
+  if (itemsChanged) hintParts.push("รายการ/ราคา");
+  if (totalChanged) hintParts.push("ยอดรวม");
+  if (prevSplit !== requestedSplit) hintParts.push("วิธีหาร");
+  if (participantsChanged) hintParts.push("ผู้ร่วมบิล/ยอดของแต่ละคน");
+  if (prevDesc !== nextDescription) hintParts.push("หมายเหตุ");
+
+  if (hintParts.length > 0) {
+    try {
+      await notifyBillUpdated({ billId, actorUserId: sessionUserId, hint: hintParts.join(", ") });
+    } catch (err) {
+      console.error("⚠️ notifyBillUpdated failed:", err);
+    }
+  }
+
+  if (addedIds.length > 0) {
+    try {
+      await notifyBillAddedYou({ billId, actorUserId: sessionUserId });
+    } catch (err) {
+      console.error("⚠️ notifyBillAddedYou (on edit) failed:", err);
+    }
+  }
+
+  if (prevBillStatus !== "paid" && billDoc.billStatus === "paid") {
+    try {
+      await notifyBillClosed({ billId });
+    } catch (err) {
+      console.error("⚠️ notifyBillClosed failed:", err);
+    }
+  }
+
+  return NextResponse.json({ bill: await populatedBill(billId) }, { status: 200 });
 }
 
-export async function DELETE(
-  _req: NextRequest,
-  ctx: { params: Promise<{ billId: string }> },
-) {
-  try {
-    const session = await getServerSession(authOptions);
-    const sessionUserId = (session?.user as { id?: string } | undefined)?.id;
+/** The bill as the edit sheet gets it back. */
+function populatedBill(billId: string) {
+  return Bill.findById(billId)
+    .populate("createdBy", "name email bank bankAccountNumber promptPayPhone")
+    .populate("participants.userId", "name email")
+    .lean();
+}
 
-    if (!sessionUserId) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+export async function DELETE(_req: NextRequest, ctx: RouteContext) {
+  try {
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
+    const sessionUserId = sessionUser.id;
 
     const { billId } = await ctx.params;
+    if (!isObjectIdString(billId)) {
+      return NextResponse.json({ error: "Bill not found" }, { status: 404 });
+    }
 
     await connectMongoDB();
 
@@ -605,18 +609,23 @@ export async function DELETE(
       return NextResponse.json({ error: "Bill not found" }, { status: 404 });
     }
 
-    const ownerId = toIdString(billDoc.createdBy as unknown as IdLike);
-    const isOwner = String(sessionUserId) === String(ownerId);
-    if (!isOwner) {
+    if (String(sessionUserId) !== idOf(billDoc.createdBy)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     await Bill.deleteOne({ _id: billId });
+    await recordAudit({
+      actor: { kind: "user", id: String(sessionUserId), email: sessionUser.email ?? null },
+      action: "BILL_DELETED",
+      targetType: "bill",
+      targetId: billId,
+      meta: { title: billDoc.title, total: billDoc.totalPrice, stage: billDoc.stage },
+    });
+    // The transfers that paid this bill are free again, so the same slips can
+    // pay a bill made to replace it.
+    await SlipReference.deleteMany({ billId });
 
-    return NextResponse.json(
-      { message: "Bill deleted successfully" },
-      { status: 200 },
-    );
+    return NextResponse.json({ message: "Bill deleted successfully" }, { status: 200 });
   } catch (error) {
     console.error("❌ Error deleting bill:", error);
     return NextResponse.json({ error: "Server error" }, { status: 500 });

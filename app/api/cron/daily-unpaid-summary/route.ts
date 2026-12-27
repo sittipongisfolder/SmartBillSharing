@@ -7,6 +7,11 @@ import Bill from '@/models/bill';
 import Notification from '@/models/notification';
 import NotificationSettings from '@/models/notificationSettings';
 import { pushToUserLine } from '@/lib/lineNotify';
+import { canReceiveNotices } from '@/lib/noticeRecipient';
+import { amountDue } from '@/lib/billStatus';
+import { addSatang, fromSatang, toSatang } from '@/lib/money';
+import { recordCronRun } from '@/lib/serviceHealth';
+import type { CronCounts } from '@/models/serviceHealth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -58,17 +63,30 @@ function secretsMatch(given: string, expected: string): boolean {
 }
 
 export async function GET(req: Request) {
-  // กันยิงมั่วด้วย secret
-  const url = new URL(req.url);
-  const secretFromQuery = url.searchParams.get('secret') ?? '';
-  const secretFromHeader = extractBearerToken(req);
-  const secret = secretFromQuery || secretFromHeader;
+  // The secret comes in the Authorization header only (Vercel Cron sends it
+  // there). A secret in the address would be written to every access log.
+  const secret = extractBearerToken(req);
   const expected = process.env.CRON_SECRET ?? '';
   // Closed when the secret is not configured: an unset variable must not open the route.
   if (!expected || !secretsMatch(secret, expected)) {
     return NextResponse.json({ ok: false, message: 'Forbidden' } satisfies Res, { status: 403 });
   }
 
+  const startedAt = new Date();
+  const counts: CronCounts = { processed: 0, failedUsers: 0, linePushFailed: 0 };
+  let answer: NextResponse;
+  try {
+    answer = await sendSummaries(counts);
+  } catch (error) {
+    await recordCronRun({ startedAt, counts, crashed: true });
+    throw error;
+  }
+  await recordCronRun({ startedAt, counts });
+  return answer;
+}
+
+/** One run. Counts into `counts`, so a run that stops half way still says how far it came. */
+async function sendSummaries(counts: CronCounts): Promise<NextResponse> {
   await connectMongoDB();
 
   const now = new Date();
@@ -79,18 +97,20 @@ export async function GET(req: Request) {
     .select('userId dailySummaryEnabled lastDailySummaryAt')
     .lean();
 
-  let processed = 0;
   let scannedUsers = 0;
   let skippedDisabled = 0;
   let skippedAlreadySentToday = 0;
   let skippedNoUnpaid = 0;
+  let skippedAdmin = 0;
   let skippedAlreadyHasNotification = 0;
   let lineDelivered = 0;
   let lineSkippedNotLinked = 0;
-  let linePushFailed = 0;
 
   for (const s of settingsList) {
     scannedUsers += 1;
+
+    // One user's failure must not stop everyone after them.
+    try {
 
     if (s.dailySummaryEnabled === false) {
       skippedDisabled += 1;
@@ -105,6 +125,12 @@ export async function GET(req: Request) {
 
     const userId = s.userId as mongoose.Types.ObjectId;
 
+    // An Admin gets no summary. Nothing is marked or written for one.
+    if (!(await canReceiveNotices(userId))) {
+      skippedAdmin += 1;
+      continue;
+    }
+
     // bills ที่ user นี้ยัง unpaid
     // Published bills only: nobody owes anything on a draft yet.
     const bills = await Bill.find({
@@ -115,26 +141,32 @@ export async function GET(req: Request) {
       .lean();
 
     let unpaidCount = 0;
-    let totalOwed = 0;
+    let owedSatang = 0;
     let maxOverdueDays = 0;
 
     for (const b of bills) {
-      const participants = (b as unknown as { participants?: Array<{ userId?: unknown; paymentStatus?: string; amount?: number }> }).participants ?? [];
+      const participants = (b as unknown as { participants?: Array<{ userId?: unknown; paymentStatus?: string; amount?: number; paidAmount?: number }> }).participants ?? [];
       const me = participants.find((p) => String(p.userId ?? '') === String(userId) && p.paymentStatus === 'unpaid');
       if (!me) continue;
 
       unpaidCount += 1;
-      totalOwed += typeof me.amount === 'number' ? me.amount : 0;
+      // Someone who paid before their share was raised owes the rest, not the whole share.
+      owedSatang = addSatang(owedSatang, toSatang(amountDue(me)));
 
       const createdAt = (b as unknown as { createdAt?: Date }).createdAt ?? now;
       const overdue = daysBetween(new Date(createdAt), now);
       if (overdue > maxOverdueDays) maxOverdueDays = overdue;
     }
 
-    // ถ้าไม่ค้าง ไม่ต้องส่ง แต่ mark ว่าเช็ควันนี้แล้ว กันยิงซ้ำ
-    await NotificationSettings.updateOne({ userId }, { $set: { lastDailySummaryAt: now } });
+    const totalOwed = fromSatang(owedSatang);
+
+    // Marked as done for today only once the work for this user is finished:
+    // marking first would skip a user whose message failed to send.
+    const markDone = () =>
+      NotificationSettings.updateOne({ userId }, { $set: { lastDailySummaryAt: now } });
 
     if (unpaidCount === 0) {
+      await markDone();
       skippedNoUnpaid += 1;
       continue;
     }
@@ -148,6 +180,7 @@ export async function GET(req: Request) {
       .select('_id')
       .lean();
     if (already) {
+      await markDone();
       skippedAlreadyHasNotification += 1;
       continue;
     }
@@ -175,27 +208,34 @@ export async function GET(req: Request) {
 
     if (lineResult.ok) {
       lineDelivered += 1;
-    } else if (lineResult.reason === 'not_linked') {
+    } else if (lineResult.reason === 'not_linked' || lineResult.reason === 'not_recipient') {
       lineSkippedNotLinked += 1;
     } else {
-      linePushFailed += 1;
+      counts.linePushFailed += 1;
     }
 
-    processed += 1;
+    await markDone();
+    counts.processed += 1;
+    } catch (error) {
+      counts.failedUsers += 1;
+      console.error('Daily summary failed for one user:', error);
+    }
   }
 
   return NextResponse.json({
     ok: true,
     message: 'done',
-    processed,
+    processed: counts.processed,
     scannedUsers,
     skippedDisabled,
     skippedAlreadySentToday,
     skippedNoUnpaid,
+    skippedAdmin,
     skippedAlreadyHasNotification,
     lineDelivered,
     lineSkippedNotLinked,
-    linePushFailed,
+    linePushFailed: counts.linePushFailed,
+    failedUsers: counts.failedUsers,
     fixedDailySummaryHourTH: DAILY_SUMMARY_HOUR_TH,
   });
 }

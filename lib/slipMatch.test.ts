@@ -21,6 +21,12 @@ describe("maskedMatch, same length", () => {
     expect(maskedMatch("xxx-x-x3109-x", "1234567890")).toBe(false);
   });
 
+  it("refuses a mask of the right length that shows no digit, or too few", () => {
+    // Ten x's have the length of every phone number: that proves nothing.
+    expect(maskedMatch("xxxxxxxxxx", "0861237894")).toBe(false);
+    expect(maskedMatch("xxxxxxx894", "0861237894")).toBe(false);
+  });
+
   it("compares unmasked numbers exactly", () => {
     expect(maskedMatch("0861237894", "0861237894")).toBe(true);
     expect(maskedMatch("0861237894", "0861237890")).toBe(false);

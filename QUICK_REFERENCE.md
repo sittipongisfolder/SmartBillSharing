@@ -83,7 +83,7 @@
 | Numbers wrong | Refresh (F5) |
 | Image upload fails | Check Network tab for 413 error |
 | Database error | Restart: `npm run dev` |
-| Email not sending (dev) | Check terminal for reset link |
+| Email not sending (dev) | Check terminal for the confirmation or reset link |
 
 ---
 
@@ -159,7 +159,7 @@
 ```
 1. localhost:3000 → login
 2. /dashboard → bills list
-3. /open-bill/create-equal → create bill
+3. /open-bill → choose a way of splitting → /open-bill/new
 4. /bills/[billId] → view bill
 5. /bills/[billId]/pay → show PromptPay QR
 6. /i/[token] → guest access (new tab)

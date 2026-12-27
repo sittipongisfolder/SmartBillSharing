@@ -1,16 +1,12 @@
 import mongoose from "mongoose";
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession, DefaultUser } from "next-auth";
 
-import { authOptions } from "@/lib/authOptions";
+import { requireUser, isSessionUser } from "@/lib/adminAuth";
+import { FINDABLE_FIELDS, isFindable } from "@/lib/findableUser";
 import { connectMongoDB } from "@/lib/mongodb";
 import User from "@/models/user";
 import Notification from "@/models/notification";
 import FriendRelation, { buildPairKey } from "@/models/friendRelation";
-
-interface SessionUserWithId extends DefaultUser {
-  id: string;
-}
 
 interface AcceptRequestBody {
   fromUserId?: string;
@@ -23,17 +19,12 @@ function parseId(raw: string): mongoose.Types.ObjectId | null {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = (await getServerSession(authOptions)) as {
-      user: SessionUserWithId;
-    } | null;
-
-    if (!session?.user?.id) {
-      return NextResponse.json({ error: "ต้องเข้าสู่ระบบก่อน" }, { status: 401 });
-    }
+    const sessionUser = await requireUser();
+    if (!isSessionUser(sessionUser)) return sessionUser;
 
     const { fromUserId, notificationId } = (await req.json()) as AcceptRequestBody;
 
-    const currentUserId = parseId(session.user.id);
+    const currentUserId = parseId(sessionUser.id);
     if (!currentUserId) {
       return NextResponse.json({ error: "รหัสผู้ใช้ไม่ถูกต้อง" }, { status: 400 });
     }
@@ -62,6 +53,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "ไม่พบข้อมูลผู้ส่งคำขอ" }, { status: 400 });
     }
 
+    // An Admin cannot be added as a friend: a request stored before the account was
+    // promoted is answered as a request that does not exist, and nothing changes. So is one
+    // from a deleted user.
+    const requester = await User.findById(requesterId)
+      .select(`name ${FINDABLE_FIELDS}`)
+      .lean<{ name?: string; role?: string; deletedAt?: Date | null } | null>();
+    if (!isFindable(requester)) {
+      return NextResponse.json({ error: "ไม่พบคำขอจากผู้ใช้นี้" }, { status: 400 });
+    }
+
     const relation = await FriendRelation.findOneAndUpdate(
       {
         pairKey: buildPairKey(currentUserId.toString(), requesterId.toString()),
@@ -77,8 +78,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "ไม่พบคำขอจากผู้ใช้นี้" }, { status: 400 });
     }
 
-    const fromUser = await User.findById(requesterId).select("name").lean();
-    const fromUserName = (fromUser as { name?: string } | null)?.name?.trim() || "ผู้ใช้นี้";
+    const fromUserName = requester?.name?.trim() || "ผู้ใช้นี้";
 
     await Notification.updateMany(
       {

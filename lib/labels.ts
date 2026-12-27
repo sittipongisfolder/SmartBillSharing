@@ -2,9 +2,12 @@
 
 const SPLIT_TYPE_LABELS: Record<string, string> = {
   equal: "หารเท่ากัน",
-  percentage: "แบ่งตามเปอร์เซ็นต์",
-  personal: "แบ่งตามรายการ",
+  percentage: "ตามสัดส่วน",
+  personal: "ตามรายการ",
 };
+
+/** The ways of splitting, in the order every screen lists them (#100): most used first. */
+export const SPLIT_TYPE_ORDER = ["equal", "personal", "percentage"] as const;
 
 const PAYMENT_STATUS_LABELS: Record<string, string> = {
   unpaid: "ยังไม่จ่าย",

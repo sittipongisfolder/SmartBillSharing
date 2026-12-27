@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import mongoose from 'mongoose';
-import { createHash } from 'crypto';
 
 import { connectMongoDB } from '@/lib/mongodb';
 import Bill from '@/models/bill';
-import Guest from '@/models/guest';
 import GuestAccessLink from '@/models/guestAccessLink';
 import User from '@/models/user';
+import type { StoredChargeLine, StoredParts } from '@/lib/billCharges';
+import { computeBillStatus, isOwnerRow, paidAndDue } from '@/lib/billStatus';
+import { hashToken } from '@/lib/tokens';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,10 +16,10 @@ type ObjectIdLike = mongoose.Types.ObjectId | string | null | undefined;
 type PaymentStatus = 'unpaid' | 'paid';
 type BillStatus = 'unpaid' | 'pending' | 'paid';
 
+// What a guest needs to pay the owner. The owner's email is not part of it.
 type BillOwner = {
   _id?: ObjectIdLike;
   name?: string;
-  email?: string;
   bank?: string;
   bankAccountNumber?: string;
   promptPayPhone?: string;
@@ -40,6 +41,8 @@ type BillParticipant = {
   guestId?: ObjectIdLike;
   name: string;
   amount: number;
+  parts?: StoredParts;
+  paidAmount?: number;
   paymentStatus?: PaymentStatus;
   slipInfo?: SlipInfo;
 };
@@ -51,6 +54,10 @@ type BillLean = {
   createdAt?: Date;
   updatedAt?: Date;
   createdBy?: BillOwner | ObjectIdLike;
+  stage?: 'draft' | 'active';
+  totalPrice?: number;
+  splitType?: string;
+  chargeLines?: StoredChargeLine[];
   participants: BillParticipant[];
 };
 
@@ -66,13 +73,6 @@ type GuestAccessLinkLean = {
   lastUsedAt?: Date | null;
 };
 
-type GuestLean = {
-  _id?: ObjectIdLike;
-  name?: string;
-  displayName?: string;
-  guestName?: string;
-};
-
 function toIdString(value: unknown): string {
   if (!value) return '';
   if (typeof value === 'string') return value;
@@ -85,19 +85,6 @@ function toIdString(value: unknown): string {
   return '';
 }
 
-function hashGuestAccessToken(rawToken: string): string {
-  return createHash('sha256').update(rawToken.trim()).digest('hex');
-}
-
-function computeBillStatus(participants: BillParticipant[]): BillStatus {
-  if (!participants.length) return 'unpaid';
-
-  const paidCount = participants.filter((p) => p.paymentStatus === 'paid').length;
-
-  if (paidCount === 0) return 'unpaid';
-  if (paidCount === participants.length) return 'paid';
-  return 'pending';
-}
 
 async function resolveOwner(createdBy: BillLean['createdBy']): Promise<BillOwner | null> {
   if (!createdBy) return null;
@@ -107,7 +94,6 @@ async function resolveOwner(createdBy: BillLean['createdBy']): Promise<BillOwner
 
     if (
       maybeOwner.name ||
-      maybeOwner.email ||
       maybeOwner.bank ||
       maybeOwner.bankAccountNumber ||
       maybeOwner.promptPayPhone
@@ -115,7 +101,6 @@ async function resolveOwner(createdBy: BillLean['createdBy']): Promise<BillOwner
       return {
         _id: maybeOwner._id,
         name: maybeOwner.name ?? '',
-        email: maybeOwner.email ?? '',
         bank: maybeOwner.bank ?? '',
         bankAccountNumber: maybeOwner.bankAccountNumber ?? '',
         promptPayPhone: maybeOwner.promptPayPhone ?? '',
@@ -127,7 +112,7 @@ async function resolveOwner(createdBy: BillLean['createdBy']): Promise<BillOwner
   if (!ownerId) return null;
 
   const owner = (await User.findById(ownerId)
-    .select('name email bank bankAccountNumber promptPayPhone')
+    .select('name bank bankAccountNumber promptPayPhone')
     .lean()) as BillOwner | null;
 
   if (!owner) return null;
@@ -135,55 +120,17 @@ async function resolveOwner(createdBy: BillLean['createdBy']): Promise<BillOwner
   return {
     _id: owner._id,
     name: owner.name ?? '',
-    email: owner.email ?? '',
     bank: owner.bank ?? '',
     bankAccountNumber: owner.bankAccountNumber ?? '',
     promptPayPhone: owner.promptPayPhone ?? '',
   };
 }
 
-async function resolveGuestName(guestId: ObjectIdLike): Promise<string> {
+/** The guest's own row, found by the guest's id: a name could be another guest's. */
+function findParticipantIndexForGuest(participants: BillParticipant[], guestId: ObjectIdLike): number {
   const guestIdStr = toIdString(guestId);
-  if (!guestIdStr) return '';
-
-  const guest = (await Guest.findById(guestIdStr)
-    .select('name displayName guestName')
-    .lean()) as GuestLean | null;
-
-  if (!guest) return '';
-
-  return guest.name?.trim() || guest.displayName?.trim() || guest.guestName?.trim() || '';
-}
-
-function findParticipantIndexForGuest(
-  participants: BillParticipant[],
-  guestId: ObjectIdLike,
-  guestName: string,
-): number {
-  const guestIdStr = toIdString(guestId);
-
-  if (guestIdStr) {
-    const indexByGuestId = participants.findIndex(
-      (participant) => toIdString(participant.guestId) === guestIdStr,
-    );
-    if (indexByGuestId >= 0) return indexByGuestId;
-  }
-
-  const normalizedGuestName = guestName.trim().toLowerCase();
-  if (normalizedGuestName) {
-    const indexByName = participants.findIndex((participant) => {
-      const participantName = participant.name.trim().toLowerCase();
-      const participantKind = participant.kind ?? '';
-      return (
-        participantName === normalizedGuestName &&
-        (participantKind === 'guest' || participantKind === 'guest_placeholder')
-      );
-    });
-
-    if (indexByName >= 0) return indexByName;
-  }
-
-  return -1;
+  if (!guestIdStr) return -1;
+  return participants.findIndex((participant) => toIdString(participant.guestId) === guestIdStr);
 }
 
 function errorJson(message: string, status: number) {
@@ -199,12 +146,12 @@ export async function GET(
     const rawToken = token?.trim();
 
     if (!rawToken) {
-      return errorJson('Guest access token is required', 400);
+      return errorJson('ลิงก์ไม่ถูกต้อง', 400);
     }
 
     await connectMongoDB();
 
-    const tokenHash = hashGuestAccessToken(rawToken);
+    const tokenHash = hashToken(rawToken);
 
     const access = (await GuestAccessLink.findOne({
       tokenHash,
@@ -212,33 +159,28 @@ export async function GET(
     }).lean()) as GuestAccessLinkLean | null;
 
     if (!access) {
-      return errorJson('Guest access not found', 404);
+      return errorJson('ลิงก์นี้ใช้ไม่ได้แล้ว กรุณาเปิดลิงก์เชิญจากเจ้าของบิลอีกครั้ง', 404);
     }
 
     if (access.expiresAt && access.expiresAt.getTime() < Date.now()) {
-      return errorJson('Guest access token has expired', 403);
+      return errorJson('ลิงก์นี้หมดอายุแล้ว กรุณาเปิดลิงก์เชิญจากเจ้าของบิลอีกครั้ง', 403);
     }
 
     const bill = (await Bill.findById(access.billId).lean()) as BillLean | null;
 
     if (!bill) {
-      return errorJson('Bill not found', 404);
+      return errorJson('ไม่พบบิลนี้ อาจถูกลบหรือฉบับร่างหมดอายุแล้ว', 404);
     }
 
-    const guestName = await resolveGuestName(access.guestId);
-    const participantIndex = findParticipantIndexForGuest(
-      bill.participants,
-      access.guestId,
-      guestName,
-    );
+    const participantIndex = findParticipantIndexForGuest(bill.participants, access.guestId);
 
     if (participantIndex < 0) {
-      return errorJson('This guest access is not linked to a participant in this bill', 403);
+      return errorJson('คุณไม่ได้อยู่ในบิลนี้แล้ว เจ้าของบิลอาจนำชื่อของคุณออก', 403);
     }
 
     const me = bill.participants[participantIndex];
     const owner = await resolveOwner(bill.createdBy);
-    const billStatus = bill.billStatus ?? computeBillStatus(bill.participants);
+    const billStatus = bill.billStatus ?? computeBillStatus(bill.participants, bill.createdBy);
 
     await GuestAccessLink.updateOne(
       { _id: access._id },
@@ -251,6 +193,11 @@ export async function GET(
         _id: toIdString(bill._id),
         title: bill.title,
         billStatus,
+        // A draft's amounts can still change: the pay page tells the guest to wait.
+        stage: bill.stage === 'draft' ? 'draft' : 'active',
+        totalPrice: Number(bill.totalPrice ?? 0),
+        splitType: bill.splitType ?? '',
+        chargeLines: bill.chargeLines,
         createdAt: bill.createdAt ?? null,
         updatedAt: bill.updatedAt ?? null,
         createdBy: owner,
@@ -262,6 +209,7 @@ export async function GET(
           name: participant.name,
           amount: Number(participant.amount ?? 0),
           paymentStatus: participant.paymentStatus ?? 'unpaid',
+          ...paidAndDue(participant, isOwnerRow(participant, bill.createdBy)),
           // A guest sees only their own slip, as a registered participant does.
           slipInfo: index === participantIndex ? participant.slipInfo ?? null : null,
           canUploadSlip: index === participantIndex && participant.paymentStatus !== 'paid',
@@ -272,7 +220,10 @@ export async function GET(
         guestId: toIdString(me.guestId || access.guestId),
         name: me.name,
         amount: Number(me.amount ?? 0),
+        // The parts of their own Share; everyone else on the bill is one amount.
+        parts: me.parts,
         paymentStatus: me.paymentStatus ?? 'unpaid',
+        ...paidAndDue(me, false),
         slipInfo: me.slipInfo ?? null,
       },
 
@@ -283,6 +234,7 @@ export async function GET(
         name: me.name,
         amount: Number(me.amount ?? 0),
         paymentStatus: me.paymentStatus ?? 'unpaid',
+        ...paidAndDue(me, false),
         slipInfo: me.slipInfo ?? null,
       },
 
@@ -295,6 +247,6 @@ export async function GET(
     });
   } catch (error) {
     console.error('GET /api/guest/access/[token]/bill error:', error);
-    return errorJson('Failed to load bill via guest access', 500);
+    return errorJson('โหลดบิลไม่สำเร็จ กรุณาลองอีกครั้ง', 500);
   }
 }

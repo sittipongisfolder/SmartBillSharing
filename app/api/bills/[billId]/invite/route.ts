@@ -1,13 +1,21 @@
 import mongoose from "mongoose";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/authOptions";
+import { requireUser, isSessionUser } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
 import Invite from "@/models/invite";
 import { createInvitePublicToken, generateToken, hashToken } from "@/lib/tokens";
 import { isRecord } from "@/lib/typeGuards";
 import GuestAccessLink from "@/models/guestAccessLink";
+import { INVITE_LIFETIME_MS, inviteExpiresAt, isInviteExpired } from "@/lib/inviteExpiry";
+
+type InviteLean = {
+  _id: unknown;
+  expiresAt?: Date | null;
+  createdAt?: Date | null;
+  maxUses?: number | null;
+  guestId?: unknown;
+};
 
 export const runtime = "nodejs";
 
@@ -19,10 +27,6 @@ type CreateInviteBody = {
 type RouteContext = {
   params: Promise<{ billId: string }>;
 };
-
-function isInviteNotExpired(expiresAt?: Date | null): boolean {
-  return !expiresAt || expiresAt.getTime() > Date.now();
-}
 
 function idToString(v: unknown): string {
   if (!v) return "";
@@ -39,17 +43,15 @@ function isParticipantPaid(participant: { paymentStatus?: unknown } | undefined)
 }
 
 export async function POST(req: Request, { params }: RouteContext) {
+  // First, so an Admin is refused whatever else the request gets wrong.
+  const sessionUser = await requireUser();
+  if (!isSessionUser(sessionUser)) return sessionUser;
+  const userId = sessionUser.id;
+
   const { billId } = await params;
 
   if (!mongoose.Types.ObjectId.isValid(billId)) {
     return NextResponse.json({ error: "billId ไม่ถูกต้อง" }, { status: 400 });
-  }
-
-  const session = await getServerSession(authOptions);
-  const userId = session?.user?.id;
-
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   const bodyUnknown: unknown = await req.json().catch(() => ({}));
@@ -123,7 +125,9 @@ export async function POST(req: Request, { params }: RouteContext) {
     );
   }
 
-  const expiresAt: Date | null = null;
+  // An invite is for joining a draft, and a draft lives a day at a time: a
+  // link nobody used stops working after a week.
+  const expiresAt: Date | null = new Date(Date.now() + INVITE_LIFETIME_MS);
 
   const existingInvite = (await Invite.findOne({
     billId: bill._id,
@@ -131,19 +135,13 @@ export async function POST(req: Request, { params }: RouteContext) {
     revoked: false,
   })
     .sort({ createdAt: -1 })
-    .lean()) as
-    | {
-        _id: unknown;
-        expiresAt?: Date | null;
-        maxUses?: number | null;
-      }
-    | null;
+    .lean()) as InviteLean | null;
 
-  if (existingInvite && isInviteNotExpired(existingInvite.expiresAt)) {
+  if (existingInvite && !isInviteExpired(existingInvite)) {
     const inviteToken = createInvitePublicToken(idToString(existingInvite._id));
     return NextResponse.json({
       invitePath: `/i/${inviteToken}`,
-      expiresAt: existingInvite.expiresAt ?? null,
+      expiresAt: inviteExpiresAt(existingInvite),
       maxUses: existingInvite.maxUses ?? maxUses,
       participantId: idToString(participant._id),
       participantName: participant.name,
@@ -189,6 +187,11 @@ export async function POST(req: Request, { params }: RouteContext) {
 }
 
 export async function GET(req: Request, { params }: RouteContext) {
+  // First, so an Admin is refused whatever else the request gets wrong.
+  const sessionUser = await requireUser();
+  if (!isSessionUser(sessionUser)) return sessionUser;
+  const userId = sessionUser.id;
+
   const { billId } = await params;
 
   if (!mongoose.Types.ObjectId.isValid(billId)) {
@@ -201,13 +204,6 @@ export async function GET(req: Request, { params }: RouteContext) {
       { error: "participantId ไม่ถูกต้อง" },
       { status: 400 },
     );
-  }
-
-  const session = await getServerSession(authOptions);
-  const userId = session?.user?.id;
-
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   await connectMongoDB();
@@ -245,14 +241,7 @@ export async function GET(req: Request, { params }: RouteContext) {
     revoked: false,
   })
     .sort({ createdAt: -1 })
-    .lean()) as
-    | {
-        _id: unknown;
-        expiresAt?: Date | null;
-        maxUses?: number | null;
-        guestId?: unknown;
-      }
-    | null;
+    .lean()) as InviteLean | null;
 
   const participantGuestId = idToString((participant as { guestId?: unknown }).guestId);
 
@@ -263,23 +252,16 @@ export async function GET(req: Request, { params }: RouteContext) {
         revoked: false,
       })
         .sort({ createdAt: -1 })
-        .lean()) as
-        | {
-            _id: unknown;
-            expiresAt?: Date | null;
-            maxUses?: number | null;
-            guestId?: unknown;
-          }
-        | null)
+        .lean()) as InviteLean | null)
     : null;
 
   const effectiveInvite = invite ?? inviteByGuest;
 
-  if (effectiveInvite && isInviteNotExpired(effectiveInvite.expiresAt)) {
+  if (effectiveInvite && !isInviteExpired(effectiveInvite)) {
     const inviteToken = createInvitePublicToken(idToString(effectiveInvite._id));
     return NextResponse.json({
       invitePath: `/i/${inviteToken}`,
-      expiresAt: effectiveInvite.expiresAt ?? null,
+      expiresAt: inviteExpiresAt(effectiveInvite),
       maxUses: effectiveInvite.maxUses ?? null,
       participantId,
       participantName: participant.name,

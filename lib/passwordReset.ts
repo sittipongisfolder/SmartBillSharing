@@ -2,18 +2,18 @@ import crypto from 'crypto';
 
 const PASSWORD_RESET_TTL_MS = 1000 * 60 * 30;
 
-function resolveAppUrl() {
+/** The app's public address, for links in emails. */
+export function resolveAppUrl() {
   const baseUrl =
     process.env.NEXTAUTH_URL ??
     process.env.APP_URL ??
     (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null) ??
     'http://localhost:3000';
 
-  return baseUrl.replace(/\/$/, '');
-}
-
-export function validatePassword(password: string) {
-  return password.trim().length >= 8;
+  // A value saved without its scheme would make a link that mail apps do not
+  // treat as a link.
+  const withScheme = /^https?:\/\//i.test(baseUrl) ? baseUrl : `https://${baseUrl}`;
+  return withScheme.replace(/\/$/, '');
 }
 
 export function createPasswordResetToken() {

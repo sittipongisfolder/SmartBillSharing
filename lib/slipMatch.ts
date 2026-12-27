@@ -13,6 +13,11 @@ export function maskedMatch(maskedRaw: string, plainRaw: string): boolean {
 
   if (!masked || !plain) return false;
 
+  // A mask of only x (or nearly) says nothing about who received the money:
+  // "xxxxxxxxxx" has the right length for every phone number.
+  const knownDigits = masked.replace(/x/g, "").length;
+  if (knownDigits < MIN_KNOWN_DIGITS) return false;
+
   // Same length: every known digit must sit at its own position.
   if (masked.length === plain.length) {
     if (!masked.includes("x")) return masked === plain;
@@ -23,8 +28,6 @@ export function maskedMatch(maskedRaw: string, plainRaw: string): boolean {
   // stored number has): the known digits must all appear, in order, with the
   // slip's first and last known digits anchored where the mask puts them.
   // A mask that starts and ends with x used to match any number here.
-  const knownDigits = masked.replace(/x/g, "").length;
-  if (knownDigits < MIN_KNOWN_DIGITS) return false;
 
   const pattern = masked.replace(/x+/g, "\\d+");
   return new RegExp("^" + pattern + "$").test(plain);
