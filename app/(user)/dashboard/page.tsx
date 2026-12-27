@@ -9,6 +9,7 @@ import AccountChecklist from '@/components/AccountChecklist';
 import { Leader, Receipt } from '@/components/ui/Receipt';
 import { api } from '@/lib/client/api';
 import { participantName, viewBill, type ApiBill, type BillForViewer, ownerName } from '@/lib/client/billView';
+import { draftState, expiryText, type DraftSummary } from '@/lib/client/draftSummary';
 import { formatAmount } from '@/lib/money';
 import { formatThaiDate } from '@/lib/dates';
 
@@ -59,22 +60,40 @@ function WaitingRow({ view }: { view: BillForViewer }) {
   );
 }
 
+function DraftRow({ draft }: { draft: DraftSummary }) {
+  return (
+    <li className="flex items-center gap-3 py-3">
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-medium text-ink">{draft.title}</p>
+        <p className={`text-sm ${draft.hasDeleted ? 'text-owe' : 'text-ink-soft'}`}>{draftState(draft)}</p>
+        <p className="text-sm text-ink-soft">{expiryText(draft.expiresAt)}</p>
+      </div>
+      <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
+        <span className="amount text-lg font-bold text-ink">{formatAmount(draft.totalPrice)}</span>
+        <Link href={`/open-bill/new?draft=${draft._id}`} className="btn btn-quiet btn-sm" aria-label={`ทำต่อ ${draft.title}`}>
+          ทำต่อ
+        </Link>
+      </div>
+    </li>
+  );
+}
+
 export default function Dashboard() {
   const { data: session } = useSession();
   const viewerId = (session?.user as { id?: string } | undefined)?.id ?? '';
   const firstName = (session?.user?.name ?? '').split(/\s+/)[0];
 
   const [bills, setBills] = useState<ApiBill[] | null>(null);
+  const [drafts, setDrafts] = useState<DraftSummary[]>([]);
   const [failed, setFailed] = useState(false);
 
   const load = useCallback(async () => {
-    try {
-      const data = await api<{ bills: ApiBill[] }>('/api/bills');
-      setBills(data.bills ?? []);
-      setFailed(false);
-    } catch {
-      setFailed(true);
-    }
+    // Each list shows as soon as its own answer comes, whatever the other one does.
+    const got = await Promise.allSettled([
+      api<{ bills: ApiBill[] }>('/api/bills').then((data) => setBills(data.bills ?? [])),
+      api<{ drafts: DraftSummary[] }>('/api/bills/draft').then((data) => setDrafts(data.drafts ?? [])),
+    ]);
+    setFailed(got.some((one) => one.status === 'rejected'));
   }, []);
 
   useEffect(() => {
@@ -129,7 +148,6 @@ export default function Dashboard() {
         </section>
 
         <div className="space-y-6">
-          <AccountChecklist />
           {failed ? (
             <div className="note note-error">
               โหลดบิลไม่สำเร็จ{' '}
@@ -138,6 +156,21 @@ export default function Dashboard() {
               </button>
             </div>
           ) : null}
+
+          {drafts.length > 0 ? (
+            <section className="panel px-4 py-3" aria-labelledby="drafts-title">
+              <h2 id="drafts-title" className="text-lg font-bold text-ink">
+                บิลที่ทำค้างไว้
+              </h2>
+              <ul className="divide-y divide-line-soft">
+                {drafts.map((draft) => (
+                  <DraftRow key={draft._id} draft={draft} />
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          <AccountChecklist />
 
           <section className="panel px-4 py-3" aria-labelledby="to-pay-title">
             <div className="flex items-baseline justify-between gap-3">

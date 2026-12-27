@@ -255,6 +255,7 @@ const SCENARIOS: Record<string, Partial<Record<Method, Scenario>>> = {
     POST: { writes: true, build: () => ({ body: { title: "Dinner", splitType: "percentage", items: [{ items: "Pizza", price: 120 }], totalPrice: 120, participants: participantsWithShares } }) },
   },
   "bills/draft": {
+    GET: { writes: false, build: () => ({}) },
     POST: { writes: true, build: () => ({ body: { splitType: "percentage", title: "Dinner", items: [{ items: "Pizza", price: 120 }], participants: participantsWithShares } }) },
   },
   "bills/[billId]": {

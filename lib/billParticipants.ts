@@ -88,6 +88,14 @@ export async function reopensForDeleted(rows: Array<{ userId?: unknown; dueBefor
   return reopened.length > 0 && anyDeleted([...reopened.map((p) => idOf(p.userId)), idOf(billOwner)]);
 }
 
+/** Which of these accounts were deleted. */
+export async function deletedAmong(ids: string[]): Promise<Set<string>> {
+  const asked = [...new Set(ids.filter(isObjectIdString))];
+  if (asked.length === 0) return new Set();
+  const gone = await User.find({ _id: { $in: asked }, deletedAt: { $ne: null } }).select("_id").lean();
+  return new Set(gone.map((u) => String(u._id)));
+}
+
 /** Whether one of these accounts was deleted. */
 export async function anyDeleted(ids: string[]): Promise<boolean> {
   return Boolean(await User.exists({ _id: { $in: ids.filter(isObjectIdString) }, deletedAt: { $ne: null } }));
