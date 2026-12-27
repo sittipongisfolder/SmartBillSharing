@@ -16,11 +16,13 @@ import {
   checkShares,
   addableUserIds,
   keepDeletedName,
+  reopensForDeleted,
+  DELETED_OWES_TEXT,
   NOT_ADDABLE_TEXT,
   isSplitType,
   type SplitType,
 } from "@/lib/billParticipants";
-import { addSatang, fromSatang, moneyInSatang, parseMoney, splitEqually, toSatang } from "@/lib/money";
+import { addSatang, editedEqualShares, fromSatang, moneyInSatang, parseMoney, toSatang } from "@/lib/money";
 import { isObjectIdString } from "@/lib/validation";
 import { recordAudit } from "@/lib/audit";
 import { DELETED_USER_NAME } from "@/lib/deletedUser";
@@ -438,7 +440,8 @@ async function editBill(billId: string, body: UpdateBillBody, sessionUser: Sessi
   }
 
   if (requestedSplit === "equal") {
-    const shares = splitEqually(nextTotal, rows.length);
+    const stored = { total: prevTotal, people: oldParticipants.map((p) => ({ userId: idOf(p.userId), amount: Number(p.amount) || 0 })) };
+    const shares = editedEqualShares(nextTotal, rows.map((p) => p.userId), prevSplit === "equal" ? stored : null);
     rows.forEach((p, index) => {
       p.amount = shares[index] ?? 0;
     });
@@ -506,6 +509,15 @@ async function editBill(billId: string, body: UpdateBillBody, sessionUser: Sessi
     });
     if (asked !== stored) return NextResponse.json({ error: BILL_CHANGED_TEXT }, { status: 409 });
     return NextResponse.json({ bill: await populatedBill(billId) }, { status: 200 });
+  }
+
+  const dues = nextParticipants.flatMap((p) => {
+    const old = oldByUserId.get(idOf(p.userId));
+    const owners = isOwnerRow(p, ownerId);
+    return old ? [{ userId: p.userId, dueBefore: paidAndDue(old, owners).due, due: paidAndDue(p, owners).due }] : [];
+  });
+  if (await reopensForDeleted(dues, ownerId)) {
+    return NextResponse.json({ error: DELETED_OWES_TEXT }, { status: 409 });
   }
 
   billDoc.title = nextTitle;

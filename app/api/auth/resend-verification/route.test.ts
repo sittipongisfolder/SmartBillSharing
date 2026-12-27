@@ -3,15 +3,15 @@ import mongoose from "mongoose";
 import { NextRequest } from "next/server";
 
 // Ticket #45: asking for the registration link again, and the limits it shares
-// with register. Mocks: nodemailer, and Next's after(), whose tasks wait in a
+// with register. Mocks: nodemailer, and lib/afterResponse.ts, whose tasks wait in a
 // list until the test runs them. The routes, mongoose and the database are real.
 const { sendMail, afterTasks } = vi.hoisted(() => ({ sendMail: vi.fn(), afterTasks: [] as Array<() => Promise<void>> }));
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail }) } }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
-vi.mock("next/server", async (original) => ({
-  ...(await original<typeof import("next/server")>()),
-  after: (task: () => Promise<void>) => void afterTasks.push(task),
-}));
+vi.mock("@/lib/afterResponse", async (original) => {
+  const { runLogged } = await original<typeof import("@/lib/afterResponse")>();
+  return { afterResponse: (what: string, work: () => Promise<unknown>) => void afterTasks.push(() => runLogged(what, work)) };
+});
 
 import { DELETED_EMAIL_DOMAIN } from "@/lib/deletedUser";
 import { hashToken } from "@/lib/tokens";

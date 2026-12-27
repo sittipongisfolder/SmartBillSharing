@@ -5,14 +5,14 @@ import { NextRequest } from "next/server";
 
 // Ticket #6: pressing the button on the mailed link's page creates the account.
 // Each token comes from the real register route and the mail it sends. Mocks:
-// nodemailer, and Next's after(), whose tasks run when the test says so.
+// nodemailer, and lib/afterResponse.ts, whose tasks run when the test says so.
 const { sendMail, afterTasks } = vi.hoisted(() => ({ sendMail: vi.fn(), afterTasks: [] as Array<() => Promise<void>> }));
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail }) } }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
-vi.mock("next/server", async (original) => ({
-  ...(await original<typeof import("next/server")>()),
-  after: (task: () => Promise<void>) => void afterTasks.push(task),
-}));
+vi.mock("@/lib/afterResponse", async (original) => {
+  const { runLogged } = await original<typeof import("@/lib/afterResponse")>();
+  return { afterResponse: (what: string, work: () => Promise<unknown>) => void afterTasks.push(() => runLogged(what, work)) };
+});
 
 import { authOptions } from "@/lib/authOptions";
 import { messageFrom } from "@/lib/client/api";

@@ -2,35 +2,33 @@ import { describe, expect, it } from "vitest";
 import { payStep, refusalNeedsReload } from "./payStep";
 
 // Issue #71, decided on 7 Dec 2026: a Guest with a 0.00 share on an open bill
-// owes nothing, so the pay page offers no transfer. Everyone else as before.
-const GUEST = { isGuest: true, paid: false, isDraft: false, notOnBill: false, share: 0 };
+// owes nothing, so the pay page offers no transfer. From 27 Dec 2026 the same
+// holds for a signed-in member, who can open the page by its address: the rule
+// no longer asks who it is.
+const ZERO = { paid: false, isDraft: false, notOnBill: false, share: 0 };
 
 describe("what the pay page offers", () => {
-  it("tells a Guest with a 0.00 share that nothing is owed", () => {
-    expect(payStep(GUEST)).toBe("nothingOwed");
+  it("tells a person with a 0.00 share that nothing is owed", () => {
+    expect(payStep(ZERO)).toBe("nothingOwed");
   });
 
-  it("offers a Guest the transfer for any amount owed, one satang included", () => {
-    expect(payStep({ ...GUEST, share: 0.01 })).toBe("transfer");
-    expect(payStep({ ...GUEST, share: 120 })).toBe("transfer");
+  it("offers the transfer for any amount owed, one satang included", () => {
+    expect(payStep({ ...ZERO, share: 0.01 })).toBe("transfer");
+    expect(payStep({ ...ZERO, share: 120 })).toBe("transfer");
   });
 
-  it("keeps a Guest who paid on the paid panel, whatever the share is now", () => {
-    expect(payStep({ ...GUEST, paid: true })).toBe("paid");
-    expect(payStep({ ...GUEST, paid: true, share: 50 })).toBe("paid");
+  it("keeps a person who paid on the paid panel, whatever the share is now", () => {
+    expect(payStep({ ...ZERO, paid: true })).toBe("paid");
+    expect(payStep({ ...ZERO, paid: true, share: 50 })).toBe("paid");
   });
 
   it("offers nothing on a draft: the owner may still change the share", () => {
-    expect(payStep({ ...GUEST, isDraft: true })).toBe("none");
-    expect(payStep({ ...GUEST, isDraft: true, share: 120 })).toBe("none");
+    expect(payStep({ ...ZERO, isDraft: true })).toBe("none");
+    expect(payStep({ ...ZERO, isDraft: true, share: 120 })).toBe("none");
   });
 
-  it("changes nothing for a signed-in member", () => {
-    const member = { ...GUEST, isGuest: false };
-    expect(payStep(member)).toBe("transfer");
-    expect(payStep({ ...member, share: 120 })).toBe("transfer");
-    expect(payStep({ ...member, notOnBill: true })).toBe("none");
-    expect(payStep({ ...member, paid: true })).toBe("paid");
+  it("offers nothing to someone who is not on the bill", () => {
+    expect(payStep({ ...ZERO, notOnBill: true })).toBe("none");
   });
 });
 

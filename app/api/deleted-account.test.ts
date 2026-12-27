@@ -33,6 +33,7 @@ import { POST as forgotPassword } from "@/app/api/auth/forgot-password/route";
 import { POST as resetPassword } from "@/app/api/auth/reset-password/route";
 import { GET as listBills, POST as createBill } from "@/app/api/bills/route";
 import { GET as openBill, PATCH as editBill } from "@/app/api/bills/[billId]/route";
+import { PATCH as setPayment } from "@/app/api/bills/[billId]/participants/route";
 import { PATCH as saveDraft } from "@/app/api/bills/[billId]/draft/route";
 import { PATCH as publishDraft } from "@/app/api/bills/[billId]/publish/route";
 import { POST as createDraft } from "@/app/api/bills/draft/route";
@@ -389,6 +390,72 @@ describe("a bill with a deleted person still works for the others", () => {
     const participants = stale.map(({ participantId, name }) => ({ _id: participantId, name }));
     expect((await adminEditBill(new Request("http://localhost", { method: "PUT", body: JSON.stringify({ participants }) }), at(billId))).status).toBe(200);
     expect(await namesOn(billId)).toEqual(kept);
+  });
+
+  describe("no share is left open that nobody can pay or receive", () => {
+    const id = oid(0x71);
+    const rowId = (n: number) => String((people()[n] as { _id: unknown })._id);
+    const admins = (body: unknown) => { session(admin, "admin"); return adminEditBill(new Request("http://localhost", { method: "PUT", body: JSON.stringify(body) }), at(id)); };
+    const owners = (n: number, paymentStatus: string) => { session(me); return setPayment(request("http://localhost", { participantId: rowId(n), paymentStatus }, "PATCH"), at(id)); };
+    const edit = (amounts: number[]) => {
+      session(me);
+      const participants = [me, gone, cat].map((userId, i) => ({ userId: String(userId), name: "x", amount: amounts[i] }));
+      return editBill(request("http://localhost", { totalPrice: 90, splitType: "percentage", participants }, "PATCH"), at(id));
+    };
+    const stored = () => table("bills").findOne({ _id: id });
+
+    it.each<[string, () => Promise<Response>]>([
+      ["the Owner sets the deleted person back to unpaid", () => owners(1, "unpaid")],
+      ["an Admin does", () => admins({ participants: [{ _id: rowId(1), paymentStatus: "unpaid" }] })],
+      ["the Owner raises their share", () => edit([20, 40, 30])],
+      ["an Admin raises their share", () => admins({ participants: [{ _id: rowId(0), amount: 20 }, { _id: rowId(1), amount: 40 }] })],
+    ])("%s: 409, nothing written", async (_name, send) => {
+      await insertBill(id);
+      const before = await stored();
+      const res = await answer(await send());
+      expect([res.status, res.body.error]).toEqual([409, expect.stringContaining("ถูกลบ")]);
+      expect(await stored()).toEqual(before);
+      expect(await table("auditlogs").countDocuments()).toBe(0);
+    });
+
+    // An account can be deleted with an unpaid share of 0.00: nothing was owed.
+    it.each<[string, () => Promise<Response>]>([
+      ["the Owner", () => edit([30, 30, 30])],
+      ["an Admin", () => admins({ participants: [{ _id: rowId(0), amount: 30 }, { _id: rowId(1), amount: 30 }] })],
+    ])("an unpaid 0.00 share of theirs cannot be raised by %s", async (_name, send) => {
+      await insertBill(id, { splitType: "percentage", participants: [row(me, "Me", 60), row(gone, DELETED_NAME, 0, "unpaid"), row(cat, "Cat", 30)] });
+      const before = await stored();
+      expect((await send()).status).toBe(409);
+      expect(await stored()).toEqual(before);
+    });
+
+    it("a new title on an equal bill whose odd satang lies on another row than today's split saves, and moves no share", async () => {
+      await insertBill(id, { totalPrice: 100.01, participants: [row(me, "Me", 33.33), row(gone, DELETED_NAME, 33.33), row(cat, "Cat", 33.35)] });
+      session(me);
+      const participants = [[me, 33.34], [gone, 33.34], [cat, 33.33]].map(([userId, amount]) => ({ userId: String(userId), name: "x", amount }));
+      const res = await editBill(request("http://localhost", { title: "Trip 2", totalPrice: 100.01, splitType: "equal", participants }, "PATCH"), at(id));
+      expect(res.status).toBe(200);
+      const after = await stored();
+      expect(after!.title).toBe("Trip 2");
+      expect((after!.participants as Row[]).map((p) => [p.amount, p.paymentStatus])).toEqual([[33.33, "paid"], [33.33, "paid"], [33.35, "paid"]]);
+    });
+
+    it("on a deleted Owner's bill an Admin can set nobody back to unpaid: there is nobody to pay", async () => {
+      await insertBill(id, { createdBy: gone });
+      const before = await stored();
+      expect((await admins({ participants: [{ _id: rowId(2), paymentStatus: "unpaid" }] })).status).toBe(409);
+      expect(await stored()).toEqual(before);
+    });
+
+    it.each<[string, () => Promise<Response>]>([
+      ["a living person can be set back to unpaid by the Owner", () => owners(2, "unpaid")],
+      ["and by an Admin", () => admins({ participants: [{ _id: rowId(2), paymentStatus: "unpaid" }] })],
+      ["the deleted person's share can be lowered", () => edit([40, 20, 30])],
+      ["the form of an Admin that sends the stored statuses back saves", () => admins({ title: "Trip 2", participants: people().map((p) => ({ _id: String(p._id), paymentStatus: "paid", amount: 30 })) })],
+    ])("%s", async (_name, send) => {
+      await insertBill(id);
+      expect((await send()).status).toBe(200);
+    });
   });
 
   describe("a person whose erasure was refused half way (alive, but the bill shows the deleted name)", () => {

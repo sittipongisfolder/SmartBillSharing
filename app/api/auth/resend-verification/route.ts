@@ -8,13 +8,13 @@ import { RATE_LIMITS, clientIp, consumeRateLimit } from "@/lib/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-// The mail is sent after the answer, within this limit (as in register).
+// The mail is sent beside the answer, within this limit (as in register).
 export const maxDuration = 60;
 
 /**
  * Mails a new link for a pending registration. The answer is the same whether
- * the address has one or not and whether a limit was reached, and it is given
- * before anything about the address is read, so its time tells nothing either.
+ * the address has one or not and whether a limit was reached, and it waits for
+ * nothing that is read about the address, so its time tells nothing either.
  */
 export async function POST(req: Request) {
   const body = ((await req.json().catch(() => null)) ?? {}) as { email?: unknown };
