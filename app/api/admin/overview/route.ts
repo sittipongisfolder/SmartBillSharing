@@ -6,6 +6,7 @@ import AuditLog from "@/models/auditLog";
 import { isAdminUser, requireAdmin } from "@/lib/adminAuth";
 import { bangkokStartOfDay } from "@/lib/adminQuery";
 import { auditMetaForDisplay } from "@/lib/auditMeta";
+import { DUE_OF_UNPAID_ROW, NOT_OWNER_ROW } from "@/lib/billStatus";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -54,10 +55,10 @@ export async function GET() {
       {
         $match: {
           "participants.paymentStatus": "unpaid",
-          $expr: { $ne: ["$participants.userId", "$createdBy"] },
+          $expr: NOT_OWNER_ROW,
         },
       },
-      { $group: { _id: null, amount: { $sum: "$participants.amount" }, shares: { $sum: 1 } } },
+      { $group: { _id: null, amount: { $sum: DUE_OF_UNPAID_ROW }, shares: { $sum: 1 } } },
     ]),
     Bill.aggregate<{ _id: string; bills: number; amount: number }>([
       { $match: { ...published, createdAt: { $gte: fortnight } } },
