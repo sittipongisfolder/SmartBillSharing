@@ -166,3 +166,33 @@ describe("a share total that does not add up", () => {
     expect(bill.participants.map((p: { amount: number }) => p.amount)).toEqual(ADDS_UP);
   });
 });
+
+// #95: a Bill total typed above or below the items (a service charge, a discount).
+describe("an admin sending the items of a bill whose total differs from them", () => {
+  const item = (price: number) => ({ items: "Pizza", qty: 1, unitPrice: price, price, splitMode: "equal", assignedParticipantIds: [] });
+  const send = async (stored: { total: number; shares: [number, number] }, body: Record<string, unknown>) => {
+    await storeBill("active");
+    const [owner, friend] = stored.shares;
+    await db().collection("bills").updateOne({ _id: billId }, { $set: { totalPrice: stored.total, "participants.0.amount": owner, "participants.1.amount": friend } });
+    const res = await adminEditBill(request("PUT", `http://localhost/api/admin/bills/${billId}`, body, "admin"), params);
+    const bill = await db().collection("bills").findOne({ _id: billId });
+    return { status: res.status, total: bill?.totalPrice, title: bill?.title };
+  };
+  const shares = (owner: number, friend: number) => [{ _id: String(ownerRowId), amount: owner }, { _id: String(friendRowId), amount: friend }];
+
+  it.each([["above", 132], ["below", 100]])("the same items keep a total %s them", async (_where, total) => {
+    expect(await send({ total, shares: [total / 2, total / 2] }, { title: "Renamed", items: [item(TOTAL)] })).toEqual({ status: 200, total, title: "Renamed" });
+  });
+
+  it("changed items move the total by what they changed", async () => {
+    expect(await send({ total: 132, shares: [66, 66] }, { items: [item(TOTAL + 10)], participants: shares(71, 71) })).toMatchObject({ status: 200, total: 142 });
+  });
+
+  it("a total sent with the items is the one used", async () => {
+    expect(await send({ total: 132, shares: [66, 66] }, { items: [item(TOTAL)], totalPrice: 120, participants: shares(60, 60) })).toMatchObject({ status: 200, total: 120 });
+  });
+
+  it("changed items whose shares were left behind are refused", async () => {
+    expect(await send({ total: 132, shares: [66, 66] }, { items: [item(TOTAL + 10)] })).toMatchObject({ status: 400, total: 132 });
+  });
+});
