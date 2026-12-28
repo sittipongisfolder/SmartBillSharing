@@ -5,7 +5,7 @@ import Bill from '@/models/bill';
 import User from '@/models/user';
 import Notification from '@/models/notification';
 import NotificationSettings from '@/models/notificationSettings';
-import { pushToUserLine, pushToUserLineWithImage } from '@/lib/lineNotify';
+import { isLineRecipient, pushToUserLine, pushToUserLineWithImage } from '@/lib/lineNotify';
 import { canReceiveNotices } from '@/lib/noticeRecipient';
 import { hasLines, shareRows, type OwnShare, type ShownChargeLine } from '@/lib/chargeView';
 
@@ -323,7 +323,8 @@ export async function sendPaymentReminder(args: {
     dedupe: false,
   });
 
-  if (!args.line) return 'appOnly';
+  // Said only of somebody LINE would have reached.
+  if (!args.line) return (await isLineRecipient(args.userId)) ? 'appOnly' : 'app';
   const pushed = await pushToUserLine(args.userId, `🔔 ${text}\n\nจ่ายที่นี่: ${APP_URL}${payPath}`).catch(
     // The notice in the app is stored: from here on the person was asked.
     () => ({ ok: false as const, reason: 'push_failed' as const }),

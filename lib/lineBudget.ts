@@ -3,6 +3,7 @@
 // every notice of the rest of the month would be lost. Reminders are the one
 // kind a person can send as often as they like, so they get a share of their own.
 import { bangkokDayKey } from "@/lib/dates";
+import { isDuplicateKeyError } from "@/lib/validation";
 import RateLimit from "@/models/rateLimit";
 import ServiceHealth from "@/models/serviceHealth";
 
@@ -27,21 +28,45 @@ export async function countLinePush(now: Date = new Date()): Promise<void> {
   await add(allKey(now), now).catch((error) => console.error("LINE count failed:", error instanceof Error ? error.name : "unknown"));
 }
 
-/** Counts a reminder that went by LINE, on top of countLinePush. */
-export async function countLineReminder(now: Date = new Date()): Promise<void> {
-  await add(reminderKey(now), now).catch((error) => console.error("LINE count failed:", error instanceof Error ? error.name : "unknown"));
-}
-
-/** Whether a reminder may still go by LINE this month. A few sent at the same moment can pass together. */
-export async function reminderMayUseLine(now: Date = new Date()): Promise<boolean> {
-  const [counters, health] = await Promise.all([
-    RateLimit.find({ key: { $in: [allKey(now), reminderKey(now)] } }).select("key count").lean(),
+/**
+ * How many messages are left this month before the ones kept back. One press
+ * reminds up to 50 people, so it is told how many of them may use LINE.
+ */
+export async function lineRoom(now: Date = new Date()): Promise<number> {
+  const [counter, health] = await Promise.all([
+    RateLimit.findOne({ key: allKey(now) }).select("count").lean(),
     ServiceHealth.findOne({ service: "line" }).select("quota quotaCheckedAt").lean(),
   ]);
-  const countOf = (key: string) => counters.find((c) => c.key === key)?.count ?? 0;
   // LINE's figures also know of messages sent before this counter existed.
   const fresh = health?.quotaCheckedAt && monthOf(new Date(health.quotaCheckedAt)) === monthOf(now) ? health.quota : undefined;
-  const used = Math.max(countOf(allKey(now)), fresh?.used ?? 0);
-  const limit = fresh?.limit ?? PLAN_LIMIT;
-  return countOf(reminderKey(now)) < REMINDER_LINE_PER_MONTH && used < limit - KEPT_BACK;
+  const used = Math.max(counter?.count ?? 0, fresh?.used ?? 0);
+  return Math.max(0, (fresh?.limit ?? PLAN_LIMIT) - KEPT_BACK - used);
+}
+
+/**
+ * Adds one to a counter unless it has reached `max`. The filter and the unique
+ * key decide together, so calls at once cannot pass the limit: on a full
+ * counter the upsert tries to insert a second one and fails. The same failure
+ * comes when two calls make the counter at once, so that is tried again.
+ */
+export async function claimUpTo(key: string, max: number, expiresAt: Date): Promise<boolean> {
+  for (const lastTry of [false, true]) {
+    try {
+      await RateLimit.updateOne({ key, count: { $lt: max } }, { $inc: { count: 1 }, $setOnInsert: { expiresAt } }, { upsert: true });
+      return true;
+    } catch (error) {
+      if (!isDuplicateKeyError(error)) throw error;
+      if (lastTry) return false;
+    }
+  }
+  return false;
+}
+
+/** Takes one of the month's reminders by LINE; false when they are used up. */
+export const claimLineReminder = (now: Date = new Date()): Promise<boolean> =>
+  claimUpTo(reminderKey(now), REMINDER_LINE_PER_MONTH, new Date(now.getTime() + KEEP_MS));
+
+/** Gives one back: the reminder did not go by LINE after all. */
+export async function releaseLineReminder(now: Date = new Date()): Promise<void> {
+  await RateLimit.updateOne({ key: reminderKey(now), count: { $gt: 0 } }, { $inc: { count: -1 } }).catch(() => undefined);
 }

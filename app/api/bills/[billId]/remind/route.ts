@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isSessionUser, requireUser } from "@/lib/adminAuth";
 import { recordAudit, userActor } from "@/lib/audit";
 import { isBillOwner } from "@/lib/billAccess";
-import type { RemindPerson } from "@/lib/client/remind";
+import { wasReminded, type RemindPerson } from "@/lib/client/remind";
 import { connectMongoDB } from "@/lib/mongodb";
 import { peopleToRemind, remindAll, type RemindBill } from "@/lib/remind";
 import { TRIP_BILL_TEXT } from "@/lib/trip/store";
@@ -55,7 +55,7 @@ export async function POST(_req: NextRequest, context: RouteContext) {
     const results = await remindAll(bill, owner?.name ?? "เจ้าของบิล");
     if (results.length === 0) return NextResponse.json({ error: "ไม่มีใครค้างจ่ายในบิลนี้แล้ว" }, { status: 409 });
 
-    const rows = results.filter(({ outcome }) => outcome === "line" || outcome === "app" || outcome === "lineFailed").length;
+    const rows = results.filter(wasReminded).length;
     if (rows > 0) {
       await recordAudit({ actor: userActor(user), action: "PAYMENT_REMINDED", targetType: "bill", targetId: String(bill._id), meta: { people: rows } });
     }

@@ -167,9 +167,11 @@ describe("the limits", () => {
 
     await RateLimit.deleteMany({ key: /^remind/ });
     await RateLimit.updateOne({ key: /^line-reminders:/ }, { $set: { count: 100 } });
-    expect((await remind()).rows).toEqual(["Ann appOnly", "Bob appOnly"]);
+    // Bob has no LINE: he is not told about a quota.
+    expect((await remind()).rows).toEqual(["Ann appOnly", "Bob app"]);
     expect(sent).toHaveLength(1);
     expect(await notices()).toHaveLength(4);
+    expect(await t.db().collection("auditlogs").countDocuments({ action: "PAYMENT_REMINDED" })).toBe(2);
   });
 
   it.each([
@@ -179,8 +181,27 @@ describe("the limits", () => {
     await remind();
     await RateLimit.deleteMany({ key: /^remind/ });
     await fill();
-    expect((await remind()).rows).toEqual(["Ann appOnly", "Bob appOnly"]);
+    expect((await remind()).rows).toEqual(["Ann appOnly", "Bob app"]);
     expect(sent).toHaveLength(1);
+  });
+
+  it("gives each of many people reminded at once their LINE message", async () => {
+    await linkLine(t.bob, "U-bob");
+    for (const n of [1, 2, 3, 4, 5]) {
+      await RateLimit.deleteMany({});
+      sent.length = 0;
+      expect((await remind()).rows, `round ${n}`).toEqual(["Ann line", "Bob line"]);
+    }
+    expect((await RateLimit.findOne({ key: /^line-reminders:/ }).lean())!.count).toBe(2);
+  });
+
+  it("lets one press use only the room that is left, and a person without LINE takes none of it", async () => {
+    await linkLine(t.bob, "U-bob");
+    // One message before the ones kept back.
+    await RateLimit.create({ key: `line-month:${new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 7)}`, count: 269, expiresAt: new Date(Date.now() + 86_400_000) });
+    expect((await remind()).rows).toEqual(["Ann line", "Bob appOnly"]);
+    expect(sent).toHaveLength(1);
+    expect((await RateLimit.findOne({ key: /^line-reminders:/ }).lean())!.count).toBe(1);
   });
 
   it("does not trust figures LINE gave in an earlier month", async () => {

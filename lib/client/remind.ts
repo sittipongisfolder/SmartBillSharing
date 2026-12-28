@@ -32,6 +32,9 @@ export function remindSummary(people: Array<{ name: string; outcome: RemindOutco
   });
 }
 
+/** Whether the person has the reminder, by whatever way. */
+export const wasReminded = ({ outcome }: { outcome: RemindOutcome }) => outcome === "line" || outcome === "app" || outcome === "lineFailed" || outcome === "appOnly";
+
 /** Before anything is pressed: the people who cannot be asked now, and why. */
 export const notReadySummary = (people: RemindPerson[]): string[] =>
   remindSummary(people.flatMap(({ name, state }) => (state === "ready" ? [] : [{ name, outcome: state }])));

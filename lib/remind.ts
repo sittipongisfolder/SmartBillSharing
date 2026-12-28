@@ -7,7 +7,7 @@ import { isOwnerRow, paidAndDue, type ShareRow } from "@/lib/billStatus";
 import { REMINDERS_PER_BILL, type RemindOutcome, type RemindPerson, type RemindResult } from "@/lib/client/remind";
 import { bangkokDayKey } from "@/lib/dates";
 import { FINDABLE } from "@/lib/findableUser";
-import { countLineReminder, reminderMayUseLine } from "@/lib/lineBudget";
+import { claimLineReminder, claimUpTo, lineRoom, releaseLineReminder } from "@/lib/lineBudget";
 import { sendPaymentReminder } from "@/lib/notify";
 import { isDuplicateKeyError } from "@/lib/validation";
 import NotificationSettings from "@/models/notificationSettings";
@@ -19,6 +19,8 @@ export type RemindBill = {
   title: string;
   /** A Transfer of a trip asked for as a bill: where it is paid. */
   payPath?: string;
+  /** What the limits are counted for, when the id can change though the debt is the same. */
+  remindKey?: string;
   createdBy?: unknown;
   participants?: Array<ShareRow & { userId?: unknown; name?: string }>;
 };
@@ -27,6 +29,7 @@ type Owing = RemindPerson & { due: number };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const keyOf = (billId: unknown, userId: string, now: Date) => `remind:${String(billId)}:${userId}:${bangkokDayKey(now)}`;
+const idFor = (bill: RemindBill) => bill.remindKey ?? bill._id;
 /** Counts the reminders of one person on one bill, for as long as a debt plausibly stays open. */
 const totalKeyOf = (billId: unknown, userId: string) => `remind-total:${String(billId)}:${userId}`;
 const TOTAL_KEPT_MS = 400 * DAY_MS;
@@ -45,8 +48,8 @@ export async function peopleToRemind(bill: RemindBill, now: Date = new Date()): 
   const [accounts, turnedOff, asked, used] = await Promise.all([
     User.find({ _id: { $in: ids }, ...FINDABLE }).select("_id").lean(),
     NotificationSettings.find({ userId: { $in: ids }, remindersEnabled: false }).select("userId").lean(),
-    RateLimit.find({ key: { $in: ids.map((id) => keyOf(bill._id, id, now)) } }).select("key").lean(),
-    RateLimit.find({ key: { $in: ids.map((id) => totalKeyOf(bill._id, id)) }, count: { $gte: REMINDERS_PER_BILL } }).select("key").lean(),
+    RateLimit.find({ key: { $in: ids.map((id) => keyOf(idFor(bill), id, now)) } }).select("key").lean(),
+    RateLimit.find({ key: { $in: ids.map((id) => totalKeyOf(idFor(bill), id)) }, count: { $gte: REMINDERS_PER_BILL } }).select("key").lean(),
   ]);
   const usedUp = new Set(used.map((row) => row.key));
   const reachable = new Set(accounts.map((account) => String(account._id)));
@@ -58,7 +61,7 @@ export async function peopleToRemind(bill: RemindBill, now: Date = new Date()): 
       userId,
       name,
       due,
-      state: off.has(userId) ? "off" : usedUp.has(totalKeyOf(bill._id, userId)) ? "limit" : askedToday.has(keyOf(bill._id, userId, now)) ? "today" : "ready",
+      state: off.has(userId) ? "off" : usedUp.has(totalKeyOf(idFor(bill), userId)) ? "limit" : askedToday.has(keyOf(idFor(bill), userId, now)) ? "today" : "ready",
     }));
 }
 
@@ -77,35 +80,27 @@ async function claim(key: string, now: Date): Promise<boolean> {
   }
 }
 
-/** Takes one of the person's reminders of this bill. The filter and the unique key decide together, so presses at once cannot pass the limit. */
-async function claimOfTotal(key: string, now: Date): Promise<boolean> {
-  try {
-    await RateLimit.updateOne(
-      { key, count: { $lt: REMINDERS_PER_BILL } },
-      { $inc: { count: 1 }, $setOnInsert: { expiresAt: new Date(now.getTime() + TOTAL_KEPT_MS) } },
-      { upsert: true },
-    );
-    return true;
-  } catch (error) {
-    // The counter exists and is full: the upsert tried to insert a second one.
-    if (isDuplicateKeyError(error)) return false;
-    throw error;
-  }
-}
+/** Takes one of the person's reminders of this bill; false when all are used. */
+const claimOfTotal = (key: string, now: Date) => claimUpTo(key, REMINDERS_PER_BILL, new Date(now.getTime() + TOTAL_KEPT_MS));
 
 /** Asks everyone who can be asked now, and says for each person what came of it. */
 export async function remindAll(bill: RemindBill, ownerName: string, now: Date = new Date()): Promise<RemindResult[]> {
   const people = await peopleToRemind(bill, now);
-  const line = people.some((person) => person.state === "ready") && (await reminderMayUseLine(now));
+  const ready = people.filter((person) => person.state === "ready").map((person) => person.userId);
+  // The first of them, as many as the month has room for.
+  const mayUseLine = new Set(ready.slice(0, ready.length > 0 ? await lineRoom(now) : 0));
   return Promise.all(
     people.map(async ({ userId, name, due, state }): Promise<RemindResult> => {
       const result = (outcome: RemindOutcome) => ({ userId, name, outcome });
       if (state !== "ready") return result(state);
-      const key = keyOf(bill._id, userId, now);
-      const totalKey = totalKeyOf(bill._id, userId);
+      const key = keyOf(idFor(bill), userId, now);
+      const totalKey = totalKeyOf(idFor(bill), userId);
       let claimed = false;
       let counted = false;
+      let line = false;
       const giveBack = async () => {
+        if (line) await releaseLineReminder(now);
+        line = false;
         if (counted) await RateLimit.updateOne({ key: totalKey }, { $inc: { count: -1 } }).catch(() => undefined);
         if (claimed) await RateLimit.deleteOne({ key }).catch(() => undefined);
       };
@@ -117,8 +112,11 @@ export async function remindAll(bill: RemindBill, ownerName: string, now: Date =
           await giveBack();
           return result("limit");
         }
+        line = mayUseLine.has(userId) && (await claimLineReminder(now));
         const outcome = await sendPaymentReminder({ billId: bill._id, title: bill.title, payPath: bill.payPath, ownerName, userId, due, line });
-        if (outcome === "line") await countLineReminder(now);
+        // Not linked, or LINE refused it: that message is still there for somebody else.
+        if (line && outcome !== "line") await releaseLineReminder(now);
+        line = false;
         return result(outcome);
       } catch (error) {
         console.error("Reminder failed:", error instanceof Error ? error.name : "unknown");
