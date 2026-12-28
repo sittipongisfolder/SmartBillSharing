@@ -9,7 +9,7 @@ function Inner() {
   const params = useSearchParams();
   const asked = params.get('type');
   const type = SPLIT_TYPE_ORDER.find((t) => t === asked) ?? 'equal';
-  return <CreateBillForm initialType={type} draftId={params.get('draft') ?? ''} />;
+  return <CreateBillForm initialType={type} draftId={params.get('draft') ?? ''} tripId={params.get('trip') ?? ''} />;
 }
 
 export default function NewBillPage() {

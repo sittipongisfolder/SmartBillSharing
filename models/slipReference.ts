@@ -6,8 +6,10 @@ import mongoose, { Schema, type Model } from "mongoose";
 
 export interface ISlipReference {
   reference: string;
-  billId: mongoose.Types.ObjectId;
-  /** "user:<id>" or "guest:<id>": who this transfer paid for. */
+  /** The bill it paid a share of, or else the trip it paid a Transfer of. */
+  billId?: mongoose.Types.ObjectId;
+  tripId?: mongoose.Types.ObjectId;
+  /** "user:<id>", "guest:<id>" or "transfer:<id>": who or what this transfer paid for. */
   participantKey: string;
   createdAt: Date;
 }
@@ -15,7 +17,8 @@ export interface ISlipReference {
 const slipReferenceSchema = new Schema<ISlipReference>(
   {
     reference: { type: String, required: true, unique: true },
-    billId: { type: Schema.Types.ObjectId, ref: "Bill", required: true, index: true },
+    billId: { type: Schema.Types.ObjectId, ref: "Bill", index: true },
+    tripId: { type: Schema.Types.ObjectId, ref: "Trip" },
     participantKey: { type: String, required: true },
   },
   { timestamps: { createdAt: true, updatedAt: false } },

@@ -51,6 +51,8 @@ export type FormAction =
   | { type: "fillRemainder"; localId: string }
   | { type: "addPerson"; person: Participant }
   | { type: "removePerson"; localId: string }
+  /** The bill goes on a trip: the owner and these people are on it, and nobody else. */
+  | { type: "onlyPeople"; people: Participant[] }
   /** By item: a tap on a person's chip on an item (on = picked, off = taken away). */
   | { type: "toggleAssign"; itemId: string; localId: string }
   /** By item: "ทุกคน", every person on the bill is on the item. */
@@ -174,6 +176,14 @@ export function formReducer(state: FormState, action: FormAction): FormState {
         participants: state.participants.filter((p) => p.localId !== action.localId),
         items: state.items.map((row) => (row.assignedTo.includes(action.localId) ? { ...row, assignedTo: row.assignedTo.filter((id) => id !== action.localId) } : row)),
       };
+    case "onlyPeople": {
+      const [owner, ...others] = state.participants;
+      const kept = others.filter((p) => p.kind === "user" && action.people.some((q) => q.userId === p.userId));
+      const added = action.people.filter((q) => !kept.some((p) => p.userId === q.userId));
+      const participants = [owner, ...kept, ...added];
+      const here = new Set(participants.map((p) => p.localId));
+      return { ...state, participants, items: state.items.map((row) => ({ ...row, assignedTo: row.assignedTo.filter((id) => here.has(id)) })) };
+    }
     case "toggleAssign": {
       const known = state.participants.filter(isSelectableParticipant).map((p) => p.localId);
       if (!known.includes(action.localId)) return state;

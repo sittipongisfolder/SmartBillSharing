@@ -15,17 +15,19 @@ import {
   TrashIcon,
 } from '@heroicons/react/24/outline';
 import { Avatar, EmptyState, PageHeader, Spinner } from '@/components/ui/Bits';
-import { BillStamp, Leader, MoneyLines, PaidSoFar, Receipt, ShareStamp } from '@/components/ui/Receipt';
+import { BillStamp, Leader, MoneyLines, PaidSoFar, Receipt, ShareStamp, Stamp } from '@/components/ui/Receipt';
 import { Sheet } from '@/components/ui/Sheet';
 import { useFeedback } from '@/components/ui/Feedback';
 import { rowsBeforeTotal, type ShownChargeLine } from '@/lib/chargeView';
 import { api, errorText } from '@/lib/client/api';
+import type { TripView } from '@/lib/client/trip';
 import { formatThaiDate, formatThaiDateTime } from '@/lib/dates';
 import { splitTypeLabel } from '@/lib/labels';
 import { formatAmount } from '@/lib/money';
 import { isParticipantPaid, isZeroShare } from '@/lib/billStatus';
 import { shareMoney } from '@/lib/shareMoney';
-import RemindButton from './RemindButton';
+import RemindButton from '@/components/RemindButton';
+import TripList from '@/components/trip/TripList';
 import EditBillSheet, { type EditableBill } from './EditBillSheet';
 
 type IdRef = string | { _id: string; name?: string; email?: string } | undefined | null;
@@ -63,6 +65,7 @@ interface Bill {
   description?: string;
   billStatus?: string;
   receiptImageUrl?: string;
+  tripId?: string | null;
 }
 
 type Person = { _id: string; name: string; email: string };
@@ -104,10 +107,12 @@ function BillDetail({
   const ownerId = idOf(bill.createdBy);
   const isOwner = ownerId === myId;
   const me = bill.participants.find((p) => idOf(p.userId) === myId);
-  const myMoney = !isOwner && me ? shareMoney(me) : null;
+  // Settled with its trip: nothing on it is paid by itself.
+  const onTrip = Boolean(bill.tripId);
+  const myMoney = !isOwner && me && !onTrip ? shareMoney(me) : null;
   const items = bill.items ?? [];
   // Who owes what now, Guests aside: they have no account to send a reminder to.
-  const owing = isOwner
+  const owing = isOwner && !onTrip
     ? bill.participants
         .filter((p) => idOf(p.userId) && idOf(p.userId) !== ownerId && shareMoney(p).due > 0)
         .map((p) => `${idOf(p.userId)}:${shareMoney(p).due}`)
@@ -146,6 +151,14 @@ function BillDetail({
       </Receipt>
 
       <div className="space-y-4">
+        {onTrip ? (
+          <div className="note note-warn">
+            <p>บิลนี้อยู่ในทริป หักลบกับบิลอื่นแล้วโอนครั้งเดียวตอนจบ</p>
+            <Link href={`/trips/${bill.tripId}`} className="btn btn-quiet btn-sm mt-2">
+              ไปที่ทริป
+            </Link>
+          </div>
+        ) : null}
         {myMoney && myMoney.due > 0 ? (
           <div className="panel flex items-center justify-between gap-3 p-4">
             <div>
@@ -181,7 +194,7 @@ function BillDetail({
                       <p className="amount text-sm text-ink-soft">{formatAmount(p.amount)}</p>
                       {showsPaid ? <PaidSoFar money={money} /> : null}
                     </div>
-                    {rowIsOwner ? null : <ShareStamp paid={paid} amount={p.amount} />}
+                    {rowIsOwner || (onTrip && !paid) ? null : <ShareStamp paid={paid} amount={p.amount} />}
                   </div>
 
                   {isOwner && !rowIsOwner ? (
@@ -208,7 +221,7 @@ function BillDetail({
                           คัดลอกลิงก์ของ {p.name}
                         </button>
                       ) : null}
-                      {p.amount > 0 ? (
+                      {p.amount > 0 && !onTrip ? (
                         <button
                           type="button"
                           className="btn btn-quiet btn-sm"
@@ -239,7 +252,7 @@ function BillDetail({
           </ul>
         </section>
 
-        {owing ? <RemindButton billId={bill._id} owing={owing} /> : null}
+        {owing ? <RemindButton path={`/api/bills/${bill._id}/remind`} owing={owing} /> : null}
 
         {isOwner ? (
           <div className="flex flex-wrap gap-2">
@@ -266,6 +279,7 @@ function HistoryPageContent() {
   const initialView = searchParams.get('view');
   const { toast, confirm } = useFeedback();
 
+  const [tab, setTab] = useState<'bills' | 'trips'>(searchParams.get('tab') === 'trips' ? 'trips' : 'bills');
   const [bills, setBills] = useState<Bill[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [view, setView] = useState<View>(initialView === 'owner' || initialView === 'participant' ? initialView : 'all');
@@ -277,6 +291,8 @@ function HistoryPageContent() {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [picture, setPicture] = useState<Picture | null>(null);
   const [editing, setEditing] = useState<Bill | null>(null);
+  // On a trip's bill the people of the trip are the ones to choose from.
+  const [tripPeople, setTripPeople] = useState<Person[] | null>(null);
   const [contacts, setContacts] = useState<Person[]>([]);
   const scrolledTo = useRef<string | null>(null);
 
@@ -397,6 +413,16 @@ function HistoryPageContent() {
     }
   };
 
+  const edit = async (bill: Bill) => {
+    try {
+      const trip = bill.tripId ? (await api<{ trip: TripView }>(`/api/trips/${bill.tripId}`)).trip : null;
+      setTripPeople(trip && trip.people.map((p) => ({ _id: p.userId, name: p.name, email: '' })));
+      setEditing(bill);
+    } catch (e) {
+      toast.error(errorText(e));
+    }
+  };
+
   const copyGuestLink = async (bill: Bill, p: Participant) => {
     try {
       const data = await api<{ invitePath: string }>(
@@ -440,6 +466,32 @@ function HistoryPageContent() {
     <main className="mx-auto max-w-5xl px-4 pt-6">
       <PageHeader title="บิล" />
 
+      <div className="mb-4 grid max-w-sm grid-cols-2 gap-1 rounded-xl bg-paper p-1 ring-1 ring-line" role="tablist" aria-label="บิลหรือทริป">
+        {(
+          [
+            ['bills', 'บิลทั้งหมด'],
+            ['trips', 'ทริป'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            onClick={() => {
+              setTab(key);
+              // A reload, and Back from a trip, open the same tab.
+              window.history.replaceState(null, '', key === 'trips' ? '/history?tab=trips' : '/history');
+            }}
+            className={`min-h-11 rounded-lg font-display text-[0.9375rem] font-semibold ${tab === key ? 'bg-ink text-white' : 'text-ink-soft hover:text-ink'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'trips' ? <TripList /> : (
+      <>
       <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center">
         <div className="flex gap-1 overflow-x-auto rounded-xl bg-paper p-1 ring-1 ring-line" role="tablist" aria-label="บิลของใคร">
           {views.map(([key, label]) => (
@@ -547,7 +599,9 @@ function HistoryPageContent() {
                       <span className="amount font-bold text-ink">
                         {formatAmount(isOwner || !me ? bill.totalPrice : myMoney?.partlyPaid ? myMoney.due : me.amount)}
                       </span>
-                      {isOwner || !me ? (
+                      {bill.tripId && bill.billStatus !== 'paid' ? (
+                        <Stamp kind="wait">อยู่ในทริป</Stamp>
+                      ) : isOwner || !me ? (
                         <BillStamp status={bill.billStatus} />
                       ) : (
                         <ShareStamp paid={isPaid(me) || isZeroShare(me.amount)} />
@@ -568,7 +622,7 @@ function HistoryPageContent() {
                           onMark={(b, p, paid) => void markPaid(b, p, paid)}
                           onCopyGuestLink={(b, p) => void copyGuestLink(b, p)}
                           onShowPicture={setPicture}
-                          onEdit={setEditing}
+                          onEdit={(b) => void edit(b)}
                           onDelete={(b) => void deleteBill(b)}
                         />
                       ) : (
@@ -592,6 +646,9 @@ function HistoryPageContent() {
         </>
       )}
 
+      </>
+      )}
+
       <Sheet open={picture !== null} onClose={() => setPicture(null)} title={picture?.title ?? ''}>
         {picture ? (
           <div>
@@ -608,7 +665,7 @@ function HistoryPageContent() {
         open={editing !== null}
         onClose={() => setEditing(null)}
         bill={editing as EditableBill | null}
-        users={contacts}
+        users={tripPeople ?? contacts}
         onSaved={(updated) => {
           setDetails((prev) => ({ ...prev, [updated._id]: updated as unknown as Bill }));
           void load(true);

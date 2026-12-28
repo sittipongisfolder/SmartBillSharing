@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import mongoose from "mongoose";
+import Trip from "@/models/trip";
 import User from "@/models/user";
 import Bill from "@/models/bill";
 import FriendRelation from "@/models/friendRelation";
@@ -23,7 +24,7 @@ type RouteContext = { params: Promise<{ userId: string }> };
 async function loadRows(userId: string): Promise<UserExportRows | null> {
   const me = new mongoose.Types.ObjectId(userId);
   const newest = { createdAt: -1 } as const;
-  const [user, settings, relations, created, joined, notices, auditRows] = await Promise.all([
+  const [user, settings, relations, created, joined, notices, auditRows, trips] = await Promise.all([
     User.findById(me)
       .select("name email role createdAt updatedAt disabledAt passwordChangedAt bank bankAccountNumber bankAccountName promptPayPhone line lineNotifyEnabled")
       .lean<UserExportRows["user"] | null>(),
@@ -35,12 +36,12 @@ async function loadRows(userId: string): Promise<UserExportRows | null> {
       .sort(newest)
       .lean<UserExportRows["relations"]>(),
     Bill.find({ createdBy: me })
-      .select("title description stage billStatus totalPrice splitType createdAt publishedAt receiptImageUrl createdBy items participants")
+      .select("title description stage billStatus totalPrice splitType createdAt publishedAt receiptImageUrl createdBy tripId items participants")
       .sort(newest)
       .lean<UserExportRows["created"]>(),
     // Someone else's draft is not shown to the people on it, so it is not here either.
     Bill.find({ "participants.userId": me, createdBy: { $ne: me }, stage: { $ne: "draft" } })
-      .select("title totalPrice createdAt publishedAt createdBy participants")
+      .select("title totalPrice createdAt publishedAt createdBy tripId participants")
       .sort(newest)
       .lean<UserExportRows["joined"]>(),
     Notification.find({ userId: me })
@@ -51,13 +52,17 @@ async function loadRows(userId: string): Promise<UserExportRows | null> {
       .sort(newest)
       .limit(AUDIT_EXPORT_LIMIT)
       .lean<UserExportRows["auditRows"]>(),
+    Trip.find({ people: me })
+      .select("name status makerId createdAt summedAt closedAt transfers")
+      .sort(newest)
+      .lean<UserExportRows["trips"]>(),
   ]);
   if (!user) return null;
 
-  const others = [...relations.flatMap((r) => [r.requesterId, r.addresseeId]), ...joined.map((b) => b.createdBy)];
+  const others = [...relations.flatMap((r) => [r.requesterId, r.addresseeId]), ...joined.map((b) => b.createdBy), ...trips.flatMap((t) => (t.transfers ?? []).flatMap((x) => [x.fromId, x.toId]))];
   const named = await User.find({ _id: { $in: others as mongoose.Types.ObjectId[] } }).select("name").lean();
   const names = new Map(named.map((u) => [idOf(u._id), u.name]));
-  return { user, settings, relations, created, joined, notices, auditRows, names };
+  return { user, settings, relations, created, joined, notices, auditRows, trips, names };
 }
 
 /**

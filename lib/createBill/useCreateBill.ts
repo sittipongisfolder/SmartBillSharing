@@ -3,7 +3,9 @@
 // The create-bill form behind one interface: {state, derived, problems, actions}.
 // People, saving and the leave guard live here so the components only draw.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { ApiError, api, errorText } from "@/lib/client/api";
 import { notify } from "@/lib/client/notify";
+import type { TripView } from "@/lib/client/trip";
 import { useFormReceipt } from "@/lib/client/useFormReceipt";
 import { useUnsavedGuard } from "@/lib/client/useUnsavedGuard";
 import { useReceiptStep } from "./useReceiptStep";
@@ -16,6 +18,8 @@ import { formProblems, formReducer, initialFormState, isDirty, statusPill } from
 import type { SplitType } from "./types";
 
 export type Contact = { _id: string; name: string; email: string };
+/** The trip a new bill is put on: its people are the ones to choose from. */
+export type FormTrip = { _id: string; name: string };
 
 const makeId = () =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -23,9 +27,11 @@ const makeId = () =>
     : `${Date.now()}_${Math.random().toString(16).slice(2)}`;
 
 /** `draftId`: a saved draft to open again; "" = a new bill. Read once: later the form itself writes the address, so that a reload opens its draft again. */
-export function useCreateBill(initialType: SplitType, draftId = "") {
+export function useCreateBill(initialType: SplitType, draftId = "", initialTripId = "") {
   const [state, dispatch] = useReducer(formReducer, undefined, () => initialFormState(initialType, makeId(), makeId()));
   const [contacts, setContacts] = useState<Contact[]>([]);
+  const [trips, setTrips] = useState<FormTrip[]>([]);
+  const [trip, setTrip] = useState<(FormTrip & { people: Contact[] }) | null>(null);
   const [meId, setMeId] = useState("");
   const [contactsFailed, setContactsFailed] = useState(false);
   const [loadTick, setLoadTick] = useState(0);
@@ -75,6 +81,46 @@ export function useCreateBill(initialType: SplitType, draftId = "") {
       cancelled = true;
     };
   }, [loadTick]);
+
+  // The open trips to choose from. Without them the form works as it did.
+  useEffect(() => {
+    api<{ trips: Array<FormTrip & { status: string }> }>("/api/trips")
+      .then((data) => setTrips(data.trips.filter((t) => t.status === "open")))
+      .catch(() => setTrips([]));
+  }, []);
+
+  /** Puts the bill on a trip ("" for none). Everyone on the trip comes onto the bill, and nobody else stays. */
+  const pickTrip = useCallback(
+    async (tripId: string) => {
+      setRefusal(null);
+      if (!tripId) {
+        setTrip(null);
+        setParam("trip", "");
+        return;
+      }
+      try {
+        const { trip: found } = await api<{ trip: TripView }>(`/api/trips/${tripId}`);
+        if (found.status !== "open") throw new ApiError("ทริปนี้สรุปยอดแล้ว", 409);
+        const people = found.people.map((p) => ({ _id: p.userId, name: p.name, email: "" }));
+        setTrip({ _id: found._id, name: found.name, people });
+        setParam("trip", found._id);
+        dispatch({ type: "onlyPeople", people: people.filter((p) => p._id !== found.meId).map((p) => ({ localId: makeId(), kind: "user", userId: p._id, name: p.name })) });
+      } catch (error) {
+        setParam("trip", "");
+        setRefusal({ text: errorText(error), restartable: false });
+      }
+    },
+    [setParam],
+  );
+  const tripAsked = useRef(initialTripId);
+  useEffect(() => {
+    // After the caller's own row is there: the people of the trip join it.
+    if (!meId || !tripAsked.current) return;
+    const asked = tripAsked.current;
+    tripAsked.current = "";
+    void pickTrip(asked);
+  }, [meId, pickTrip]);
+
   const retryContacts = useCallback(() => setLoadTick((n) => n + 1), []);
 
   // The draft of the address, once the caller is known: only its Owner can go on with it.
@@ -205,7 +251,7 @@ export function useCreateBill(initialType: SplitType, draftId = "") {
       const res = await fetch(id ? `/api/bills/${id}/publish` : "/api/bills", {
         method: id ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildPublishBody({ ...input, ...receipt.forSave() })),
+        body: JSON.stringify({ ...buildPublishBody({ ...input, ...receipt.forSave() }), ...(trip ? { tripId: trip._id } : {}) }),
       });
       const raw = await res.text();
       if (!res.ok) {
@@ -221,6 +267,10 @@ export function useCreateBill(initialType: SplitType, draftId = "") {
       }
       notify(id ? "เปิดบิลสำเร็จ!" : "สร้างบิลสำเร็จ!");
       const billId = String(data.bill?._id ?? data.billId ?? data._id ?? id).trim();
+      if (trip) {
+        leave(`/trips/${trip._id}`);
+        return;
+      }
       setParam("draft", ""); // it is a bill now: Back must not ask for the draft
       leave(billId ? `/history?billId=${encodeURIComponent(billId)}` : "/history");
     } catch (err) {
@@ -231,7 +281,7 @@ export function useCreateBill(initialType: SplitType, draftId = "") {
       savingRef.current = false;
       setSaving(false);
     }
-  }, [allProblems, draftBillId, input, leave, receipt, setParam, settlePhoto, state.participants, syncDraft]);
+  }, [allProblems, draftBillId, input, leave, receipt, setParam, settlePhoto, state.participants, syncDraft, trip]);
 
   const addFriend = useCallback((c: Contact) => {
     dispatch({ type: "addPerson", person: { localId: makeId(), kind: "user", userId: c._id, name: c.name } });
@@ -322,11 +372,13 @@ export function useCreateBill(initialType: SplitType, draftId = "") {
     dismissRefusal: () => setRefusal(null),
     state,
     receiptStep,
-    derived: { computed, pill, contacts, meId, chargeProblems },
+    trips,
+    trip,
+    derived: { computed, pill, contacts: trip?.people ?? contacts, meId, chargeProblems },
     problems,
     saving,
     contactsFailed,
     retryContacts,
-    actions: { dispatch, changeType, save, retryContacts, addFriend, addGuest, invite, restart, newId: makeId },
+    actions: { dispatch, changeType, save, retryContacts, addFriend, addGuest, pickTrip, invite, restart, newId: makeId },
   };
 }

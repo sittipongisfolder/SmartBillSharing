@@ -292,6 +292,7 @@ const WAITS_FOR_ADMIN = "แล้วสั่งลบอีกครั้ง"
  */
 const REFUSALS: Record<Exclude<EraseRefusal, "not-allowed">, { status: number; error: string }> = {
   "open-money": { status: 409, error: `บัญชีนี้ยังมียอดค้างในบิล กรุณาปิดยอดในบิลเหล่านี้ก่อน ${WAITS_FOR_ADMIN}` },
+  "open-trip": { status: 409, error: `บัญชีนี้ยังอยู่ในทริปที่โอนกันไม่ครบ ต้องให้คนในทริปสรุปและโอนให้ครบก่อน ${WAITS_FOR_ADMIN}` },
   "picture-shared": { status: 409, error: `รูปของบัญชีนี้ถูกใช้ในบิลของคนอื่นด้วย ต้องลบบิลเหล่านี้ หรือแก้รูปในฐานข้อมูลก่อน ${WAITS_FOR_ADMIN}` },
   "picture-unclear": { status: 409, error: `ข้อมูลรูปในบิลเหล่านี้ไม่ชัดเจนว่าเป็นรูปใด ต้องแก้ในฐานข้อมูลหรือลบบิลก่อน ${WAITS_FOR_ADMIN}` },
   "picture-failed": { status: 502, error: "ลบรูปไม่สำเร็จ บัญชีจึงยังไม่ถูกลบ กรุณาสั่งลบอีกครั้ง" },
@@ -379,11 +380,12 @@ export async function DELETE(req: Request, ctx: RouteContext) {
 
     const result = await eraseAccount(userId, { stillAllowed, progress });
     if (result.refused) {
-      const { reason, changed, bills } = result;
+      const { reason, changed, bills, trips = [] } = result;
       if (partly()) await record("ADMIN_USER_DELETE_STOPPED", progress);
       const why = reason === "not-allowed" ? late.refused! : REFUSALS[reason];
-      const lateWhy = reason === "picture-failed" ? LATE_PICTURE_FAILED : why.error;
-      return stopped({ ...why, error: again ? `${ALREADY_DELETED} · ${lateWhy}` : why.error }, { changed, bills });
+      const named = trips.length > 0 ? ` (${trips.join(", ")})` : "";
+      const lateWhy = reason === "picture-failed" ? LATE_PICTURE_FAILED : why.error + named;
+      return stopped({ ...why, error: again ? `${ALREADY_DELETED} · ${lateWhy}` : lateWhy }, { changed, bills });
     }
     if (account.deletedAt && !(await deletionUnrecorded(userId, account.deletedAt))) {
       return NextResponse.json({ ok: false, error: ALREADY_DELETED, deleted: true }, { status: 409 });

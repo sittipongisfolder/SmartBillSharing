@@ -15,6 +15,8 @@ import User from "@/models/user";
 export type RemindBill = {
   _id: mongoose.Types.ObjectId;
   title: string;
+  /** A Transfer of a trip asked for as a bill: where it is paid. */
+  payPath?: string;
   createdBy?: unknown;
   participants?: Array<ShareRow & { userId?: unknown; name?: string }>;
 };
@@ -80,7 +82,7 @@ export async function remindAll(bill: RemindBill, ownerName: string, now: Date =
       try {
         claimed = await claim(key, now);
         if (!claimed) return result("today");
-        return result(await sendPaymentReminder({ billId: bill._id, title: bill.title, ownerName, userId, due }));
+        return result(await sendPaymentReminder({ billId: bill._id, title: bill.title, payPath: bill.payPath, ownerName, userId, due }));
       } catch (error) {
         console.error("Reminder failed:", error instanceof Error ? error.name : "unknown");
         // Nothing reached the person, so they can be asked again today.

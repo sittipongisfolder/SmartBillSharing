@@ -10,6 +10,7 @@ import { pushToUserLine } from '@/lib/lineNotify';
 import { canReceiveNotices } from '@/lib/noticeRecipient';
 import { amountDue } from '@/lib/billStatus';
 import { addSatang, fromSatang, toSatang } from '@/lib/money';
+import { openTransfersFrom } from '@/lib/trip/store';
 import { recordCronRun } from '@/lib/serviceHealth';
 import type { CronCounts } from '@/models/serviceHealth';
 
@@ -135,6 +136,8 @@ async function sendSummaries(counts: CronCounts): Promise<NextResponse> {
     // Published bills only: nobody owes anything on a draft yet.
     const bills = await Bill.find({
       stage: { $ne: 'draft' },
+      // A trip's bill is paid with the trip.
+      tripId: null,
       participants: { $elemMatch: { userId, paymentStatus: 'unpaid' } },
     })
       .select('title participants createdAt')
@@ -157,6 +160,15 @@ async function sendSummaries(counts: CronCounts): Promise<NextResponse> {
       const overdue = daysBetween(new Date(createdAt), now);
       if (overdue > maxOverdueDays) maxOverdueDays = overdue;
     }
+
+    const transfers = await openTransfersFrom(String(userId));
+    for (const transfer of transfers) {
+      owedSatang = addSatang(owedSatang, toSatang(transfer.amount));
+      maxOverdueDays = Math.max(maxOverdueDays, daysBetween(transfer.since, now));
+    }
+    const billCount = unpaidCount;
+    unpaidCount += transfers.length;
+    const what = [billCount > 0 ? `${billCount} บิล` : '', transfers.length > 0 ? `${transfers.length} ทริป` : ''].filter(Boolean).join(' และ ');
 
     const totalOwed = fromSatang(owedSatang);
 
@@ -188,8 +200,8 @@ async function sendSummaries(counts: CronCounts): Promise<NextResponse> {
     await Notification.create({
       userId,
       type: 'DAILY_UNPAID_SUMMARY',
-      title: `สรุปยอดค้างวันนี้ (${unpaidCount} บิล)`,
-      message: `วันนี้คุณค้างจ่าย ${unpaidCount} บิล / ยอดรวม ${totalOwed.toFixed(
+      title: `สรุปยอดค้างวันนี้ (${what})`,
+      message: `วันนี้คุณค้างจ่าย ${what} / ยอดรวม ${totalOwed.toFixed(
         2
       )} บาท (ค้างสูงสุด ${maxOverdueDays} วัน)`,
       meta: { unpaidCount, totalOwed, maxOverdueDays },
@@ -200,7 +212,7 @@ async function sendSummaries(counts: CronCounts): Promise<NextResponse> {
       String(userId),
       [
         'สรุปยอดค้างรายวัน',
-        `คุณค้างจ่าย ${unpaidCount} บิล`,
+        `คุณค้างจ่าย ${what}`,
         `ยอดรวม ${formatTHB(totalOwed)} บาท`,
         `ค้างสูงสุด ${maxOverdueDays} วัน`,
       ].join('\n')

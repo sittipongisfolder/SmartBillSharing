@@ -10,6 +10,7 @@ import { Leader, Receipt } from '@/components/ui/Receipt';
 import { api } from '@/lib/client/api';
 import { participantName, viewBill, type ApiBill, type BillForViewer, ownerName } from '@/lib/client/billView';
 import { draftState, expiryText, type DraftSummary } from '@/lib/client/draftSummary';
+import type { TripRow } from '@/lib/client/trip';
 import { formatAmount } from '@/lib/money';
 import { formatThaiDate } from '@/lib/dates';
 
@@ -36,6 +37,26 @@ function ToPayRow({ view }: { view: BillForViewer }) {
         <Link href={`/bills/${bill._id}/pay`} className="btn btn-primary btn-sm">
           จ่าย
         </Link>
+      </div>
+    </li>
+  );
+}
+
+/** One open Transfer of a trip, beside the bills it stands for. */
+function TripRowLine({ title, text, amount, href, pay = false }: { title: string; text: string; amount: number; href: string; pay?: boolean }) {
+  return (
+    <li className="flex items-center gap-3 py-3">
+      <Link href={href} className="min-w-0 flex-1">
+        <span className="block truncate font-medium text-ink">{title}</span>
+        <span className="block truncate text-sm text-ink-soft">{text}</span>
+      </Link>
+      <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
+        <span className={`amount text-lg font-bold ${pay ? 'text-owe' : 'text-ink'}`}>{formatAmount(amount)}</span>
+        {pay ? (
+          <Link href={href} className="btn btn-primary btn-sm" aria-label={`โอนทริป ${title}`}>
+            จ่าย
+          </Link>
+        ) : null}
       </div>
     </li>
   );
@@ -84,6 +105,7 @@ export default function Dashboard() {
   const firstName = (session?.user?.name ?? '').split(/\s+/)[0];
 
   const [bills, setBills] = useState<ApiBill[] | null>(null);
+  const [trips, setTrips] = useState<TripRow[]>([]);
   const [drafts, setDrafts] = useState<DraftSummary[]>([]);
   const [failed, setFailed] = useState(false);
 
@@ -91,6 +113,7 @@ export default function Dashboard() {
     // Each list shows as soon as its own answer comes, whatever the other one does.
     const got = await Promise.allSettled([
       api<{ bills: ApiBill[] }>('/api/bills').then((data) => setBills(data.bills ?? [])),
+      api<{ trips: TripRow[] }>('/api/trips').then((data) => setTrips(data.trips ?? [])),
       api<{ drafts: DraftSummary[] }>('/api/bills/draft').then((data) => setDrafts(data.drafts ?? [])),
     ]);
     setFailed(got.some((one) => one.status === 'rejected'));
@@ -100,17 +123,22 @@ export default function Dashboard() {
     void load();
   }, [load]);
 
-  const { toPay, waiting, iOwe, owedToMe } = useMemo(() => {
+  const { toPay, waiting, tripsToPay, tripsWaiting, iOwe, owedToMe } = useMemo(() => {
     const views = (bills ?? []).map((b) => viewBill(b, viewerId));
     const toPay = views.filter((v) => v.myDue > 0);
     const waiting = views.filter((v) => v.isOwner && v.unpaid.length > 0);
+    const open = trips.flatMap((trip) => trip.transfers.filter((t) => t.status === 'unpaid').map((t) => ({ trip, ...t })));
+    const tripsToPay = open.filter((t) => t.sends);
+    const tripsWaiting = open.filter((t) => !t.sends);
     return {
+      tripsToPay,
+      tripsWaiting,
       toPay,
       waiting,
-      iOwe: sumSatang(toPay.map((v) => v.myDue)),
-      owedToMe: sumSatang(waiting.map((v) => v.owedToOwner)),
+      iOwe: sumSatang([...toPay.map((v) => v.myDue), ...tripsToPay.map((t) => t.amount)]),
+      owedToMe: sumSatang([...waiting.map((v) => v.owedToOwner), ...tripsWaiting.map((t) => t.amount)]),
     };
-  }, [bills, viewerId]);
+  }, [bills, trips, viewerId]);
 
   return (
     <main className="mx-auto max-w-5xl px-4 pt-6">
@@ -187,10 +215,13 @@ export default function Dashboard() {
               <div className="py-6 text-center">
                 <Spinner />
               </div>
-            ) : toPay.length === 0 ? (
+            ) : toPay.length + tripsToPay.length === 0 ? (
               <p className="py-4 text-ink-soft">ไม่มีบิลค้างจ่าย</p>
             ) : (
               <ul className="divide-y divide-line-soft">
+                {tripsToPay.map((t) => (
+                  <TripRowLine key={t._id} title={t.trip.name} text={`ทั้งทริป โอนให้ ${t.otherName}`} amount={t.amount} href={`/trips/${t.trip._id}/pay/${t._id}`} pay />
+                ))}
                 {toPay.slice(0, SHOWN).map((v) => (
                   <ToPayRow key={v.bill._id} view={v} />
                 ))}
@@ -213,7 +244,7 @@ export default function Dashboard() {
               <div className="py-6 text-center">
                 <Spinner />
               </div>
-            ) : waiting.length === 0 ? (
+            ) : waiting.length + tripsWaiting.length === 0 ? (
               (bills?.length ?? 0) === 0 ? (
                 <div className="py-3">
                   <EmptyState
@@ -232,6 +263,9 @@ export default function Dashboard() {
               )
             ) : (
               <ul className="divide-y divide-line-soft">
+                {tripsWaiting.map((t) => (
+                  <TripRowLine key={t._id} title={t.trip.name} text={`ทั้งทริป รอ ${t.otherName} โอน`} amount={t.amount} href={`/trips/${t.trip._id}`} />
+                ))}
                 {waiting.slice(0, SHOWN).map((v) => (
                   <WaitingRow key={v.bill._id} view={v} />
                 ))}

@@ -280,3 +280,17 @@ describe("the status pill by item", () => {
     expect(formProblems(byItem())).toEqual([]);
   });
 });
+
+describe("a bill put on a trip", () => {
+  it("keeps the owner and the people of the trip, and takes everybody else off the bill and its items", () => {
+    const person = (localId: string, userId: string) => ({ localId, kind: "user" as const, userId, name: localId });
+    let state = formReducer(initialFormState("personal", "me", "item"), { type: "setOwner", userId: "u0", name: "Me" });
+    for (const p of [person("stays", "u1"), person("goes", "u2")]) state = formReducer(state, { type: "addPerson", person: p });
+    state = formReducer(state, { type: "addGuest", localId: "guest" });
+    state = formReducer(state, { type: "assignAll", itemId: state.items[0].id });
+    state = formReducer(state, { type: "onlyPeople", people: [person("again", "u1"), person("new", "u3")] });
+    expect(state.participants.map((p) => p.userId)).toEqual(["u0", "u1", "u3"]);
+    expect(state.items[0].assignedTo).not.toContain("goes");
+    expect(state.items[0].assignedTo).toContain("stays");
+  });
+});

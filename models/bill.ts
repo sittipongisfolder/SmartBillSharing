@@ -146,6 +146,13 @@ const billSchema = new Schema(
     receiptImagePublicId: { type: String },
 
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+
+    // The trip this bill is settled with (spec #154): it is not paid by itself.
+    tripId: { type: Schema.Types.ObjectId, ref: "Trip", index: { sparse: true } },
+    // Set by the trip's Summary to its own start (Trip.summingAt): nothing on the
+    // bill can change while the trip carries the same one.
+    tripLock: { type: Date },
+
     createdAt: { type: Date, default: Date.now },
 
     stage: {

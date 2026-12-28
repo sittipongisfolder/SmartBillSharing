@@ -8,6 +8,7 @@ import { recordAudit } from "@/lib/audit";
 import { withoutParts } from "@/lib/billAccess";
 import { isAdminUser, requireAdmin } from "@/lib/adminAuth";
 import SlipReference from "@/models/slipReference";
+import { adminTripOf, isTripLocked, TRIP_BILL_TEXT, TRIP_LOCKED_TEXT } from "@/lib/trip/store";
 import { isObjectIdString } from "@/lib/validation";
 import { CHARGES_FIXED_ADMIN_TEXT } from "@/lib/billCharges";
 import { hasCharges } from "@/lib/chargeView";
@@ -133,6 +134,7 @@ export async function GET(
       participants: withoutParts(billDoc.participants),
       id: String((billDoc as { _id: unknown })._id),
       total: (billDoc as { totalPrice?: number }).totalPrice ?? 0,
+      trip: await adminTripOf(billDoc.tripId),
       owner: owner
         ? {
             id: String(owner._id),
@@ -164,12 +166,17 @@ export async function DELETE(
     totalPrice?: number;
     createdBy?: unknown;
     participants?: unknown[];
+    _id: unknown;
+    tripId?: unknown;
+    tripLock?: Date | null;
   } | null>();
   if (!billDoc) {
     return NextResponse.json({ ok: false, error: "ไม่พบบิลนี้" }, { status: 404 });
   }
 
-  await Bill.deleteOne({ _id: billId });
+  const locked = NextResponse.json({ ok: false, error: TRIP_LOCKED_TEXT }, { status: 409 });
+  if (await isTripLocked(billDoc)) return locked;
+  if ((await Bill.deleteOne({ _id: billId, tripLock: null })).deletedCount === 0) return locked;
   await SlipReference.deleteMany({ billId });
   await recordAudit({
     actor: { kind: "user", id: admin.id, email: admin.email },
@@ -242,6 +249,8 @@ export async function PUT(
     return NextResponse.json({ ok: false, error: "ไม่พบบิลนี้" }, { status: 404 });
   }
 
+  if (await isTripLocked(billDoc)) return NextResponse.json({ ok: false, error: TRIP_LOCKED_TEXT }, { status: 409 });
+
   // Items sent without a total keep what the bill's total has beyond its items
   // (a typed service charge or discount): only the items' own change moves it.
   if (update.items !== undefined && update.totalPrice === undefined) {
@@ -287,6 +296,8 @@ export async function PUT(
       }
       // A status counts only when it differs from the stored one: a form that
       // sends the old status back must not undo what the new amount decided.
+      const marks = raw.paymentStatus === "unpaid" ? wasPaid : (raw.paymentStatus === "paid" || raw.paymentStatus === "pending") && !wasPaid;
+      if (billDoc.tripId && marks) return NextResponse.json({ ok: false, error: TRIP_BILL_TEXT }, { status: 409 });
       if (raw.paymentStatus === "paid" || raw.paymentStatus === "pending") {
         if (wasPaid) reconcilePaid(row, owners);
         else markPaidByHand(row, owners);

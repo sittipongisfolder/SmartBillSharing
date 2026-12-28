@@ -202,6 +202,7 @@ describe("GET /api/admin/users/[userId]/export: the file", () => {
         createdBy: "Bob",
         createdAt: at(5).toISOString(),
         publishedAt: null,
+        tripId: null,
         share: 233.34,
         status: "paid",
         paidAt: at(6).toISOString(),

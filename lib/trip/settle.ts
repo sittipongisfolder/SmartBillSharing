@@ -2,7 +2,7 @@
 //
 // A person's Net is what they paid on the trip's bills less the sum of their
 // Shares. The Transfers bring every Net to zero across people, so somebody may
-// send money to a person who did not pay for their meal: docs/adr/0005.
+// send money to a person who did not pay for their meal: docs/adr/0005-a-trip-nets-the-debts-of-its-bills.md
 import { absSatang, addSatang, capSatang, fromSatang, subtractSatang, toSatang } from "@/lib/money";
 
 /** A bill as far as the trip counts it. The Owner paid all the Shares together. */

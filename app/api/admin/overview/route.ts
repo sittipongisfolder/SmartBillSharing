@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { connectMongoDB } from "@/lib/mongodb";
 import User from "@/models/user";
 import Bill from "@/models/bill";
+import Trip from "@/models/trip";
 import AuditLog from "@/models/auditLog";
 import { isAdminUser, requireAdmin } from "@/lib/adminAuth";
 import { bangkokStartOfDay } from "@/lib/adminQuery";
@@ -36,6 +37,7 @@ export async function GET() {
     openBills,
     paidBills,
     outstanding,
+    outstandingTrips,
     perDay,
     attention,
     recent,
@@ -51,7 +53,7 @@ export async function GET() {
     Bill.countDocuments({ ...published, billStatus: "paid" }),
     // What participants still owe their bill owners, across published bills.
     Bill.aggregate<{ amount: number; shares: number }>([
-      { $match: published },
+      { $match: { ...published, tripId: null } },
       { $unwind: "$participants" },
       {
         $match: {
@@ -60,6 +62,13 @@ export async function GET() {
         },
       },
       { $group: { _id: null, amount: { $sum: DUE_OF_UNPAID_ROW }, shares: { $sum: 1 } } },
+    ]),
+    // A trip's bills are owed as its open Transfers, once it is summed up.
+    Trip.aggregate<{ amount: number; shares: number }>([
+      { $match: { status: "summed" } },
+      { $unwind: "$transfers" },
+      { $match: { "transfers.status": "unpaid" } },
+      { $group: { _id: null, amount: { $sum: "$transfers.amount" }, shares: { $sum: 1 } } },
     ]),
     Bill.aggregate<{ _id: string; bills: number; amount: number }>([
       { $match: { ...published, createdAt: { $gte: fortnight } } },
@@ -99,8 +108,8 @@ export async function GET() {
       billsToday,
       openBills,
       paidBills,
-      outstandingAmount: Math.round((outstanding[0]?.amount ?? 0) * 100) / 100,
-      outstandingShares: outstanding[0]?.shares ?? 0,
+      outstandingAmount: Math.round(((outstanding[0]?.amount ?? 0) + (outstandingTrips[0]?.amount ?? 0)) * 100) / 100,
+      outstandingShares: (outstanding[0]?.shares ?? 0) + (outstandingTrips[0]?.shares ?? 0),
       attentionLastDay: attention,
     },
     days,

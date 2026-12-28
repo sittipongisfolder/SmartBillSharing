@@ -120,6 +120,25 @@ export async function goneMeanwhile(ownerId: string, others: string[]): Promise<
   return null;
 }
 
+/** The accounts, out of `ids`, that are friends of this person and can be added to something now. */
+export async function friendsAmong(userId: string, ids: string[]): Promise<Set<string>> {
+  const wanted = Array.from(new Set(ids.filter(isObjectIdString)));
+  const [accounts, relations] = await Promise.all([
+    User.find({ _id: { $in: wanted }, ...FINDABLE }).select("_id").lean(),
+    FriendRelation.find({
+      status: "accepted",
+      $or: [
+        { requesterId: userId, addresseeId: { $in: wanted } },
+        { addresseeId: userId, requesterId: { $in: wanted } },
+      ],
+    })
+      .select("requesterId addresseeId")
+      .lean(),
+  ]);
+  const friends = new Set(relations.map((r) => (String(r.requesterId) === userId ? String(r.addresseeId) : String(r.requesterId))));
+  return new Set(accounts.map((a) => String(a._id)).filter((id) => friends.has(id)));
+}
+
 /**
  * The people, out of `ids`, whom `ownerId` may put on a bill: the owner, their
  * friends, and anyone already on a bill the owner made. Adding someone sends

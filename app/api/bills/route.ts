@@ -18,6 +18,8 @@ import { parseMoney, toSatang } from "@/lib/money";
 import { isObjectIdString, ownCloudinaryUrl } from "@/lib/validation";
 import { recordAudit } from "@/lib/audit";
 import { cleanQtyAndUnitPrice } from "@/lib/billDraft";
+import { NOT_ON_TRIP_TEXT, peopleOfOpenTrip, staysOnTrip } from "@/lib/trip/store";
+import { notifyTripBill } from "@/lib/trip/notices";
 import { settleBillMoney } from "@/lib/billCharges";
 
 type ParticipantPaymentStatus = "unpaid" | "paid";
@@ -41,6 +43,8 @@ interface CreateBillBody {
   description?: unknown;
   receiptImageUrl?: unknown;
   receiptImagePublicId?: unknown;
+  /** The trip the bill is settled with. Its people take the place of the friends. */
+  tripId?: unknown;
 }
 
 // The caller's own bills only: the ones they created or take part in.
@@ -148,9 +152,12 @@ export async function POST(req: NextRequest) {
 
     await connectMongoDB();
 
-    const known = await addableUserIds(userId, rawParticipants.map((p) => p.userId));
+    const tripId = body.tripId ? String(body.tripId) : "";
+    const trip = tripId ? await peopleOfOpenTrip(tripId, userId) : null;
+    if (trip && !trip.ok) return NextResponse.json({ error: trip.error }, { status: trip.status });
+    const known = trip ? trip.people : await addableUserIds(userId, rawParticipants.map((p) => p.userId));
     if (rawParticipants.some((p) => !known.has(p.userId))) {
-      return NextResponse.json({ error: NOT_ADDABLE_TEXT }, { status: 400 });
+      return NextResponse.json({ error: trip ? NOT_ON_TRIP_TEXT : NOT_ADDABLE_TEXT }, { status: 400 });
     }
 
     const rows = rawParticipants.map((p) => ({
@@ -227,10 +234,15 @@ export async function POST(req: NextRequest) {
           ? body.receiptImagePublicId.slice(0, 200)
           : undefined,
       createdBy: userId,
+      ...(trip ? { tripId } : {}),
       createdAt: new Date(),
       publishedAt: new Date(),
       billStatus: computeBillStatus(participants, userId),
     });
+
+    if (trip && !(await staysOnTrip(newBill._id, async (filter) => (await Bill.deleteOne(filter)).deletedCount))) {
+      return NextResponse.json({ error: "ทริปนี้เพิ่งสรุปยอดหรือเปลี่ยนคน กรุณาโหลดหน้านี้ใหม่" }, { status: 409 });
+    }
 
     const gone = await goneMeanwhile(userId, participants.map((p) => p.userId));
     if (gone) {
@@ -246,13 +258,14 @@ export async function POST(req: NextRequest) {
         targetId: String(newBill._id),
         meta: { title, total, splitType, people: participants.length },
       });
-      await notifyBillAddedYou({ billId: newBill._id, actorUserId: userId });
+      if (trip) await notifyTripBill(tripId, newBill._id, userId);
+      else await notifyBillAddedYou({ billId: newBill._id, actorUserId: userId });
     } catch (err) {
       console.error("⚠️ notifyBillAddedYou failed:", err);
     }
 
     try {
-      await notifyBillCreatedOwner({ billId: newBill._id, ownerUserId: userId });
+      if (!trip) await notifyBillCreatedOwner({ billId: newBill._id, ownerUserId: userId });
     } catch (err) {
       console.error("⚠️ notifyBillCreatedOwner failed:", err);
     }

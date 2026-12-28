@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser, isSessionUser, ADMIN_NOT_A_USER } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
-import { maskedMatch, namesSomebodyElse } from "@/lib/slipMatch";
+import { hasPayout, matchPayee, slipokCheckSlip, slipPredates, slipProblem, uploadSlipToCloudinary } from "@/lib/slipCheck";
+import { TRIP_BILL_TEXT } from "@/lib/trip/store";
 import { RATE_LIMITS, consumeRateLimit, minutesText } from "@/lib/rateLimit";
 import { bodyTooLarge, checkImageUpload, isObjectIdString } from "@/lib/validation";
 import { amountDue, isOwnerRow, isParticipantPaid, paidAmountOf, paidAndDue, reconcilePaid } from "@/lib/billStatus";
@@ -11,9 +12,6 @@ import Bill from "@/models/bill";
 import Guest from "@/models/guest";
 import GuestAccessLink from "@/models/guestAccessLink";
 import type { HydratedDocument } from "mongoose";
-import { cloudinary } from "@/lib/cloudinary";
-import { Readable } from "stream";
-import type { UploadApiResponse, UploadApiErrorResponse } from "cloudinary";
 import {
   notifyBillStatusChanged,
   notifyGuestPaidToOwner,
@@ -21,17 +19,9 @@ import {
 } from "@/lib/notify";
 import { recordAudit } from "@/lib/audit";
 import {
-  classifyHttpFailure,
-  httpFailure,
-  NOT_CONFIGURED,
-  recordServiceResult,
-  recordUpload,
-  slipOkCode, slipOkFailure,
-  thrownFailure,
-} from "@/lib/serviceHealth";
-import {
   alreadySentForShare,
   claimSlipReference,
+  findDuplicateSlipReference,
   readRow,
   releaseSlipReference,
   writeRow,
@@ -127,55 +117,6 @@ type GuestLean = {
   guestName?: string;
 };
 
-function bufferToStream(buffer: Buffer) {
-  const readable = new Readable();
-  readable.push(buffer);
-  readable.push(null);
-  return readable;
-}
-
-async function uploadSlipToCloudinary(args: {
-  file: File;
-  billId: string;
-  actorKey: string;
-  transRef: string;
-}): Promise<{ imageUrl: string; publicId: string }> {
-  const { file, billId, actorKey, transRef } = args;
-
-  const arrayBuffer = await file.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
-
-  const publicId = `${billId}_${actorKey}_${transRef}`;
-
-  const result = await recordUpload(() => new Promise<UploadApiResponse>((resolve, reject) => {
-    const upload = cloudinary.uploader.upload_stream(
-      {
-        folder: `smartbill/slips/${billId}`,
-        public_id: publicId,
-        resource_type: "image",
-        overwrite: true,
-      },
-      (
-        error: UploadApiErrorResponse | undefined,
-        res: UploadApiResponse | undefined,
-      ) => {
-        if (error) return reject(error);
-        if (!res) {
-          return reject(new Error("Cloudinary upload failed: empty response"));
-        }
-        resolve(res);
-      },
-    );
-
-    bufferToStream(buffer).pipe(upload);
-  }));
-
-  return {
-    imageUrl: result.secure_url,
-    publicId: result.public_id,
-  };
-}
-
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null;
 }
@@ -185,16 +126,10 @@ function toIdString(v: IdLike | null | undefined): string {
   return typeof v === "string" ? v : v.toString();
 }
 
-function digitsOnly(s?: string): string {
-  return (s ?? "").replace(/\D/g, "");
-}
-
 function isOwnerPopulated(v: unknown): v is OwnerPopulated {
   if (!isObject(v)) return false;
   return "_id" in v;
 }
-
-// The receiver match (086xxx7894 / xxx-x-x3109-x) lives in lib/slipMatch.ts.
 
 function normalizeName(s: string) {
   return s.replace(/\s+/g, "").toLowerCase();
@@ -221,21 +156,10 @@ function looseNameMatch(ownerName?: string, receiverName?: string): boolean {
   );
 }
 
-/** A transfer made this long before the bill existed cannot be a payment for it. */
-const SLIP_AGE_GRACE_MS = 24 * 60 * 60 * 1000;
-
-/** True when the slip's own time says it was made well before the bill was. */
-function slipPredatesBill(transTimestamp: string | undefined, billCreatedAt: unknown): boolean {
-  if (!transTimestamp) return false;
-  const slipTime = new Date(transTimestamp).getTime();
-  const billTime = billCreatedAt ? new Date(billCreatedAt as string | Date).getTime() : NaN;
-  if (!Number.isFinite(slipTime) || !Number.isFinite(billTime)) return false;
-  return slipTime < billTime - SLIP_AGE_GRACE_MS;
-}
-
 /** Why a slip that passed was not counted, in the words a check started now would use. */
 function notWrittenText(write: Extract<RowWrite, { done: false }>, actorMode: "user" | "guest"): string {
   if (write.gone === "bill") return "ไม่พบบิลนี้";
+  if (write.gone === "trip") return TRIP_BILL_TEXT;
   if (write.gone === "row") return actorMode === "guest" ? "คุณไม่ได้อยู่ในบิลนี้แล้ว" : "ไม่พบผู้ร่วมบิลคนนี้ในบิล";
   if (write.row && isParticipantPaid(write.row.paymentStatus)) return "รายการนี้จ่ายแล้ว";
   return SEND_AGAIN_TEXT;
@@ -247,228 +171,6 @@ const SEND_AGAIN_TEXT = "บิลนี้เพิ่งถูกแก้ไ�
 function countedAndDue(counted: number, due: number): SlipCheckErr {
   const message = `รับสลิปแล้ว นับให้ ${counted.toFixed(2)} บาท แต่เจ้าของบิลเพิ่งแก้ยอดของคุณ จึงยังค้างอีก ${due.toFixed(2)} บาท กรุณาโอนส่วนที่ค้างแล้วแนบสลิปใหม่`;
   return { ok: false, message, counted: true };
-}
-
-// ---------- SlipOK normalize ----------
-type SlipOkNormalized = {
-  ok: boolean;
-  message: string;
-  /** True when the slip service itself failed, not the slip. */
-  unavailable?: boolean;
-  /** The bank has not confirmed the transfer yet: the same slip can pass later. */
-  tooEarly?: boolean;
-  transRef?: string;
-  transTimestamp?: string;
-  amount?: number;
-  receiverName?: string;
-  /** Every name the slip gives the receiver, Thai and English. */
-  receiverNames?: string[];
-  receiverProxy?: string;
-  receiverAccount?: string;
-};
-
-function normalizeSlipOk(json: unknown): SlipOkNormalized {
-  const base: SlipOkNormalized = {
-    ok: false,
-    message: "Invalid SlipOK response",
-  };
-  if (!isObject(json)) return base;
-
-  const successTop =
-    typeof (json as Record<string, unknown>).success === "boolean"
-      ? ((json as Record<string, unknown>).success as boolean)
-      : undefined;
-
-  const messageTop =
-    typeof (json as Record<string, unknown>).message === "string"
-      ? ((json as Record<string, unknown>).message as string)
-      : undefined;
-
-  const data = isObject((json as Record<string, unknown>).data)
-    ? ((json as Record<string, unknown>).data as Record<string, unknown>)
-    : null;
-
-  const successData =
-    data && typeof data.success === "boolean"
-      ? (data.success as boolean)
-      : undefined;
-  const messageData =
-    data && typeof data.message === "string"
-      ? (data.message as string)
-      : undefined;
-
-  const ok = Boolean(successTop) && Boolean(successData);
-  const message = messageData ?? messageTop ?? base.message;
-
-  const transRef =
-    data && typeof data.transRef === "string"
-      ? (data.transRef as string)
-      : undefined;
-  const transTimestamp =
-    data && typeof data.transTimestamp === "string"
-      ? (data.transTimestamp as string)
-      : undefined;
-  const amount =
-    data && typeof data.amount === "number"
-      ? (data.amount as number)
-      : undefined;
-
-  const receiverObj =
-    data && isObject(data.receiver)
-      ? (data.receiver as Record<string, unknown>)
-      : null;
-  const receiverName =
-    receiverObj && typeof receiverObj.displayName === "string"
-      ? (receiverObj.displayName as string)
-      : receiverObj && typeof receiverObj.name === "string"
-        ? (receiverObj.name as string)
-        : undefined;
-
-  const receiverNames = [receiverObj?.displayName, receiverObj?.name].filter((n): n is string => typeof n === "string");
-
-  const proxyObj =
-    receiverObj && isObject(receiverObj.proxy)
-      ? (receiverObj.proxy as Record<string, unknown>)
-      : null;
-  const receiverProxy =
-    proxyObj && typeof proxyObj.value === "string"
-      ? (proxyObj.value as string)
-      : undefined;
-
-  const accountObj =
-    receiverObj && isObject(receiverObj.account)
-      ? (receiverObj.account as Record<string, unknown>)
-      : null;
-  const receiverAccount =
-    accountObj && typeof accountObj.value === "string"
-      ? (accountObj.value as string)
-      : undefined;
-
-  return {
-    ok,
-    message,
-    transRef,
-    transTimestamp,
-    amount,
-    receiverName,
-    receiverNames,
-    receiverProxy,
-    receiverAccount,
-  };
-}
-
-// Vercel stops the function long after this. Not measured (no real call may be
-// made in development): the owner sizes it from real slips.
-const SLIPOK_LIMIT_MS = 25_000;
-/** This bank confirms a transfer only some minutes later (SlipOK's own code). */
-const SLIPOK_TOO_EARLY = 1010;
-
-async function slipokCheckSlip(args: {
-  file: File;
-  amount?: number;
-}): Promise<SlipOkNormalized> {
-  const branchId = process.env.SLIPOK_BRANCH_ID;
-  const apiKey = process.env.SLIPOK_API_KEY;
-
-  if (!branchId || !apiKey) {
-    recordServiceResult("slipok", NOT_CONFIGURED);
-    console.error("Slip check is not configured: SLIPOK_BRANCH_ID / SLIPOK_API_KEY missing");
-    return { ok: false, unavailable: true, message: "SlipOK: not configured" };
-  }
-
-  const fd = new FormData();
-  fd.append("files", args.file, args.file.name);
-
-  if (
-    typeof args.amount === "number" &&
-    Number.isFinite(args.amount) &&
-    args.amount > 0
-  ) {
-    fd.append("amount", String(args.amount));
-  }
-
-  const url = `https://api.slipok.com/api/line/apikey/${branchId}`;
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: "POST",
-      headers: { "x-authorization": apiKey },
-      body: fd,
-      cache: "no-store",
-      signal: AbortSignal.timeout(SLIPOK_LIMIT_MS),
-    });
-  } catch (error) {
-    recordServiceResult("slipok", thrownFailure(error));
-    return { ok: false, unavailable: true, message: "SlipOK: network error" };
-  }
-
-  let json: unknown = null;
-  try {
-    json = await res.json();
-  } catch (error) {
-    // Not JSON goes by the status; an answer cut off half way is a lost call.
-    const cutOff = (error as Error | null)?.name !== "SyntaxError";
-    recordServiceResult("slipok", httpFailure(res.status) ?? (cutOff ? thrownFailure(error) : null));
-    const outOfTime = cutOff && thrownFailure(error).code === "timeout";
-    return { ok: false, unavailable: outOfTime || classifyHttpFailure(res.status) !== null, message: `SlipOK: HTTP ${res.status} (invalid JSON)` };
-  }
-
-  const normalized = normalizeSlipOk(json);
-  // Our account's fault or SlipOK's own (package expired, quota used up, a bank's data out), whatever
-  // the HTTP status: then nothing is wrong with the slip.
-  const failure = res.ok && normalized.ok ? null : slipOkFailure(res.status, json);
-  recordServiceResult("slipok", res.ok && normalized.ok ? { ok: true } : failure);
-  if (failure) {
-    console.warn(`SlipOK answered HTTP ${res.status}:`, normalized.message);
-    return { ok: false, unavailable: true, message: normalized.message };
-  }
-  if (slipOkCode(json) === SLIPOK_TOO_EARLY) return { ok: false, tooEarly: true, message: normalized.message };
-  if (!res.ok) {
-    console.warn(`SlipOK answered HTTP ${res.status}:`, normalized.message);
-    // `message` is SlipOK's own words only: the route may show them to the person.
-    return { ok: false, message: normalized.message };
-  }
-  return normalized;
-}
-
-// Slips verified before the SlipReference collection existed live only on the
-// bills themselves; this scan still finds those. New slips are guarded by the
-// unique index in claimSlipReference below.
-type DupHit = { billId: string; userId?: string; guestId?: string };
-
-async function findDuplicateSlipReference(
-  reference: string,
-): Promise<DupHit | null> {
-  const doc = await Bill.findOne(
-    {
-      participants: {
-        $elemMatch: { "slipInfo.reference": reference, "slipInfo.verified": true },
-      },
-    },
-    { _id: 1, participants: 1 },
-  ).lean();
-
-  if (!doc) return null;
-
-  const d = doc as unknown as {
-    _id: IdLike;
-    participants?: Array<{
-      userId?: IdLike;
-      guestId?: IdLike;
-      slipInfo?: { reference?: string; verified?: boolean };
-    }>;
-  };
-
-  const hit = (d.participants ?? []).find(
-    (p) =>
-      (p.slipInfo?.reference ?? "") === reference && p.slipInfo?.verified === true,
-  );
-
-  return {
-    billId: toIdString(d._id),
-    userId: hit?.userId ? toIdString(hit.userId) : undefined,
-    guestId: hit?.guestId ? toIdString(hit.guestId) : undefined,
-  };
 }
 
 async function resolveGuestName(guestId: string): Promise<string> {
@@ -583,6 +285,10 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
       );
     }
 
+    if ((billDoc as unknown as { tripId?: unknown }).tripId) {
+      return NextResponse.json<SlipCheckResponse>({ ok: false, message: TRIP_BILL_TEXT }, { status: 409 });
+    }
+
     const ownerId = isOwnerPopulated(billDoc.createdBy)
       ? toIdString(billDoc.createdBy._id)
       : toIdString(billDoc.createdBy);
@@ -592,8 +298,6 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
       : null;
 
     const ownerName = (ownerObj?.name ?? "").trim();
-    const ownerPhone = digitsOnly(ownerObj?.promptPayPhone);
-    const ownerBankAcc = digitsOnly(ownerObj?.bankAccountNumber);
 
     let idx = -1;
     let targetUserId: string | null = null;
@@ -723,7 +427,7 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
 
     // Without a PromptPay number or an account there is nothing to match the
     // slip's receiver against: say so before spending a check on it.
-    if (!ownerPhone && !ownerBankAcc) {
+    if (!hasPayout(ownerObj)) {
       return NextResponse.json<SlipCheckResponse>(
         {
           ok: false,
@@ -752,45 +456,9 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
       // amount: expectedAmount > 0 ? expectedAmount : undefined,
     });
 
-    if (!slip.ok && slip.unavailable) {
-      console.error("Slip service unavailable:", slip.message);
-      return NextResponse.json<SlipCheckResponse>(
-        { ok: false, message: "ระบบตรวจสลิปขัดข้องชั่วคราว สลิปของคุณยังไม่ถูกใช้ กรุณาลองใหม่ในอีกสักครู่" },
-        { status: 502 },
-      );
-    }
-
-    if (slip.tooEarly) {
-      return NextResponse.json<SlipCheckResponse>(
-        { ok: false, message: "ธนาคารยังไม่ยืนยันรายการนี้ กรุณารอสักครู่แล้วส่งสลิปเดิมอีกครั้ง" },
-        { status: 400 },
-      );
-    }
-
-    if (!slip.ok) {
-      // SlipOK answers in English or Thai; only a Thai answer is shown as it is.
-      console.warn("Slip check refused by SlipOK:", slip.message);
-      const said = /[\u0E00-\u0E7F]/.test(slip.message) ? `: ${slip.message}` : "";
-      return NextResponse.json<SlipCheckResponse>(
-        {
-          ok: false,
-          message: `ตรวจสลิปไม่ผ่าน${said || " กรุณาตรวจว่าเป็นสลิปโอนเงินที่เห็น QR ชัด หรือรอสักครู่ให้ธนาคารยืนยันรายการแล้วลองใหม่"}`,
-        },
-        { status: 400 },
-      );
-    }
-
+    const problem = slipProblem(slip);
+    if (problem) return NextResponse.json<SlipCheckResponse>({ ok: false, message: problem.message }, { status: problem.status });
     const transRef = (slip.transRef ?? "").trim();
-    if (!transRef) {
-      return NextResponse.json<SlipCheckResponse>(
-        {
-          ok: false,
-          message:
-            "อ่านเลขอ้างอิงจากสลิปไม่ได้ กรุณาถ่ายรูปสลิปให้ชัดแล้วลองอีกครั้ง",
-        },
-        { status: 400 },
-      );
-    }
 
     const dup = await findDuplicateSlipReference(transRef);
     const sameBill = dup?.billId === String(billId);
@@ -830,18 +498,7 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
 
     const qrValid = true;
 
-    const accountMatched =
-      (ownerPhone && slip.receiverProxy
-        ? maskedMatch(slip.receiverProxy, ownerPhone)
-        : false) ||
-      (ownerBankAcc && slip.receiverAccount
-        ? maskedMatch(slip.receiverAccount, ownerBankAcc)
-        : false);
-
-    // The profile name is what friends see, often a nickname, so only the
-    // account name the owner gave can refuse a slip.
-    const nameDiffers = accountMatched && namesSomebodyElse(ownerObj?.bankAccountName ?? "", slip.receiverNames ?? []);
-    const receiverMatched = accountMatched && !nameDiffers;
+    const { accountMatched, nameDiffers, receiverMatched } = matchPayee(slip, ownerObj);
 
     const nameMatched =
       ownerName && slip.receiverName
@@ -854,7 +511,7 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
         ? toSatang(slip.amount) >= toSatang(expectedAmount)
         : false;
 
-    const tooOld = slipPredatesBill(
+    const tooOld = slipPredates(
       slip.transTimestamp,
       (billDoc as unknown as { createdAt?: Date }).createdAt,
     );
@@ -866,7 +523,7 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
     // already counted.
     const keepsSlip = (verified && autoPaid) || countedBefore === 0;
     const { imageUrl, publicId } = keepsSlip
-      ? await uploadSlipToCloudinary({ file, billId, actorKey, transRef })
+      ? await uploadSlipToCloudinary({ file, folder: billId, name: `${billId}_${actorKey}_${transRef}` })
       : { imageUrl: "", publicId: "" };
 
     // Only a slip that passed every check is recorded as used, so a slip sent
@@ -956,7 +613,7 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
         stillDue > 0 && write.row
           ? countedAndDue(paidAmountOf(write.row), stillDue)
           : { ok: false, message: notWrittenText(write, actorMode) },
-        { status: write.gone ? 404 : 409 },
+        { status: write.gone && write.gone !== "trip" ? 404 : 409 },
       );
     }
 

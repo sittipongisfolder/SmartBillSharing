@@ -38,6 +38,7 @@ import Invite from "@/models/invite";
 import LineLinkCode from "@/models/lineLinkCode";
 import Notification from "@/models/notification";
 import NotificationSettings from "@/models/notificationSettings";
+import Trip, { type ITrip } from "@/models/trip";
 import User from "@/models/user";
 
 /**
@@ -79,6 +80,7 @@ export const ERASE_MAP: Record<string, Record<string, string>> = {
     "participants.slipInfo": "destroy and clear the picture: the person's own, and all on bills they created",
     "participants.slipInfo.imageUrl": "cleared with participants.slipInfo",
     "participants.slipInfo.publicId": "removed with participants.slipInfo",
+    tripId: "keep",
     receiptImageUrl: "destroy and clear the picture on bills they created",
     receiptImagePublicId: "destroy and clear the picture on bills they created",
     "items.assignedParticipantIds": "keep: ids of participant rows, not of accounts",
@@ -97,6 +99,15 @@ export const ERASE_MAP: Record<string, Record<string, string>> = {
   NotificationSettings: { userId: "delete the row" },
   // "user:<id>" and a bank reference: nothing personal once the account is anonymous.
   SlipReference: { participantKey: "keep" },
+  // Names are read from the account, so the tombstone's shows there too.
+  Trip: {
+    makerId: "keep: refused until nothing is open for the person",
+    people: "keep",
+    "transfers.fromId": "keep",
+    "transfers.toId": "keep",
+    "transfers.slip.imageUrl": "destroy and clear the picture on Transfers they sent or received",
+    "transfers.slip.publicId": "destroy and clear the picture on Transfers they sent or received",
+  },
   // Some keys hold an id or an email address as typed; MongoDB removes each row
   // when its window ends, a day at most (RATE_LIMITS in lib/rateLimit.ts).
   RateLimit: { key: "keep: gone within a day" },
@@ -133,6 +144,12 @@ export type EraseRefusal =
    * were changed, when the money arrived during the run.
    */
   | "open-money"
+  /**
+   * The person is on a trip that is not summed up, or has a Transfer to send or
+   * receive on one (`trips` names them). Trying again helps once the trip's
+   * people have settled it.
+   */
+  | "open-trip"
   /**
    * The named bills of other people show one of the pictures too. Trying again
    * does not help. An Admin can delete that bill, or have its row corrected in
@@ -174,6 +191,8 @@ export type EraseResult =
       /** false: this call asked for no picture to be destroyed and wrote no row. A failed destroy may still have worked. */
       changed: boolean;
       bills: Array<{ id: string; title: string }>;
+      /** With open-trip: their names. */
+      trips?: string[];
     };
 
 type SlipRow = { imageUrl?: string; publicId?: string };
@@ -182,12 +201,13 @@ type BillRow = {
   title?: string;
   stage?: string;
   createdBy?: unknown;
+  tripId?: unknown;
   receiptImageUrl?: string;
   receiptImagePublicId?: string;
   participants?: Array<{ userId?: unknown; name?: string; amount?: number; paymentStatus?: string; slipInfo?: SlipRow }>;
 };
 const BILL_FIELDS =
-  "title stage createdBy receiptImageUrl receiptImagePublicId participants.userId participants.name participants.amount participants.paymentStatus participants.slipInfo";
+  "title stage createdBy tripId receiptImageUrl receiptImagePublicId participants.userId participants.name participants.amount participants.paymentStatus participants.slipInfo";
 
 /** Pictures destroyed at the same time: quicker than one by one, and few are lost when Cloudinary is down. */
 const DESTROY_AT_ONCE = 5;
@@ -219,12 +239,28 @@ const isDraft = (bill: BillRow) => bill.stage === "draft";
 
 /** Whether anyone still owes the person on this bill, or the person owes on it. */
 function hasOpenMoney(bill: BillRow, personId: string): boolean {
-  if (isDraft(bill)) return false;
+  // A trip's bill is settled with the trip: openTripsOf.
+  if (isDraft(bill) || bill.tripId) return false;
   if (idOf(bill.createdBy) === personId) return computeBillStatus(bill.participants, bill.createdBy) !== "paid";
   return (bill.participants ?? []).some(
     (p) => idOf(p.userId) === personId && !isZeroShare(Number(p.amount)) && !isParticipantPaid(p.paymentStatus),
   );
 }
+
+const tripsOf = (person: mongoose.Types.ObjectId) => Trip.find({ people: person }).sort({ _id: 1 }).lean<ITrip[]>();
+const transfersOf = (trip: ITrip, personId: string) => trip.transfers.filter((t) => String(t.fromId) === personId || String(t.toId) === personId);
+
+/**
+ * The trips that still need the person. Once a Transfer is confirmed the trip
+ * cannot be opened again, so somebody whose own are all done owes nothing more.
+ */
+const openTripsOf = (trips: ITrip[], personId: string) =>
+  trips.filter(
+    (trip) =>
+      trip.status !== "closed" &&
+      !(trip.status === "summed" && trip.confirmedAt && transfersOf(trip, personId).every((t) => t.status === "paid")),
+  );
+const refuseTrips = (trips: ITrip[], done: Done): EraseResult => ({ ...refuse("open-trip", [], done), trips: trips.map((t) => t.name) }) as EraseResult;
 
 /** The pictures of the person on a bill: all of them on their own bill, else only their own slip. */
 function picturesOn(bill: BillRow, personId: string): SlipRow[] {
@@ -370,6 +406,9 @@ async function run(
 
   const open = bills.filter((b) => hasOpenMoney(b, personId));
   if (open.length > 0) return { refusal: refuse("open-money", open, done) };
+  const trips = await tripsOf(id);
+  const openTrips = openTripsOf(trips, personId);
+  if (openTrips.length > 0) return { refusal: refuseTrips(openTrips, done) };
 
   // One entry per picture: the old create pages could save one on several bills.
   const pictures = new Map<string, BillRow[]>();
@@ -385,6 +424,8 @@ async function run(
       if (!publicId && imageUrl) urlsWithoutId.add(imageUrl);
     }
   }
+  // Stored by the server alone (lib/slipCheck.ts), so its id is not in doubt.
+  for (const { slip } of trips.flatMap((trip) => transfersOf(trip, personId))) if (slip?.publicId) pictures.set(slip.publicId, []);
   if (unclear.length > 0) return { refusal: refuse("picture-unclear", unclear, done) };
   const ids = [...pictures.keys()];
 
@@ -457,6 +498,13 @@ async function run(
     Bill.updateMany({ $or: [{ createdBy: id }, { "participants.userId": id }], __v: { $type: 10 } }, { $set: { __v: 0 } }),
   );
 
+  await write(
+    Trip.updateMany(
+      { "transfers.slip.publicId": inIds },
+      { $set: { "transfers.$[sent].slip.imageUrl": "", "transfers.$[sent].slip.publicId": "" } },
+      { arrayFilters: [{ "sent.slip.publicId": inIds }] },
+    ),
+  );
   await write(Bill.updateMany(
     { createdBy: id, ...destroyedAt("receiptImagePublicId", "receiptImageUrl") },
     { $set: { receiptImageUrl: "" }, $unset: { receiptImagePublicId: 1 }, ...newVersion },
@@ -531,9 +579,12 @@ async function whatIsLeft(person: Person) {
   const bills = await billsOf(person.id);
   const open = bills.filter((b) => hasOpenMoney(b, person.hex));
   const holding = bills.filter((b) => holdsData(b, person.hex));
+  const trips = await tripsOf(person.id);
+  const openTrips = openTripsOf(trips, person.hex);
+  const slips = trips.some((trip) => transfersOf(trip, person.hex).some((t) => t.slip?.publicId));
   let audit = false;
   for (const { filter } of auditScrubs(person)) audit ||= Boolean(await AuditLog.exists(filter));
-  return { open, holding, any: holding.length > 0 || audit };
+  return { open, openTrips, holding, any: holding.length > 0 || slips || audit };
 }
 
 /** Runs steps 1 to 4 until nothing is left. */
@@ -544,6 +595,7 @@ async function eraseBills(person: Person, done: Done): Promise<EraseResult> {
 
     const left = await whatIsLeft(person);
     if (left.open.length > 0) return refuse("open-money", left.open, done);
+    if (left.openTrips.length > 0) return refuseTrips(left.openTrips, done);
     if (!left.any) return { ok: true, counts: { bills, drafts: done.drafts, pictures: done.pictures.size } };
     if (runs === MAX_RUNS) return refuse("changed-meanwhile", left.holding, done);
   }

@@ -54,6 +54,22 @@ _Avoid_: subtotal
 What the Owner paid the shop: the Items total with every Charge line applied. The Shares sum to it.
 _Avoid_: grand total, net total
 
+**Trip**
+The bills of one group of Users, settled together. It is open while bills are added, summed up by its maker, and closed once every Transfer is confirmed. Its bills are not paid by themselves.
+_Avoid_: group, event, tab
+
+**Net**
+What a person paid on a Trip's bills less their Shares of them. Above zero they get money back, below zero they send it.
+_Avoid_: balance, settlement
+
+**Transfer**
+One sum one person sends another to settle a Trip. It is confirmed by a slip, or by the receiver's word.
+_Avoid_: payment (that is of a Share), debt
+
+**Summary**
+The maker's act that ends the adding of bills: it locks them and stores the Transfers. It can be undone until a Transfer is confirmed.
+_Avoid_: closing (a Trip closes when the Transfers are done), checkout
+
 **Charge line**
 One amount on a bill beside its items, which raises or lowers the Bill total. Its kinds: service charge, VAT, fee, discount (on the food or on the fees), and adjustment (the difference left by a Bill total the Owner typed).
 _Avoid_: extra, surcharge, tax line

@@ -54,9 +54,9 @@ function PersonShare({ row, lines }: { row: ShareRow; lines: Computed["lines"] }
   );
 }
 
-export default function CreateBillForm({ initialType, draftId = "" }: { initialType: SplitType; draftId?: string }) {
-  const { opening, state, receiptStep, derived, problems, refusal, saving, contactsFailed, draftBillId, inviteLinks, copied, inviting, inviteNote, dismissRefusal, actions } =
-    useCreateBill(initialType, draftId);
+export default function CreateBillForm({ initialType, draftId = "", tripId = "" }: { initialType: SplitType; draftId?: string; tripId?: string }) {
+  const { opening, state, receiptStep, derived, problems, refusal, saving, contactsFailed, draftBillId, inviteLinks, copied, inviting, inviteNote, dismissRefusal, trips, trip, actions } =
+    useCreateBill(initialType, draftId, tripId);
   const { dispatch } = actions;
   const [adding, setAdding] = useState(false);
   const [viewing, setViewing] = useState(false);
@@ -167,6 +167,22 @@ export default function CreateBillForm({ initialType, draftId = "" }: { initialT
 
       <section className="mt-6" id="field-participants">
         <StepHeader n={2} title="ใครอยู่ในบิลนี้" aside={`${named.length} คน`} />
+        {!draftBillId && (trip || trips.length > 0) ? (
+          <div className="mb-3">
+            <label htmlFor="bill-trip" className="label">
+              รวมในทริป
+            </label>
+            <select id="bill-trip" className="field" value={trip?._id ?? ""} onChange={(e) => void actions.pickTrip(e.target.value)}>
+              <option value="">ไม่อยู่ในทริป จ่ายแยก</option>
+              {(trip && !trips.some((t) => t._id === trip._id) ? [trip, ...trips] : trips).map((t) => (
+                <option key={t._id} value={t._id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+            {trip ? <p className="hint">เลือกได้เฉพาะคนในทริป และทุกคนจ่ายรวมครั้งเดียวตอนจบ</p> : null}
+          </div>
+        ) : null}
         {inviteNote && waitingGuests(state.participants) > 0 ? (
           <p className="note note-ok mb-2 break-all text-sm" role="status">
             {inviteNote}
@@ -210,12 +226,14 @@ export default function CreateBillForm({ initialType, draftId = "" }: { initialT
         <div className="mt-2 flex flex-wrap gap-2">
           <button type="button" className="btn btn-quiet" onClick={() => setAdding(true)}>
             <PlusIcon className="h-5 w-5" aria-hidden="true" />
-            เพิ่มเพื่อน
+            {trip ? "เพิ่มคนในทริป" : "เพิ่มเพื่อน"}
           </button>
-          <button type="button" className="btn btn-quiet" onClick={actions.addGuest}>
-            <UserPlusIcon className="h-5 w-5" aria-hidden="true" />
-            เพิ่ม Guest
-          </button>
+          {trip ? null : (
+            <button type="button" className="btn btn-quiet" onClick={actions.addGuest}>
+              <UserPlusIcon className="h-5 w-5" aria-hidden="true" />
+              เพิ่ม Guest
+            </button>
+          )}
         </div>
         <FieldErrors problems={problems} field="participants" />
       </section>
@@ -410,6 +428,7 @@ export default function CreateBillForm({ initialType, draftId = "" }: { initialT
         usedUserIds={usedIds}
         meId={meId}
         onAdd={actions.addFriend}
+        onTrip={trip !== null}
       />
     </div>
   );

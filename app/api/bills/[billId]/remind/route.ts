@@ -5,6 +5,7 @@ import { isBillOwner } from "@/lib/billAccess";
 import type { RemindPerson } from "@/lib/client/remind";
 import { connectMongoDB } from "@/lib/mongodb";
 import { peopleToRemind, remindAll, type RemindBill } from "@/lib/remind";
+import { TRIP_BILL_TEXT } from "@/lib/trip/store";
 import { isObjectIdString } from "@/lib/validation";
 import Bill from "@/models/bill";
 import User from "@/models/user";
@@ -23,10 +24,11 @@ async function ownOpenedBill(context: RouteContext): Promise<{ bill: RemindBill;
   if (!isObjectIdString(billId)) return NextResponse.json({ error: "ไม่พบบิลนี้" }, { status: 404 });
 
   await connectMongoDB();
-  const bill = await Bill.findById(billId).select("title stage createdBy participants").lean<RemindBill & { stage?: string }>();
+  const bill = await Bill.findById(billId).select("title stage tripId createdBy participants").lean<RemindBill & { stage?: string; tripId?: unknown }>();
   if (!bill) return NextResponse.json({ error: "ไม่พบบิลนี้" }, { status: 404 });
   if (!isBillOwner(bill, user.id)) return NextResponse.json({ error: "เจ้าของบิลเท่านั้นที่ทวงได้" }, { status: 403 });
   if (bill.stage === "draft") return NextResponse.json({ error: "บิลนี้ยังเป็นฉบับร่าง เปิดบิลก่อนจึงจะทวงได้" }, { status: 409 });
+  if (bill.tripId) return NextResponse.json({ error: TRIP_BILL_TEXT }, { status: 409 });
   return { bill, user };
 }
 

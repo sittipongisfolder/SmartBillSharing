@@ -6,6 +6,7 @@ import { idOf } from '@/lib/billAccess';
 import { DELETED_OWES_TEXT, reopensForDeleted } from '@/lib/billParticipants';
 import { computeBillStatus, isOwnerRow, isParticipantPaid, markPaidByHand, markUnpaidByHand, paidAmountOf, paidAndDue, type BillStatus } from '@/lib/billStatus';
 import { BILL_CHANGED_TEXT, saveIfUnchanged } from '@/lib/billSave';
+import { TRIP_BILL_TEXT } from '@/lib/trip/store';
 import { isObjectIdString } from '@/lib/validation';
 import { notifyBillStatusChanged, notifyBillClosed } from '@/lib/notify';
 import { recordAudit } from '@/lib/audit';
@@ -77,6 +78,8 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
         { status: 409 },
       );
     }
+
+    if (billDoc.tripId) return NextResponse.json({ error: TRIP_BILL_TEXT }, { status: 409 });
 
     const participants = billDoc.participants as unknown as ParticipantDoc[];
 

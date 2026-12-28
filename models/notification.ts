@@ -8,6 +8,10 @@ export type NotificationType =
   | 'BILL_CLOSED'
   | 'DAILY_UNPAID_SUMMARY'
   | 'PAYMENT_REMINDER'
+  | 'TRIP_ADDED'
+  | 'TRIP_UPDATED'
+  | 'TRIP_SUMMED'
+  | 'TRIP_CLOSED'
   | 'FRIEND_REQUEST';
 
 export type FriendRequestStatus = 'pending' | 'accepted' | 'rejected';

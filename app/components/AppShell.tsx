@@ -39,7 +39,7 @@ const NAV: NavItem[] = [
     href: '/history',
     label: 'บิล',
     icon: ReceiptPercentIcon,
-    match: (p) => p.startsWith('/history') || p.startsWith('/bills'),
+    match: (p) => p.startsWith('/history') || p.startsWith('/bills') || p.startsWith('/trips'),
   },
   { href: '/friends', label: 'เพื่อน', icon: UserGroupIcon, match: (p) => p.startsWith('/friends') },
   { href: '/settings', label: 'ตั้งค่า', icon: Cog6ToothIcon, match: (p) => p.startsWith('/settings') },
