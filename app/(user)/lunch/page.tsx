@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import OwnPlacesSheet from '@/components/lunch/OwnPlacesSheet';
-import ResultReceipt from '@/components/lunch/ResultReceipt';
+import ResultReceipt, { type TurnLine } from '@/components/lunch/ResultReceipt';
 import WhereCard from '@/components/lunch/WhereCard';
 import FriendPicker from '@/components/trip/FriendPicker';
 import { PageHeader, Spinner } from '@/components/ui/Bits';
@@ -13,9 +13,10 @@ import { useFeedback } from '@/components/ui/Feedback';
 import { Sheet } from '@/components/ui/Sheet';
 import { api, errorText } from '@/lib/client/api';
 import { lastPoint, NEARBY_ERROR_TEXT, NearbyError, nearbyShops, rememberPoint, type Where } from '@/lib/client/lunch/nearby';
-import { DISTANCES, distanceText, pickOne, poolOf, statsText, type Distance, type Shop } from '@/lib/lunch/pick';
+import { DISTANCES, distanceText, drawSome, pickOne, poolOf, statsText, type Distance, type Shop } from '@/lib/lunch/pick';
 import { mapLinkOf } from '@/lib/lunch/place';
-import type { LunchView } from '@/lib/lunch/store';
+import type { RoundSummary } from '@/lib/lunch/rounds';
+import type { LunchView, TurnView } from '@/lib/lunch/store';
 
 type Person = { _id: string; name: string };
 /** How many shops of the pool are listed before "and N more". */
@@ -58,6 +59,8 @@ export default function LunchPage() {
   const [removed, setRemoved] = useState<string[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [sheet, setSheet] = useState<'people' | 'places' | null>(null);
+  const [payer, setPayer] = useState<TurnLine | null>(null);
+  const [rounds, setRounds] = useState<RoundSummary[]>([]);
   /** The shops this round gave, the newest last. */
   const [round, setRound] = useState<Shop[]>([]);
   const [saving, setSaving] = useState(false);
@@ -74,6 +77,12 @@ export default function LunchPage() {
   }, []);
 
   useEffect(() => void load(), [load]);
+  // The shared rounds this person is on. Without them the page works as it did.
+  useEffect(() => {
+    api<{ rounds: RoundSummary[] }>('/api/lunch/rounds')
+      .then((data) => setRounds(data.rounds))
+      .catch(() => undefined);
+  }, []);
 
   // What this device remembers of this account, read once it is known: the server knows none of it.
   useEffect(() => {
@@ -119,6 +128,24 @@ export default function LunchPage() {
     };
   }, [where, distance, mapTry]);
 
+  // Whose turn it is to pay, for the people chosen: asked when they change, shown on the result.
+  const withIds = people.map((p) => p._id).join(',');
+  useEffect(() => {
+    setPayer(null);
+    if (!withIds || !myId) return;
+    let stale = false;
+    api<{ turn: TurnView }>(`/api/lunch/turn?with=${withIds}`)
+      .then(({ turn }) => {
+        if (stale || !turn) return;
+        const nameOf = (id: string) => (id === myId ? 'คุณ' : (turn.names[id] ?? 'เพื่อน'));
+        setPayer({ names: turn.turn.map(nameOf), paid: turn.people.map((p) => ({ name: nameOf(p.userId), times: p.paid })) });
+      })
+      .catch(() => undefined);
+    return () => {
+      stale = true;
+    };
+  }, [withIds, myId]);
+
   const { pool, skipped } = useMemo(
     () => poolOf({ nearby, own: view?.places ?? [], maxM: distance, skipRecent, recentKeys: view?.recentKeys ?? [], removedKeys: removed }),
     [nearby, view, distance, skipRecent, removed],
@@ -144,6 +171,20 @@ export default function LunchPage() {
       });
       toast.ok(`เก็บ ${name} เป็นบิลร่างแล้ว กินเสร็จถ่ายใบเสร็จได้จากหน้าหลัก`);
       router.push('/dashboard');
+    } catch (e) {
+      toast.error(errorText(e));
+      setSaving(false);
+    }
+  };
+
+  /** Shares a round: a short list drawn from the pool, for the friends chosen to strike from. */
+  const invite = async () => {
+    setSaving(true);
+    try {
+      // Without the distances: with the shops' positions they would tell everyone on the round where this person stands.
+      const shops = drawSome(pool, 8).map(({ key, name, kind, lat, lon, mapUrl }) => ({ key, name, kind, lat, lon, mapUrl }));
+      const { roundId } = await api<{ roundId: string }>('/api/lunch/rounds', { method: 'POST', json: { people: people.map((p) => p._id), shops } });
+      router.push(`/lunch/rounds/${roundId}`);
     } catch (e) {
       toast.error(errorText(e));
       setSaving(false);
@@ -183,7 +224,7 @@ export default function LunchPage() {
         <button type="button" className="inline-flex min-h-11 items-center underline underline-offset-4" onClick={() => setRound([])}>
           กลับไปเลือกคนและระยะ
         </button>
-        <ResultReceipt key={`${current.key}:${round.length}`} shop={current} stats={view.stats[current.key]} turn={round.length} people={[myName, ...people.map((p) => p.name)]} />
+        <ResultReceipt key={`${current.key}:${round.length}`} shop={current} stats={view.stats[current.key]} turn={round.length} people={[myName, ...people.map((p) => p.name)]} payer={payer} />
         <button type="button" className="btn btn-primary btn-block" disabled={saving} onClick={() => void go(current)}>
           {saving ? 'กำลังเก็บ…' : 'ไปร้านนี้ เก็บเป็นบิลร่าง'}
         </button>
@@ -225,6 +266,29 @@ export default function LunchPage() {
       </Link>
       <PageHeader title="กินไหนดี" lead="เลือกคน กดสุ่ม แล้วใบเสร็จจะบอกว่าไปร้านไหน" />
       <div className="space-y-3">
+        {rounds.length > 0 ? (
+          <section className="panel px-4 py-2.5" aria-labelledby="rounds-title">
+            <h2 id="rounds-title" className="font-display text-[1.0625rem] font-bold text-ink">
+              รอบที่ชวนกันอยู่
+            </h2>
+            <ul className="divide-y divide-line-soft">
+              {rounds.map((round) => (
+                <li key={round._id}>
+                  <Link href={`/lunch/rounds/${round._id}`} className="flex min-h-14 items-center justify-between gap-3 py-1.5">
+                    <span className="min-w-0">
+                      <span className="block truncate font-semibold text-ink">{round.mine ? 'รอบของคุณ' : `รอบของ ${round.makerName}`}</span>
+                      <span className="block truncate text-sm text-ink-soft">
+                        {round.result ? `ได้ร้านแล้ว: ${round.result}` : `${round.shops} ร้าน ตัดไปแล้ว ${round.struck} ร้าน`}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-[0.9375rem] font-semibold underline underline-offset-4">{round.result ? 'ดูผล' : 'ไปตัดร้าน'}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
         <section className="panel px-4 py-3" aria-labelledby="who-title">
           <h2 id="who-title" className="mb-2 font-display text-[1.0625rem] font-bold text-ink">
             ไปกับใคร
@@ -344,6 +408,16 @@ export default function LunchPage() {
         <button type="button" className="btn btn-primary btn-block text-lg" disabled={pool.length === 0} onClick={spin}>
           สุ่มร้าน
         </button>
+        {people.length > 0 && pool.length >= 2 ? (
+          <div>
+            <button type="button" className="btn btn-quiet btn-block" disabled={saving} onClick={() => void invite()}>
+              ชวนเพื่อนตัดร้านก่อนสุ่ม
+            </button>
+            <p className="mt-1.5 text-center text-[0.8125rem] text-ink-soft">
+              สุ่มมา {Math.min(8, pool.length)} ร้านให้ทุกคนตัดคนละ 1 ร้าน รายชื่อร้านของรอบจะเก็บไว้ที่เซิร์ฟเวอร์ 24 ชั่วโมงเพื่อให้เพื่อนเห็น
+            </p>
+          </div>
+        ) : null}
         <p className="text-center text-[0.8125rem] text-ink-soft">
           ร้านใกล้ตัวจาก ©{' '}
           <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">
