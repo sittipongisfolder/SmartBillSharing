@@ -25,6 +25,7 @@ import { splitTypeLabel } from '@/lib/labels';
 import { formatAmount } from '@/lib/money';
 import { isParticipantPaid, isZeroShare } from '@/lib/billStatus';
 import { shareMoney } from '@/lib/shareMoney';
+import RemindButton from './RemindButton';
 import EditBillSheet, { type EditableBill } from './EditBillSheet';
 
 type IdRef = string | { _id: string; name?: string; email?: string } | undefined | null;
@@ -105,6 +106,13 @@ function BillDetail({
   const me = bill.participants.find((p) => idOf(p.userId) === myId);
   const myMoney = !isOwner && me ? shareMoney(me) : null;
   const items = bill.items ?? [];
+  // Who owes what now, Guests aside: they have no account to send a reminder to.
+  const owing = isOwner
+    ? bill.participants
+        .filter((p) => idOf(p.userId) && idOf(p.userId) !== ownerId && shareMoney(p).due > 0)
+        .map((p) => `${idOf(p.userId)}:${shareMoney(p).due}`)
+        .join()
+    : '';
 
   return (
     <div className="grid grid-cols-1 gap-5 px-1 pb-4 pt-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -211,6 +219,7 @@ function BillDetail({
                           {paid ? 'เปลี่ยนเป็นยังไม่จ่าย' : 'ได้รับเงินแล้ว (เงินสด/อื่น ๆ)'}
                         </button>
                       ) : null}
+                      {guest && money.due > 0 ? <p className="w-full text-sm text-ink-soft">Guest ไม่มีบัญชีให้แจ้งเตือน คัดลอกลิงก์ส่งให้เองเพื่อทวง</p> : null}
                     </div>
                   ) : null}
 
@@ -229,6 +238,8 @@ function BillDetail({
             })}
           </ul>
         </section>
+
+        {owing ? <RemindButton billId={bill._id} owing={owing} /> : null}
 
         {isOwner ? (
           <div className="flex flex-wrap gap-2">

@@ -25,6 +25,7 @@ vi.mock("@/lib/notify", () => {
     notifyGuestPaidToOwner: send,
     notifyBillClosed: send,
     notifyFriendRequest: send,
+    sendPaymentReminder: vi.fn(async () => "app"),
   };
 });
 vi.mock("@/lib/lineNotify", () => ({ pushToUserLine: vi.fn(async () => undefined), pushToUserLineWithImage: vi.fn(async () => undefined) }));
@@ -63,6 +64,7 @@ const CLASSES: Record<string, Class> = {
   "bills/[billId]/invite": "user",
   "bills/[billId]/participants": "user",
   "bills/[billId]/publish": "user",
+  "bills/[billId]/remind": "user",
   "bills/[billId]/slip-check": "user",
   "friends/accept": "user",
   "friends/list": "user",
@@ -275,6 +277,10 @@ const SCENARIOS: Record<string, Partial<Record<Method, Scenario>>> = {
   },
   "bills/[billId]/publish": {
     PATCH: { bill: draftBill, writes: true, build: () => ({ body: fullBill }) },
+  },
+  "bills/[billId]/remind": {
+    GET: { bill: activeBill, writes: false, build: () => ({}) },
+    POST: { bill: activeBill, writes: true, build: () => ({}) },
   },
   "bills/[billId]/slip-check": {
     // Reaches the slip service, which is off here: the call writes only a rate-limit row at most.

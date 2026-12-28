@@ -73,7 +73,7 @@ describe("buildUserExport: the account", () => {
       bankAccountName: "Somchai Jaidee",
       promptPayPhone: "0812345678",
       line: { linked: true, linkedAt: iso(5) },
-      notificationSettings: { line: true, dailySummary: false, dailySummaryHour: 16, enabledTypes: ["BILL_CLOSED"] },
+      notificationSettings: { line: true, reminders: null, dailySummary: false, dailySummaryHour: 16, enabledTypes: ["BILL_CLOSED"] },
     });
   });
 
@@ -93,7 +93,7 @@ describe("buildUserExport: the account", () => {
       bankAccountName: "",
       promptPayPhone: "",
       line: { linked: false, linkedAt: null },
-      notificationSettings: { line: false, dailySummary: null, dailySummaryHour: null, enabledTypes: null },
+      notificationSettings: { line: false, reminders: null, dailySummary: null, dailySummaryHour: null, enabledTypes: null },
     });
   });
 

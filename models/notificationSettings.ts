@@ -7,6 +7,9 @@ export interface INotificationSettings extends mongoose.Document {
   enabledTypes: NotificationType[];     // เปิด/ปิดแต่ละประเภท
   followGroupIds: mongoose.Types.ObjectId[];
 
+  /** Whether an Owner may ask this person for the money of a bill (#147). Missing on older rows: yes. */
+  remindersEnabled?: boolean;
+
   // สรุปค้างรายวัน
   dailySummaryEnabled: boolean;
   dailySummaryHour: number; // 16:00 ตาม Asia/Bangkok แบบคงที่
@@ -19,6 +22,8 @@ const settingsSchema = new Schema<INotificationSettings>(
 
     enabledTypes: { type: [String], default: [] },
     followGroupIds: { type: [Schema.Types.ObjectId], ref: 'Group', default: [] },
+
+    remindersEnabled: { type: Boolean, default: true },
 
     dailySummaryEnabled: { type: Boolean, default: true },
     dailySummaryHour: { type: Number, default: 16 }, // ค่าเริ่มต้น 16:00 (เวลาไทย)

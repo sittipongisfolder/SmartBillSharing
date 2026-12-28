@@ -20,6 +20,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   BILL_DELETED: "ลบบิล",
   PAYMENT_MARKED_PAID: "บันทึกว่าจ่ายแล้ว",
   PAYMENT_MARKED_UNPAID: "เปลี่ยนเป็นยังไม่จ่าย",
+  PAYMENT_REMINDED: "ทวงเงิน",
   SLIP_VERIFIED: "สลิปผ่านการตรวจ",
   SLIP_REJECTED: "สลิปไม่ผ่านการตรวจ",
   GUEST_JOINED: "Guest เข้าร่วมบิล",
@@ -65,7 +66,7 @@ export const AUDIT_GROUPS: Array<{ key: string; label: string; actions: AuditAct
   {
     key: "money",
     label: "การจ่ายเงิน",
-    actions: ["PAYMENT_MARKED_PAID", "PAYMENT_MARKED_UNPAID", "SLIP_VERIFIED", "SLIP_REJECTED"],
+    actions: ["PAYMENT_MARKED_PAID", "PAYMENT_MARKED_UNPAID", "PAYMENT_REMINDED", "SLIP_VERIFIED", "SLIP_REJECTED"],
   },
   {
     key: "admin",

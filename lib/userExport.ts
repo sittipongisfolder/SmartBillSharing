@@ -52,7 +52,7 @@ export type UserExportRows = {
     line?: { userId?: string | null; linkedAt?: When };
     lineNotifyEnabled?: boolean;
   };
-  settings: { dailySummaryEnabled?: boolean; dailySummaryHour?: number; enabledTypes?: string[] } | null;
+  settings: { remindersEnabled?: boolean; dailySummaryEnabled?: boolean; dailySummaryHour?: number; enabledTypes?: string[] } | null;
   relations: Array<{ requesterId: Id; addresseeId: Id; status: string; createdAt?: When; respondedAt?: When }>;
   /** Bills the person created, drafts too. */
   created: BillRow[];
@@ -196,6 +196,7 @@ export function buildUserExport(rows: UserExportRows, now: Date) {
       line: { linked: lineLinked, linkedAt: lineLinked ? iso(user.line?.linkedAt) : null },
       notificationSettings: {
         line: Boolean(user.lineNotifyEnabled),
+        reminders: settings?.remindersEnabled ?? null,
         dailySummary: settings?.dailySummaryEnabled ?? null,
         dailySummaryHour: settings?.dailySummaryHour ?? null,
         enabledTypes: settings?.enabledTypes ?? null,

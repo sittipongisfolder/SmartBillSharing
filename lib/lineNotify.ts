@@ -52,6 +52,7 @@ function removeUrlsFromText(text: string, urls: string[]) {
 function getButtonLabel(url: string) {
   if (/\/friends\b/i.test(url)) return "ดูคำขอเพื่อน";
   if (/\/history\b/i.test(url)) return "เปิดบิล";
+  if (/\/bills\/[^/]+\/pay$/i.test(url)) return "จ่ายเงิน";
   if (/\/login\b/i.test(url)) return "เข้าสู่ระบบ";
   return "เปิดลิงก์";
 }

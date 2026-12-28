@@ -46,6 +46,7 @@ function detailText(row: ActivityRow): string {
     else if (m.tooOld === true) parts.push('สลิปเก่ากว่าบิล');
   }
   if (Array.isArray(m.fields) && m.fields.length) parts.push(`แก้: ${m.fields.join(', ')}`);
+  if (typeof m.people === 'number') parts.push(`${m.people} คน`);
   if (typeof m.rows === 'number') parts.push(`${m.rows} แถว`);
   return parts.join(' · ');
 }
