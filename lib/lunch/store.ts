@@ -5,6 +5,9 @@ import type { Shop, ShopStats } from "@/lib/lunch/pick";
 import { addSatang, fromSatang, toSatang } from "@/lib/money";
 import Bill from "@/models/bill";
 import LunchPlace, { type ILunchPlace } from "@/models/lunchPlace";
+import User from "@/models/user";
+import { whoseTurn, type Turn } from "@/lib/lunch/turn";
+import { isObjectIdString } from "@/lib/validation";
 
 export const MOST_OWN_PLACES = 50;
 /** A shop with a bill this recent is "just visited". */
@@ -87,3 +90,33 @@ export async function addPlace(userId: string, body: { name?: unknown; mapUrl?: 
 /** Takes one of the person's own shops off the list. Bills that were there keep its name. */
 export const removePlace = async (userId: string, placeId: string): Promise<boolean> =>
   (await LunchPlace.deleteOne({ _id: placeId, ownerId: userId })).deletedCount === 1;
+
+export type TurnView = (Turn & { names: Record<string, string> }) | null;
+/** The most people a spin is for. */
+export const MOST_PEOPLE = 20;
+
+/**
+ * Whose turn it is to pay among the reader and `withIds`, from the opened bills
+ * that hold exactly this group. Every such bill has the reader on it, so nothing
+ * is said of anybody's bills but the reader's own; names come only with a turn.
+ */
+export async function turnFor(userId: string, withIds: string[]): Promise<TurnView> {
+  const group = [...new Set([userId, ...withIds.filter(isObjectIdString)])];
+  // More people than a spin takes: an answer for some of them would be for another group.
+  if (group.length < 2 || group.length > MOST_PEOPLE + 1) return null;
+  const bills = await Bill.find({ stage: "active", "participants.userId": { $all: group } })
+    .select("createdBy createdAt publishedAt participants.userId")
+    .lean<Array<{ createdBy?: unknown; createdAt?: Date; publishedAt?: Date; participants?: Array<{ userId?: unknown }> }>>();
+  const turn = whoseTurn(
+    group,
+    bills.map((bill) => ({
+      ownerId: String(bill.createdBy),
+      // A Guest has no account and no turn: the accounts are the group.
+      userIds: (bill.participants ?? []).filter((p) => p.userId).map((p) => String(p.userId)),
+      at: new Date(bill.publishedAt ?? bill.createdAt ?? 0).getTime(),
+    })),
+  );
+  if (!turn) return null;
+  const accounts = await User.find({ _id: { $in: group } }).select("name").lean();
+  return { ...turn, names: Object.fromEntries(accounts.map((account) => [String(account._id), account.name])) };
+}

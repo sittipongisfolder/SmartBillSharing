@@ -12,6 +12,7 @@ vi.mock("@/lib/cloudinary", async (original) => ({ ...(await original<object>())
 
 import * as lunch from "@/app/api/lunch/route";
 import * as places from "@/app/api/lunch/places/route";
+import * as turnRoute from "@/app/api/lunch/turn/route";
 import * as onePlace from "@/app/api/lunch/places/[placeId]/route";
 import * as drafts from "@/app/api/bills/draft/route";
 import * as publish from "@/app/api/bills/[billId]/publish/route";
@@ -183,5 +184,45 @@ describe("what earlier bills say", () => {
     expect((await view(A)).recentKeys).toEqual([SHOP.key]);
     await Bill.updateMany({}, { $set: { stage: "active" } });
     expect((await view(B)).recentKeys).toEqual([SHOP.key]);
+  });
+});
+
+describe("whose turn it is to pay (#178)", () => {
+  const C = String(oid());
+  const turn = async (as: string, query: string) => {
+    getServerSession.mockResolvedValue({ user: { id: as, name: NAMES[as] ?? "Cat", email: "x@example.com", role: as === ADMIN ? "admin" : "user" } });
+    const res = await turnRoute.GET(new NextRequest(`http://localhost/api/lunch/turn?with=${query}`));
+    return { status: res.status, body: (await res.json()) as { turn: { turn: string[]; bills: number; names: Record<string, string>; people: Array<{ userId: string; paid: number }> } | null } };
+  };
+  const row = (id: string) => ({ _id: oid(), kind: "user", userId: new mongoose.Types.ObjectId(id), name: "x", amount: 1, paymentStatus: "unpaid" });
+
+  it("is read from the opened bills of exactly this group, the reader's own only", async () => {
+    await db().collection("users").insertOne({ _id: new mongoose.Types.ObjectId(C), name: "Cat", email: "cat@example.com", password: "x", role: "user" });
+    await billAt(SHOP, 300, 9);
+    await billAt(SHOP, 300, 5);
+    await billAt(undefined, 300, 3, { createdBy: new mongoose.Types.ObjectId(B) });
+    // Not counted: a draft, a bill with Cat on it too, and Cat's own bill with Bob.
+    await billAt(undefined, 300, 1, { stage: "draft", createdBy: new mongoose.Types.ObjectId(B) });
+    await billAt(undefined, 300, 1, { createdBy: new mongoose.Types.ObjectId(B), participants: [A, B, C].map(row) });
+    await billAt(undefined, 300, 1, { createdBy: new mongoose.Types.ObjectId(C), participants: [B, C].map(row) });
+    // Counted: a Guest on the bill is no account.
+    await billAt(undefined, 300, 2, { createdBy: new mongoose.Types.ObjectId(B), participants: [...[A, B].map(row), { _id: oid(), kind: "guest", guestId: oid(), name: "G", amount: 1, paymentStatus: "unpaid" }] });
+
+    const forAnn = (await turn(A, `${B},junk,${B}`)).body.turn!;
+    // Level on the count; Ann paid last 5 days ago, Bob 2 days ago: it is Ann's by the date.
+    expect(forAnn).toMatchObject({ turn: [A], bills: 4, names: { [A]: "Ann", [B]: "Bob" } });
+    expect(forAnn.people.map((p) => [p.userId, p.paid])).toEqual([[A, 2], [B, 2]]);
+    // Ann and Cat share one bill, with Bob on it: for the two of them alone there is nothing, and no name.
+    expect((await turn(A, C)).body).toEqual({ turn: null });
+    // Without the bill with the Guest, Bob has paid once: his turn, whoever asks.
+    await Bill.deleteMany({ createdBy: B, "participants.2": { $exists: true } });
+    expect((await turn(B, A)).body.turn).toMatchObject({ turn: [B], bills: 3 });
+
+    expect((await turn(A, String(oid()))).body).toEqual({ turn: null });
+    expect((await turn(A, "")).body).toEqual({ turn: null });
+  });
+
+  it("is not for an Admin", async () => {
+    expect((await turn(ADMIN, A)).status).toBe(403);
   });
 });
