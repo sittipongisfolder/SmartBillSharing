@@ -164,6 +164,23 @@ function ProfileSection() {
 
 type LineStatus = { linked: boolean; linkedAt: string | null };
 
+/** `on` is null while the saved value is being read. */
+function Switch({ on, labelledBy, busy, onChange }: { on: boolean | null; labelledBy: string; busy: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on ?? false}
+      aria-labelledby={labelledBy}
+      disabled={on === null || busy}
+      onClick={() => onChange(!on)}
+      className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors ${on ? 'bg-ink' : 'bg-line'} disabled:opacity-50`}
+    >
+      <span className={`inline-block h-6 w-6 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-7' : 'translate-x-1'}`} />
+    </button>
+  );
+}
+
 function NotificationsSection() {
   const { toast, confirm } = useFeedback();
   const [status, setStatus] = useState<LineStatus | null>(null);
@@ -172,6 +189,8 @@ function NotificationsSection() {
   const [qr, setQr] = useState<string | null>(null);
   const [daily, setDaily] = useState<boolean | null>(null);
   const [savingDaily, setSavingDaily] = useState(false);
+  const [reminders, setReminders] = useState<boolean | null>(null);
+  const [savingReminders, setSavingReminders] = useState(false);
   const lastLinked = useRef<boolean | null>(null);
 
   const loadStatus = useCallback(async () => {
@@ -189,9 +208,15 @@ function NotificationsSection() {
 
   useEffect(() => {
     void loadStatus();
-    api<{ settings: { dailySummaryEnabled?: boolean } }>('/api/notifications/settings')
-      .then((d) => setDaily(d.settings.dailySummaryEnabled ?? true))
-      .catch(() => setDaily(true));
+    api<{ settings: { dailySummaryEnabled?: boolean; remindersEnabled?: boolean } }>('/api/notifications/settings')
+      .then((d) => {
+        setDaily(d.settings.dailySummaryEnabled ?? true);
+        setReminders(d.settings.remindersEnabled ?? true);
+      })
+      .catch(() => {
+        setDaily(true);
+        setReminders(true);
+      });
     QRCode.toDataURL(LINE_ADD_FRIEND_URL, { width: 176, margin: 1, color: { dark: '#16233b' } })
       .then(setQr)
       .catch(() => setQr(null));
@@ -244,6 +269,20 @@ function NotificationsSection() {
       toast.error(errorText(e));
     } finally {
       setSavingDaily(false);
+    }
+  };
+
+  const saveReminders = async (value: boolean) => {
+    setReminders(value);
+    setSavingReminders(true);
+    try {
+      await api('/api/notifications/settings', { method: 'PATCH', json: { remindersEnabled: value } });
+      toast.ok(value ? 'เปิดรับการทวงแล้ว' : 'ปิดรับการทวงแล้ว');
+    } catch (e) {
+      setReminders(!value);
+      toast.error(errorText(e));
+    } finally {
+      setSavingReminders(false);
     }
   };
 
@@ -320,21 +359,19 @@ function NotificationsSection() {
             </h3>
             <p className="mt-1 text-ink-soft">ทุกวัน 16:00 น. บอกว่าคุณยังค้างจ่ายกี่บิล รวมเท่าไร (ส่งเฉพาะวันที่มียอดค้าง)</p>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={daily ?? false}
-            aria-labelledby="daily-label"
-            disabled={daily === null || savingDaily}
-            onClick={() => void setDailySummary(!daily)}
-            className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors ${
-              daily ? 'bg-ink' : 'bg-line'
-            } disabled:opacity-50`}
-          >
-            <span
-              className={`inline-block h-6 w-6 rounded-full bg-white shadow transition-transform ${daily ? 'translate-x-7' : 'translate-x-1'}`}
-            />
-          </button>
+          <Switch on={daily} labelledBy="daily-label" busy={savingDaily} onChange={(value) => void setDailySummary(value)} />
+        </div>
+      </div>
+
+      <div className="border-t border-line-soft pt-5">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h3 id="remind-label" className="font-display font-semibold text-ink">
+              รับการทวงจากเจ้าของบิล
+            </h3>
+            <p className="mt-1 text-ink-soft">เจ้าของบิลที่คุณยังค้างกดทวงได้บิลละครั้งต่อวัน ถ้าปิด เจ้าของบิลจะเห็นว่าคุณปิดรับการทวงไว้</p>
+          </div>
+          <Switch on={reminders} labelledBy="remind-label" busy={savingReminders} onChange={(value) => void saveReminders(value)} />
         </div>
         <p className="mt-2 text-sm text-ink-soft">แจ้งเตือนเรื่องบิลอื่น ๆ (มีคนเพิ่มคุณในบิล มีคนจ่าย บิลจ่ายครบ) เปิดไว้เสมอ</p>
       </div>

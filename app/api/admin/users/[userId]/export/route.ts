@@ -28,7 +28,7 @@ async function loadRows(userId: string): Promise<UserExportRows | null> {
       .select("name email role createdAt updatedAt disabledAt passwordChangedAt bank bankAccountNumber bankAccountName promptPayPhone line lineNotifyEnabled")
       .lean<UserExportRows["user"] | null>(),
     NotificationSettings.findOne({ userId: me })
-      .select("dailySummaryEnabled dailySummaryHour enabledTypes")
+      .select("remindersEnabled dailySummaryEnabled dailySummaryHour enabledTypes")
       .lean<UserExportRows["settings"]>(),
     FriendRelation.find({ $or: [{ requesterId: me }, { addresseeId: me }] })
       .select("requesterId addresseeId status createdAt respondedAt")

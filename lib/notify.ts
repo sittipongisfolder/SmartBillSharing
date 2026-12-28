@@ -18,6 +18,7 @@ type NotificationType =
   | 'BILL_STATUS_CHANGED'
   | 'BILL_CLOSED'
   | 'DAILY_UNPAID_SUMMARY'
+  | 'PAYMENT_REMINDER'
   | 'FRIEND_REQUEST';
 
 type BillLean = {
@@ -101,6 +102,7 @@ const DEFAULT_TYPES: NotificationType[] = [
   'BILL_STATUS_CHANGED',
   'BILL_CLOSED',
   'DAILY_UNPAID_SUMMARY',
+  'PAYMENT_REMINDER',
   'FRIEND_REQUEST',
 ];
 
@@ -217,7 +219,11 @@ const MAX_LISTED_NAME = 60;
  * without Charge lines keeps its text as it was before them.
  */
 function typedText(bill: BillLean, text: string, max = MAX_TYPED_TEXT) {
-  if (!hasLines(bill) || text.length <= max) return text;
+  return hasLines(bill) ? cutText(text, max) : text;
+}
+
+function cutText(text: string, max: number) {
+  if (text.length <= max) return text;
   // The cut may fall inside an emoji: its first half goes too.
   return `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
 }
@@ -275,6 +281,40 @@ function buildParticipantAmountLines(bill: BillLean, ownerId?: mongoose.Types.Ob
   return rows
     .map((p, i) => `${i + 1}. ${typedText(bill, p.name || 'ไม่ระบุชื่อ', MAX_LISTED_NAME)}: ${formatTHB(Number(p.amount) || 0)}`)
     .join('\n');
+}
+
+/**
+ * Asks one person for what they still owe on a bill (#147). The caller
+ * (lib/remind.ts) has checked who may be asked and that it is the first time
+ * today. Throws when not even the notice in the app was stored.
+ */
+export async function sendPaymentReminder(args: {
+  billId: mongoose.Types.ObjectId;
+  title: string;
+  ownerName: string;
+  userId: string;
+  due: number;
+}): Promise<'line' | 'app' | 'lineFailed'> {
+  const short = (text: string) => cutText(text, MAX_TYPED_TEXT);
+  const text = `${short(args.ownerName)} ขอเตือนให้จ่ายบิล "${short(args.title)}" ยอดที่ค้าง ${formatTHB(args.due)}`;
+  const payPath = `/bills/${args.billId.toString()}/pay`;
+
+  await createOnce({
+    userId: toId(args.userId),
+    type: 'PAYMENT_REMINDER',
+    title: 'มีบิลรอคุณจ่าย',
+    message: text,
+    billId: args.billId,
+    href: payPath,
+    dedupe: false,
+  });
+
+  const pushed = await pushToUserLine(args.userId, `🔔 ${text}\n\nจ่ายที่นี่: ${APP_URL}${payPath}`).catch(
+    // The notice in the app is stored: from here on the person was asked.
+    () => ({ ok: false as const, reason: 'push_failed' as const }),
+  );
+  if (pushed.ok) return 'line';
+  return pushed.reason === 'push_failed' ? 'lineFailed' : 'app';
 }
 
 /** ✅ 0) หัวบิลสร้างบิลสำเร็จ */

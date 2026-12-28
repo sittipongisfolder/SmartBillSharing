@@ -7,6 +7,7 @@ export type NotificationType =
   | 'BILL_STATUS_CHANGED'
   | 'BILL_CLOSED'
   | 'DAILY_UNPAID_SUMMARY'
+  | 'PAYMENT_REMINDER'
   | 'FRIEND_REQUEST';
 
 export type FriendRequestStatus = 'pending' | 'accepted' | 'rejected';

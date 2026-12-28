@@ -16,6 +16,7 @@ const ALL_TYPES = [
   'BILL_STATUS_CHANGED',
   'BILL_CLOSED',
   'DAILY_UNPAID_SUMMARY',
+  'PAYMENT_REMINDER',
   'FRIEND_REQUEST',
 ] as const satisfies readonly NotificationType[];
 
@@ -24,6 +25,7 @@ const DAILY_SUMMARY_HOUR_TH = 16;
 type SettingsDTO = {
   enabledTypes: NotificationType[];
   dailySummaryEnabled: boolean;
+  remindersEnabled: boolean;
   dailySummaryHour: number; // 0-23
   followGroupIds: string[]; // ส่งออกเป็น string ให้หน้าเว็บ
 };
@@ -44,6 +46,7 @@ function normalizeSettingsDocToDTO(doc: unknown): SettingsDTO {
   const fallback: SettingsDTO = {
     enabledTypes: [...ALL_TYPES],
     dailySummaryEnabled: true,
+    remindersEnabled: true,
     dailySummaryHour: DAILY_SUMMARY_HOUR_TH,
     followGroupIds: [],
   };
@@ -54,9 +57,15 @@ function normalizeSettingsDocToDTO(doc: unknown): SettingsDTO {
   return {
     enabledTypes: [...ALL_TYPES],
     dailySummaryEnabled: enabled,
+    remindersEnabled: doc.remindersEnabled !== false,
     dailySummaryHour: DAILY_SUMMARY_HOUR_TH,
     followGroupIds: [],
   };
+}
+
+function onOrOff(value: unknown): boolean | null {
+  if (typeof value === 'boolean') return value;
+  return typeof value === 'string' ? value.trim().toLowerCase() === 'true' : null;
 }
 
 export async function GET(): Promise<NextResponse<ResOk | ResErr> | NextResponse> {
@@ -107,16 +116,16 @@ export async function PATCH(req: Request): Promise<NextResponse<{ ok: true; mess
     return NextResponse.json({ ok: false, message: 'Invalid JSON body' }, { status: 400 });
   }
 
-  const enabledRaw = body.dailySummaryEnabled;
-  const enabled =
-    typeof enabledRaw === 'boolean'
-      ? enabledRaw
-      : typeof enabledRaw === 'string'
-        ? enabledRaw.trim().toLowerCase() === 'true'
-        : null;
-
-  if (enabled === null) {
-    return NextResponse.json({ ok: false, message: 'dailySummaryEnabled must be boolean' }, { status: 400 });
+  // Each switch is saved by itself, so one page's press never sets the other back.
+  const changed: Record<string, boolean> = {};
+  for (const field of ['dailySummaryEnabled', 'remindersEnabled'] as const) {
+    if (body[field] === undefined) continue;
+    const value = onOrOff(body[field]);
+    if (value === null) return NextResponse.json({ ok: false, message: `${field} must be boolean` }, { status: 400 });
+    changed[field] = value;
+  }
+  if (Object.keys(changed).length === 0) {
+    return NextResponse.json({ ok: false, message: 'dailySummaryEnabled or remindersEnabled is required' }, { status: 400 });
   }
 
   await connectMongoDB();
@@ -126,7 +135,7 @@ export async function PATCH(req: Request): Promise<NextResponse<{ ok: true; mess
     {
       $set: {
         enabledTypes: [...ALL_TYPES],
-        dailySummaryEnabled: enabled,
+        ...changed,
         dailySummaryHour: DAILY_SUMMARY_HOUR_TH,
         followGroupIds: [],
       },
@@ -134,5 +143,5 @@ export async function PATCH(req: Request): Promise<NextResponse<{ ok: true; mess
     { upsert: true }
   );
 
-  return NextResponse.json({ ok: true, message: 'บันทึกการตั้งค่าสรุปรายวันแล้ว' }, { status: 200 });
+  return NextResponse.json({ ok: true, message: 'บันทึกการตั้งค่าแล้ว' }, { status: 200 });
 }
