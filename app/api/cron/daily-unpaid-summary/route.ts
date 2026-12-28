@@ -86,6 +86,10 @@ export async function GET(req: Request) {
   return answer;
 }
 
+/** Monday, in Bangkok. */
+const LINE_WEEKDAY = 1;
+const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
+
 /** One run. Counts into `counts`, so a run that stops half way still says how far it came. */
 async function sendSummaries(counts: CronCounts): Promise<NextResponse> {
   await connectMongoDB();
@@ -106,6 +110,9 @@ async function sendSummaries(counts: CronCounts): Promise<NextResponse> {
   let skippedAlreadyHasNotification = 0;
   let lineDelivered = 0;
   let lineSkippedNotLinked = 0;
+  // The app is told every day, LINE once a week: a message a day to each person
+  // who owes was the largest user of the plan's 300 a month.
+  const lineToday = new Date(now.getTime() + BANGKOK_OFFSET_MS).getUTCDay() === LINE_WEEKDAY;
 
   for (const s of settingsList) {
     scannedUsers += 1;
@@ -208,10 +215,16 @@ async function sendSummaries(counts: CronCounts): Promise<NextResponse> {
       isRead: false,
     });
 
+    if (!lineToday) {
+      await markDone();
+      counts.processed += 1;
+      continue;
+    }
+
     const lineResult = await pushToUserLine(
       String(userId),
       [
-        'สรุปยอดค้างรายวัน',
+        'สรุปยอดค้างประจำสัปดาห์',
         `คุณค้างจ่าย ${what}`,
         `ยอดรวม ${formatTHB(totalOwed)} บาท`,
         `ค้างสูงสุด ${maxOverdueDays} วัน`,

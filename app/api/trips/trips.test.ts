@@ -697,6 +697,26 @@ describe("the rest of the app", () => {
     expect(await notices(A, "DAILY_UNPAID_SUMMARY")).toHaveLength(0);
   });
 
+  it("sends the summary by LINE on Mondays only, and to the app every day", async () => {
+    vi.stubEnv("CRON_SECRET", "s");
+    await makeBill(A, 200, [A, C]);
+    await db().collection("users").updateOne({ _id: new mongoose.Types.ObjectId(C) }, { $set: { line: { userId: "U-cat" } } });
+    const run = async (at: string) => {
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date(at) });
+      line.mockClear();
+      const answer = (await (await cron.GET(new Request("http://localhost/api/cron", { headers: { authorization: "Bearer s" } }))).json()) as { processed: number; linePushFailed: number };
+      vi.useRealTimers();
+      return { ...answer, line: line.mock.calls.length };
+    };
+    // 09:00 UTC is 16:00 in Bangkok. 27 December 2026 is a Sunday.
+    expect(await run("2026-12-27T09:00:00Z")).toMatchObject({ processed: 1, line: 0, linePushFailed: 0 });
+    expect(await run("2026-12-28T09:00:00Z")).toMatchObject({ processed: 1, line: 1 });
+    expect(await run("2026-12-29T09:00:00Z")).toMatchObject({ processed: 1, line: 0 });
+    // Monday has begun in Bangkok, though not yet in UTC.
+    expect(await run("2027-01-03T18:00:00Z")).toMatchObject({ processed: 1, line: 1 });
+    expect(await notices(C, "DAILY_UNPAID_SUMMARY")).toHaveLength(4);
+  });
+
   it("names the trip on an Admin's page of the bill", async () => {
     const { hotel } = await summedTrip();
     expect(((await call(adminBill.GET, ADMIN, { billId: hotel }, undefined, "GET")).body.bill as { trip: unknown }).trip).toMatchObject({
