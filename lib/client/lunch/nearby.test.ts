@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { findArea, lastPoint, nearbyShops, NearbyError, rememberPoint } from "@/lib/client/lunch/nearby";
+import { findArea, lastPoint, nearbyShops, NearbyError, overpassUrls, rememberPoint } from "@/lib/client/lunch/nearby";
 
 const ARI = { lat: 13.77974, lon: 100.54463 };
 const DAY = 86_400_000;
@@ -28,7 +28,7 @@ describe("shops nearby", () => {
     expect(first.map((s) => [s.key, s.distanceM])).toEqual([["osm:node/1", 40], ["osm:node/2", 485]]);
 
     const [url, init] = fetcher.mock.calls[0];
-    expect(url).toBe("https://overpass-api.de/api/interpreter");
+    expect(url).toBe("https://overpass.private.coffee/api/interpreter");
     expect(decodeURIComponent(String(init!.body))).toContain("around:500,13.78000,100.54500");
     expect(decodeURIComponent(String(init!.body))).not.toContain("13.77974");
 
@@ -68,6 +68,45 @@ describe("shops nearby", () => {
     const store = fakeStore();
     await expect(nearbyShops(ARI, 500, { fetcher: answer([], status), store })).rejects.toMatchObject({ kind });
     expect(store.items.size).toBe(0);
+  });
+
+  it("asks the next server when one is full, refuses or cannot be read, each once (#175)", async () => {
+    const urls = ["https://one.example/api", "https://two.example/api", "https://three.example/api"];
+    const store = fakeStore();
+    const good = () => new Response(JSON.stringify({ elements: [node(1, 13.7801)] }));
+    for (const first of [() => new Response("busy", { status: 504 }), () => new Response("no", { status: 406 }), () => Promise.reject(new TypeError("Failed to fetch")), () => new Response("<html>down</html>")]) {
+      store.items.clear();
+      const fetcher = vi.fn<typeof fetch>(async (url) => (url === urls[0] ? first() : good()));
+      expect(await nearbyShops(ARI, 500, { fetcher, store, urls })).toHaveLength(1);
+      expect(fetcher.mock.calls.map(([url]) => url)).toEqual(urls.slice(0, 2));
+      expect(store.items.size).toBe(1);
+    }
+
+    const none = vi.fn<typeof fetch>(async (url) => (url === urls[1] ? new Response("", { status: 503 }) : new Response("", { status: 500 })));
+    await expect(nearbyShops({ lat: 14, lon: 100 }, 500, { fetcher: none, store, urls })).rejects.toMatchObject({ kind: "busy" });
+    expect(none.mock.calls.map(([url]) => url)).toEqual(urls);
+  });
+
+  it("keeps only what the map itself said, whole", async () => {
+    const store = fakeStore();
+    const urls = ["https://one.example/api"];
+    const page = vi.fn<typeof fetch>(async () => new Response("<html>error</html>"));
+    await expect(nearbyShops(ARI, 500, { fetcher: page, store, urls })).rejects.toMatchObject({ kind: "failed" });
+    const notAList = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ elements: "none" })));
+    await expect(nearbyShops(ARI, 500, { fetcher: notAList, store, urls })).rejects.toMatchObject({ kind: "failed" });
+    // The server stopped before it found a shop: that is no "nothing here".
+    const cutOff = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ elements: [], remark: "runtime error: Query timed out" })));
+    await expect(nearbyShops(ARI, 500, { fetcher: cutOff, store, urls })).rejects.toMatchObject({ kind: "busy" });
+    expect(store.items.size).toBe(0);
+    const partly = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ elements: [node(1, 13.7801)], remark: "runtime remark" })));
+    expect(await nearbyShops(ARI, 500, { fetcher: partly, store, urls })).toHaveLength(1);
+    expect(store.items.size).toBe(1);
+  });
+
+  it("reads its servers from the setting, https only, else the two free ones", () => {
+    expect(overpassUrls(" https://a.example/api , http://plain.example/api,,https://b.example/api,https://a.example/api ")).toEqual(["https://a.example/api", "https://b.example/api"]);
+    expect(overpassUrls("")).toEqual(["https://overpass.private.coffee/api/interpreter", "https://overpass-api.de/api/interpreter"]);
+    expect(overpassUrls("ftp://x")).toEqual(overpassUrls(undefined));
   });
 
   it("says so when the service cannot be reached", async () => {

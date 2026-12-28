@@ -2,19 +2,28 @@
 //
 // The public Overpass servers are not meant as an app's backend and block cloud
 // addresses, so this never runs on our server, asks rarely (one question per
-// point and distance, kept on the device for a month) and reads its address from
+// point and distance, kept on the device for a month) and reads its addresses from
 // one setting, to be moved to another source without touching the screens. Our
 // server never sees a position; the map service gets one rounded to about 100 m.
+//
+// The free servers are often full (#175, measured 28 Dec 2026 from a browser on the
+// live site): overpass-api.de answered 0 of 7 questions, private.coffee 4 of 12. So
+// the servers are asked in order, each once per search.
 import { distanceM, overpassQuery, shopsFromOverpass, type Distance, type Point, type Shop } from "@/lib/lunch/pick";
 
-const OVERPASS_URL = process.env.NEXT_PUBLIC_OVERPASS_URL || "https://overpass-api.de/api/interpreter";
+/** The servers to ask, in order: `NEXT_PUBLIC_OVERPASS_URL`, comma separated. */
+export const overpassUrls = (setting: string | undefined = process.env.NEXT_PUBLIC_OVERPASS_URL): string[] => {
+  const given = (setting ?? "").split(",").map((url) => url.trim()).filter((url) => url.startsWith("https://"));
+  return given.length > 0 ? [...new Set(given)] : ["https://overpass.private.coffee/api/interpreter", "https://overpass-api.de/api/interpreter"];
+};
 const GEOCODE_URL = process.env.NEXT_PUBLIC_GEOCODE_URL || "https://nominatim.openstreetmap.org/search";
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 /** Answers kept at once: a person eats around a handful of points. */
 const MOST_KEPT = 8;
-// The question carries [timeout:25]. Not measured from here: the workspace cannot reach the service.
-const LIMIT_MS = 30_000;
+// Per server. The slowest answer measured (#175) took 16.2 s, the fastest 1.2 s; a full server
+// says so in under a second. The question itself carries [timeout:25]: after that no answer comes.
+const LIMIT_MS = 25_000;
 const NEAR = "lunch:near:";
 const LAST = "lunch:point";
 
@@ -80,7 +89,7 @@ function tidy(store: Store | null, now: number): void {
 export async function nearbyShops(
   point: Point,
   radius: Distance,
-  { fetcher = fetch, store = deviceStore(), now = Date.now() }: { fetcher?: typeof fetch; store?: Store | null; now?: number } = {},
+  { fetcher = fetch, store = deviceStore(), now = Date.now(), urls = overpassUrls() }: { fetcher?: typeof fetch; store?: Store | null; now?: number; urls?: string[] } = {},
 ): Promise<Shop[]> {
   const key = nearKey(point, radius);
   const fromHere = (shops: Shop[]) =>
@@ -95,24 +104,43 @@ export async function nearbyShops(
   if (kept && Array.isArray(kept.shops) && kept.shops.every(whole) && now - kept.at <= KEEP_MS) return fromHere(kept.shops);
 
   const asked = { lat: round3(point.lat), lon: round3(point.lon) };
+  let busy = false;
+  for (const url of urls) {
+    const answer = await askOne(url, overpassQuery(asked, radius), fetcher);
+    if (answer === "busy") busy = true;
+    if (typeof answer === "string") continue;
+    const shops = shopsFromOverpass(answer, asked);
+    // An empty answer is kept too: asking again would find the same.
+    write(store, key, { at: now, shops } satisfies Kept);
+    tidy(store, now);
+    return fromHere(shops);
+  }
+  throw new NearbyError(busy ? "busy" : "failed");
+}
+
+type MapAnswer = { elements: unknown[]; remark?: unknown };
+
+/** One server's answer to the question, or why there is none. An answer is only what the map itself said, whole. */
+async function askOne(url: string, question: string, fetcher: typeof fetch): Promise<MapAnswer | "busy" | "failed"> {
   let res: Response;
   try {
-    res = await fetcher(OVERPASS_URL, {
+    res = await fetcher(url, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: `data=${encodeURIComponent(overpassQuery(asked, radius))}`,
+      body: `data=${encodeURIComponent(question)}`,
       signal: AbortSignal.timeout(LIMIT_MS),
     });
   } catch {
-    throw new NearbyError("failed");
+    // A refusal comes without the header that lets a page read it: it looks like no network.
+    return "failed";
   }
-  if (res.status === 429 || res.status === 504) throw new NearbyError("busy");
-  if (!res.ok) throw new NearbyError("failed");
-  const shops = shopsFromOverpass(await res.json().catch(() => null), asked);
-  // An empty answer is kept too: asking again would find the same.
-  write(store, key, { at: now, shops } satisfies Kept);
-  tidy(store, now);
-  return fromHere(shops);
+  if ([429, 503, 504].includes(res.status)) return "busy";
+  if (!res.ok) return "failed";
+  const body = (await res.json().catch(() => null)) as Partial<MapAnswer> | null;
+  // An error page is no answer, and neither is one the server cut off before it found a shop.
+  if (!body || !Array.isArray(body.elements)) return "failed";
+  if (body.remark && body.elements.length === 0) return "busy";
+  return { elements: body.elements };
 }
 
 /** Where this account searched last, on this device: the next person to sign in here does not get it. */
@@ -158,8 +186,8 @@ export async function findArea(text: string, fetcher: typeof fetch = fetch): Pro
 }
 
 export const NEARBY_ERROR_TEXT: Record<NearbyError["kind"], string> = {
-  busy: "แผนที่มีคนใช้เยอะอยู่ รอสักครู่แล้วลองใหม่ ระหว่างนี้สุ่มจากร้านของเราได้",
-  failed: "ดึงร้านใกล้ตัวไม่สำเร็จ ลองใหม่ได้ ระหว่างนี้สุ่มจากร้านของเราได้",
+  busy: "แผนที่มีคนใช้เยอะอยู่ รอสักครู่แล้วลองอีกครั้ง ระหว่างนี้สุ่มจากร้านของเราได้",
+  failed: "ดึงร้านใกล้ตัวไม่สำเร็จ ระหว่างนี้สุ่มจากร้านของเราได้",
   notFound: "หาย่านนี้ไม่เจอ ลองพิมพ์ชื่อย่าน ถนน หรือสถานที่ใกล้ ๆ",
   denied: "เครื่องนี้ไม่ให้ใช้ตำแหน่ง พิมพ์ย่านแทนได้",
 };

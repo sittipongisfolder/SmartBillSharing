@@ -51,6 +51,8 @@ export default function LunchPage() {
   const [asking, setAsking] = useState(false);
   const [nearby, setNearby] = useState<Shop[]>([]);
   const [mapState, setMapState] = useState<'idle' | 'loading' | 'ok' | string>('idle');
+  /** Raised by "ลองอีกครั้ง": the map is asked again for the same place. */
+  const [mapTry, setMapTry] = useState(0);
   const [distance, setDistance] = useState<Distance>(500);
   const [skipRecent, setSkipRecent] = useState(true);
   const [removed, setRemoved] = useState<string[]>([]);
@@ -115,7 +117,7 @@ export default function LunchPage() {
     return () => {
       stale = true;
     };
-  }, [where, distance]);
+  }, [where, distance, mapTry]);
 
   const { pool, skipped } = useMemo(
     () => poolOf({ nearby, own: view?.places ?? [], maxM: distance, skipRecent, recentKeys: view?.recentKeys ?? [], removedKeys: removed }),
@@ -297,7 +299,10 @@ export default function LunchPage() {
             </div>
           ) : mapState !== 'idle' && mapState !== 'ok' ? (
             <p className="py-2 text-sm font-semibold text-owe" role="alert">
-              {mapState}
+              {mapState}{' '}
+              <button type="button" className="inline-flex min-h-11 items-center underline underline-offset-4" onClick={() => setMapTry((n) => n + 1)}>
+                ลองอีกครั้ง
+              </button>
             </p>
           ) : null}
           {pool.length === 0 && mapState !== 'loading' ? (
