@@ -32,6 +32,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   TRIP_TRANSFER_UNPAID: "เปลี่ยนการโอนของทริปเป็นยังไม่โอน",
   ADMIN_BILL_UPDATED: "ผู้ดูแลแก้บิล",
   ADMIN_BILL_DELETED: "ผู้ดูแลลบบิล",
+  ADMIN_TRANSFER_CONFIRMED: "ผู้ดูแลยืนยันการโอนของทริป",
   ADMIN_ROLE_CHANGED: "ผู้ดูแลเปลี่ยนสิทธิ์",
   ADMIN_USER_SUSPENDED: "ผู้ดูแลระงับบัญชี",
   ADMIN_USER_RESTORED: "ผู้ดูแลคืนสิทธิ์บัญชี",
@@ -80,6 +81,7 @@ export const AUDIT_GROUPS: Array<{ key: string; label: string; actions: AuditAct
     actions: [
       "ADMIN_BILL_UPDATED",
       "ADMIN_BILL_DELETED",
+      "ADMIN_TRANSFER_CONFIRMED",
       "ADMIN_ROLE_CHANGED",
       "ADMIN_USER_SUSPENDED",
       "ADMIN_USER_RESTORED",
@@ -118,6 +120,7 @@ export const AUDIT_ATTENTION = new Set<string>([
   "ADMIN_USER_DELETED",
   "ADMIN_USER_DELETE_STOPPED",
   "ADMIN_BILL_DELETED",
+  "ADMIN_TRANSFER_CONFIRMED",
   "ADMIN_ROLE_CHANGED",
   "ADMIN_SESSIONS_REVOKED",
 ]);

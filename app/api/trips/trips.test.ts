@@ -42,6 +42,7 @@ import * as billSlip from "@/app/api/bills/[billId]/slip-check/route";
 import * as billRemind from "@/app/api/bills/[billId]/remind/route";
 import * as invite from "@/app/api/bills/[billId]/invite/route";
 import * as adminBill from "@/app/api/admin/bills/[billId]/route";
+import * as adminTransfer from "@/app/api/admin/trips/[tripId]/transfers/[transferId]/route";
 import * as overview from "@/app/api/admin/overview/route";
 import * as cron from "@/app/api/cron/daily-unpaid-summary/route";
 import { eraseAccount } from "@/lib/eraseAccount";
@@ -660,7 +661,35 @@ describe("the rest of the app", () => {
 
   it("names the trip on an Admin's page of the bill", async () => {
     const { hotel } = await summedTrip();
-    expect(((await call(adminBill.GET, ADMIN, { billId: hotel }, undefined, "GET")).body.bill as { trip: unknown }).trip).toEqual({ name: "เขาใหญ่", status: "summed" });
+    expect(((await call(adminBill.GET, ADMIN, { billId: hotel }, undefined, "GET")).body.bill as { trip: unknown }).trip).toMatchObject({
+      name: "เขาใหญ่",
+      status: "summed",
+      transfers: expect.arrayContaining([expect.objectContaining({ from: "Cat", to: "Ann", amount: 1300, paid: false, slip: null })]),
+    });
+  });
+
+  it("lets an Admin confirm in place of the receiver, says so to both, and closes the trip with the last one", async () => {
+    const { tripId, hotel, fromB, fromC } = await summedTrip();
+    const asAdmin = (transferId: string, as = ADMIN) => call(adminTransfer.PATCH, as, { tripId, transferId }, undefined, "PATCH");
+    expect([(await asAdmin(fromC, A)).status, (await asAdmin(fromC, C)).status, (await asAdmin(String(oid()))).status]).toEqual([403, 403, 404]);
+    expect((await view(tripId)).transfers.map((t) => t.status)).toEqual(["unpaid", "unpaid"]);
+
+    // A refused slip that did reach Ann is used up, as by her own word.
+    slip.now = goodSlip(1290);
+    await call(slipRoute.POST, C, { tripId, transferId: fromC }, slipForm());
+    expect(await asAdmin(fromC)).toMatchObject({ status: 200, body: { closed: false } });
+    expect((await asAdmin(fromC)).status).toBe(409);
+    expect(await SlipReference.countDocuments({ reference: "REF1" })).toBe(1);
+    expect((await view(tripId)).transfers.find((t) => t._id === fromC)).toMatchObject({ status: "paid", byHand: true, byAdmin: true });
+    for (const person of [A, C]) expect((await notices(person, "TRIP_UPDATED")).at(-1)!.message).toContain("ผู้ดูแลระบบยืนยัน");
+    expect(await db().collection("auditlogs").countDocuments({ action: "ADMIN_TRANSFER_CONFIRMED", actorId: ADMIN, targetId: tripId })).toBe(1);
+
+    // The receiver came back: their word stands over it.
+    await call(transferRoute.PATCH, A, { tripId, transferId: fromC }, { received: false }, "PATCH");
+    expect((await view(tripId)).transfers.find((t) => t._id === fromC)).toMatchObject({ status: "unpaid", byAdmin: false });
+    await asAdmin(fromC);
+    expect((await asAdmin(fromB)).body.closed).toBe(true);
+    expect((await Bill.findById(hotel).lean())!.billStatus).toBe("paid");
   });
 
   it("erases nobody whose trip is not settled; afterwards they are a Deleted user on it", async () => {

@@ -2,11 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { recordAudit, userActor } from "@/lib/audit";
 import { anyDeleted, DELETED_OWES_TEXT } from "@/lib/billParticipants";
 import { formatAmount } from "@/lib/money";
-import { claimSlipReference, releaseSlipReference } from "@/lib/slipWrite";
+import { releaseSlipReference } from "@/lib/slipWrite";
 import { notifyTransfer } from "@/lib/trip/notices";
 import { onTransfer, refuse, type TripContext } from "@/lib/trip/route";
-import { closeIfDone, confirmTransfer, unconfirmTransfer } from "@/lib/trip/store";
-import Trip, { type ITrip } from "@/models/trip";
+import { closeIfDone, confirmByHand, unconfirmTransfer } from "@/lib/trip/store";
 import User from "@/models/user";
 
 export const runtime = "nodejs";
@@ -36,16 +35,11 @@ export const PATCH = (req: NextRequest, context: Context) =>
     const [tripId, transferId, sender] = [String(trip._id), String(transfer._id), String(transfer.fromId)];
     if (!received && (await anyDeleted([sender]))) return refuse(409, DELETED_OWES_TEXT);
 
-    const written = received ? await confirmTransfer(tripId, transferId, { byHand: true }) : await unconfirmTransfer(tripId, transferId);
+    const written = received ? await confirmByHand(tripId, transferId) : await unconfirmTransfer(tripId, transferId);
     if (!written) {
       return refuse(409, received ? "รายการนี้ยืนยันไปแล้ว หรือทริปถูกเปิดกลับมาแก้" : "เปลี่ยนกลับไม่ได้ เพราะทริปโอนครบและจบแล้ว หรือรายการนี้ยังไม่ได้ยืนยัน");
     }
-    // Refused slips that did reach the receiver may be the money they mean: those pay nothing else.
-    // Read now: one may have been checked meanwhile. The slip route looks the other way round.
-    if (received) {
-      const now = (await Trip.findById(trip._id).lean<ITrip>())?.transfers.find((t) => String(t._id) === transferId);
-      for (const reference of now?.reached ?? []) await claimSlipReference(reference, tripId, `transfer:${transferId}`, "tripId");
-    } else {
+    if (!received) {
       // The word is taken back, and with it what it said of those slips.
       for (const reference of transfer.reached ?? []) await releaseSlipReference(reference, tripId, `transfer:${transferId}`, "tripId");
     }

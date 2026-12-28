@@ -17,7 +17,8 @@ import type { ShownChargeLine } from "@/lib/chargeView";
 import { DELETED_USER_NAME } from "@/lib/deletedUser";
 import { moneyOfPeople, transfersFor, type Transfer, type TripBillMoney } from "@/lib/trip/settle";
 import { notifyTripClosed } from "@/lib/trip/notices";
-import type { TripBill, TripRow, TripView } from "@/lib/client/trip";
+import type { AdminTrip, TripBill, TripRow, TripView } from "@/lib/client/trip";
+import { claimSlipReference } from "@/lib/slipWrite";
 import { isObjectIdString } from "@/lib/validation";
 import Bill from "@/models/bill";
 import SlipReference from "@/models/slipReference";
@@ -277,11 +278,24 @@ export async function closeIfDone(tripId: string): Promise<boolean> {
 }
 
 /** Confirms one Transfer. False when it is confirmed already, or the trip was opened again. */
-export async function confirmTransfer(tripId: string, transferId: string, how: { byHand: true } | { slip: NonNullable<ITrip["transfers"][number]["slip"]> }): Promise<boolean> {
-  const set: Record<string, unknown> = { "transfers.$.status": "paid", "transfers.$.paidAt": new Date(), "transfers.$.byHand": "byHand" in how, confirmedAt: new Date() };
+export async function confirmTransfer(tripId: string, transferId: string, how: { byHand: true; byAdmin?: boolean } | { slip: NonNullable<ITrip["transfers"][number]["slip"]> }): Promise<boolean> {
+  const set: Record<string, unknown> = { "transfers.$.status": "paid", "transfers.$.paidAt": new Date(), "transfers.$.byHand": "byHand" in how, "transfers.$.byAdmin": "byAdmin" in how && how.byAdmin === true, confirmedAt: new Date() };
   if ("slip" in how) set["transfers.$.slip"] = how.slip;
   const written = await Trip.updateOne({ _id: tripId, status: "summed", transfers: { $elemMatch: { _id: transferId, status: "unpaid" } } }, { $set: set });
   return written.modifiedCount === 1;
+}
+
+/**
+ * Confirms one Transfer without a slip: the receiver's word, or an Admin's in
+ * their place. Refused slips that did reach the receiver may be the money that
+ * is meant, so those pay nothing else.
+ */
+export async function confirmByHand(tripId: string, transferId: string, byAdmin = false): Promise<boolean> {
+  if (!(await confirmTransfer(tripId, transferId, { byHand: true, byAdmin }))) return false;
+  // Read now: one may have been checked meanwhile. The slip route looks the other way round.
+  const now = (await Trip.findById(tripId).lean<ITrip>())?.transfers.find((t) => String(t._id) === transferId);
+  for (const reference of now?.reached ?? []) await claimSlipReference(reference, tripId, `transfer:${transferId}`, "tripId");
+  return true;
 }
 
 /** The receiver takes a confirmation back, while the trip has another open Transfer. */
@@ -295,7 +309,7 @@ export async function unconfirmTransfer(tripId: string, transferId: string): Pro
         { transfers: { $elemMatch: { _id: transferId, status: "paid" } } },
       ],
     },
-    { $set: { "transfers.$[one].status": "unpaid" }, $unset: { "transfers.$[one].paidAt": "", "transfers.$[one].byHand": "" } },
+    { $set: { "transfers.$[one].status": "unpaid" }, $unset: { "transfers.$[one].paidAt": "", "transfers.$[one].byHand": "", "transfers.$[one].byAdmin": "" } },
     { arrayFilters: [{ "one._id": new mongoose.Types.ObjectId(transferId) }] },
   );
   return written.modifiedCount === 1;
@@ -339,6 +353,7 @@ export async function viewTrip(trip: ITrip, meId: string): Promise<TripView> {
           status: t.status,
           paidAt: t.paidAt ? new Date(t.paidAt).toISOString() : null,
           byHand: Boolean(t.byHand),
+          byAdmin: Boolean(t.byAdmin),
           ...(t.slip?.imageUrl && [String(t.fromId), String(t.toId)].includes(meId)
             ? { slip: { imageUrl: t.slip.imageUrl, verified: t.slip.verified, checkedAt: new Date(t.slip.checkedAt).toISOString() } }
             : {}),
@@ -372,10 +387,27 @@ export async function openTransfersFrom(userId: string): Promise<Array<{ amount:
   );
 }
 
-/** What an Admin's page of a bill says of its trip. */
-export async function adminTripOf(tripId: unknown): Promise<{ name: string; status: "open" | "summed" | "closed" } | null> {
+/** What an Admin's page of a bill says of its trip, its Transfers included. */
+export async function adminTripOf(tripId: unknown): Promise<AdminTrip | null> {
   const trip = tripId ? await healTrip(idOf(tripId)) : null;
-  return trip && { name: trip.name, status: shownStatus(trip.status) };
+  if (!trip) return null;
+  const names = await namesOf(trip.transfers.flatMap((t) => [String(t.fromId), String(t.toId)]));
+  const nameOf = (id: unknown) => names.get(String(id))?.name || "ไม่ทราบชื่อ";
+  return {
+    _id: String(trip._id),
+    name: trip.name,
+    status: shownStatus(trip.status),
+    transfers: trip.transfers.map((t) => ({
+      _id: String(t._id),
+      from: nameOf(t.fromId),
+      to: nameOf(t.toId),
+      amount: t.amount,
+      paid: t.status === "paid",
+      byHand: Boolean(t.byHand),
+      byAdmin: Boolean(t.byAdmin),
+      slip: t.slip?.imageUrl ? { imageUrl: t.slip.imageUrl, verified: t.slip.verified } : null,
+    })),
+  };
 }
 
 /** The trips this person is on, the newest first, each with their own money. */

@@ -26,8 +26,18 @@ export type TripTransferView = {
   status: "unpaid" | "paid";
   paidAt: string | null;
   byHand: boolean;
+  /** An Admin confirmed it in place of the receiver. */
+  byAdmin?: boolean;
   /** For its sender and receiver only. */
   slip?: { imageUrl: string; verified: boolean; checkedAt: string };
+};
+
+/** The trip of a bill, on an Admin's page. */
+export type AdminTrip = {
+  _id: string;
+  name: string;
+  status: "open" | "summed" | "closed";
+  transfers: Array<{ _id: string; from: string; to: string; amount: number; paid: boolean; byHand: boolean; byAdmin: boolean; slip: { imageUrl: string; verified: boolean } | null }>;
 };
 
 /** One row of the list of trips. */
