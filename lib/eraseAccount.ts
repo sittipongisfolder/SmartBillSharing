@@ -37,6 +37,7 @@ import FriendRelation from "@/models/friendRelation";
 import Invite from "@/models/invite";
 import LineLinkCode from "@/models/lineLinkCode";
 import Notification from "@/models/notification";
+import LunchPlace from "@/models/lunchPlace";
 import NotificationSettings from "@/models/notificationSettings";
 import Trip, { type ITrip } from "@/models/trip";
 import User from "@/models/user";
@@ -81,6 +82,7 @@ export const ERASE_MAP: Record<string, Record<string, string>> = {
     "participants.slipInfo.imageUrl": "cleared with participants.slipInfo",
     "participants.slipInfo.publicId": "removed with participants.slipInfo",
     tripId: "keep",
+    "place.mapUrl": "keep: the address of a map, given like the title",
     receiptImageUrl: "destroy and clear the picture on bills they created",
     receiptImagePublicId: "destroy and clear the picture on bills they created",
     "items.assignedParticipantIds": "keep: ids of participant rows, not of accounts",
@@ -95,6 +97,7 @@ export const ERASE_MAP: Record<string, Record<string, string>> = {
   FriendRelation: { requesterId: "delete the row", addresseeId: "delete the row" },
   Invite: { createdBy: "keep the row; revoke it", participantId: "keep: the id of a participant row" },
   LineLinkCode: { userId: "delete the row" },
+  LunchPlace: { ownerId: "delete the row", mapUrl: "deleted with the row: the address of a map" },
   Notification: { userId: "delete the row", fromUserId: "keep the row; remove the field" },
   NotificationSettings: { userId: "delete the row" },
   // "user:<id>" and a bank reference: nothing personal once the account is anonymous.
@@ -610,6 +613,7 @@ async function eraseRecords(person: Person): Promise<void> {
   await Notification.updateMany({ fromUserId: id }, { $unset: { fromUserId: 1 } });
   await NotificationSettings.deleteMany({ userId: id });
   await LineLinkCode.deleteMany({ userId: id });
+  await LunchPlace.deleteMany({ ownerId: id });
   await EmailVerification.deleteMany({ kind: "confirm", userId: id });
   await Invite.updateMany({ createdBy: id, revoked: { $ne: true } }, { $set: { revoked: true } });
   for (const { filter, change } of auditScrubs(person)) await AuditLog.updateMany(filter, change);

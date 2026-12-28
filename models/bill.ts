@@ -153,6 +153,12 @@ const billSchema = new Schema(
     // bill can change while the trip carries the same one.
     tripLock: { type: Date },
 
+    // The shop the bill is for, when it came from "กินไหนดี" (lib/lunch/place.ts).
+    place: {
+      type: new Schema({ key: { type: String, required: true }, name: { type: String, required: true }, lat: Number, lon: Number, mapUrl: String }, { _id: false }),
+      default: undefined,
+    },
+
     createdAt: { type: Date, default: Date.now },
 
     stage: {
