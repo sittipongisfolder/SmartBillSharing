@@ -12,8 +12,10 @@
   else.
 */
 
-/* A phone too short for a picture and the whole form. */
-@custom-variant short (@media (max-height: 43.75rem));
+/* An ordinary phone with the browser's bars on (an iPhone in Safari has about 664 px): the picture is smaller. */
+@custom-variant compact (@media (max-height: 43.75rem));
+/* A phone too short for a picture and the form's first field. */
+@custom-variant short (@media (max-height: 36rem));
 
 @theme {
   --color-ink: #16233b;
