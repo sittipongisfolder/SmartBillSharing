@@ -31,7 +31,8 @@ export function SlipStep({
       return;
     }
     const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
+    // The browser's own blob: address, escaped so that no other text can stand in it.
+    setPreviewUrl(encodeURI(url));
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
