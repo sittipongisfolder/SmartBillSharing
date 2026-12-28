@@ -14,9 +14,9 @@ const ITEMS = [
 export default function AdminNav() {
   const pathname = usePathname() ?? '/admin';
   return (
-    <nav aria-label="เมนูผู้ดูแลระบบ" className="flex items-center gap-3 overflow-x-auto">
+    <nav aria-label="เมนูผู้ดูแลระบบ" className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:gap-3">
       <span className="shrink-0 rounded-md bg-ink px-2 py-1 font-display text-xs font-bold text-white">ผู้ดูแลระบบ</span>
-      <ul className="flex gap-1">
+      <ul className="-mx-1 flex gap-0.5 sm:mx-0 sm:gap-1">
         {ITEMS.map((item) => {
           const active = item.match(pathname);
           const Icon = item.icon;
@@ -25,7 +25,7 @@ export default function AdminNav() {
               <Link
                 href={item.href}
                 aria-current={active ? 'page' : undefined}
-                className={`flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 font-display text-[0.9375rem] font-semibold sm:min-h-10 ${
+                className={`flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 font-display sm:px-3 text-[0.9375rem] font-semibold sm:min-h-10 ${
                   active ? 'bg-paper text-ink shadow-sm ring-1 ring-line' : 'text-ink-soft hover:text-ink'
                 }`}
               >
