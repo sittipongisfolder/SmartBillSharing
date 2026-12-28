@@ -47,6 +47,7 @@ export type UserExportRows = {
     passwordChangedAt?: When;
     bank?: string;
     bankAccountNumber?: string;
+    bankAccountName?: string;
     promptPayPhone?: string;
     line?: { userId?: string | null; linkedAt?: When };
     lineNotifyEnabled?: boolean;
@@ -190,6 +191,7 @@ export function buildUserExport(rows: UserExportRows, now: Date) {
       passwordChangedAt: iso(user.passwordChangedAt),
       bank: user.bank ?? "",
       bankAccountNumber: user.bankAccountNumber ?? "",
+      bankAccountName: user.bankAccountName ?? "",
       promptPayPhone: user.promptPayPhone ?? "",
       line: { linked: lineLinked, linkedAt: lineLinked ? iso(user.line?.linkedAt) : null },
       notificationSettings: {

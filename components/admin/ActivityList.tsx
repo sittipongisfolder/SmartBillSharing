@@ -40,7 +40,8 @@ function detailText(row: ActivityRow): string {
   }
   if (typeof m.from === 'string' && typeof m.to === 'string') parts.push(`${roleText(m.from)} → ${roleText(m.to)}`);
   if (row.action === 'SLIP_REJECTED') {
-    if (m.receiverMatched === false) parts.push('บัญชีผู้รับไม่ตรง');
+    if (m.nameDiffers === true) parts.push('ชื่อบัญชีผู้รับไม่ตรง');
+    else if (m.receiverMatched === false) parts.push('บัญชีผู้รับไม่ตรง');
     else if (m.amountMatched === false) parts.push('ยอดไม่พอ');
     else if (m.tooOld === true) parts.push('สลิปเก่ากว่าบิล');
   }

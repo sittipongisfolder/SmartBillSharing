@@ -44,14 +44,15 @@ function ProfileSection() {
   const [email, setEmail] = useState('');
   const [bank, setBank] = useState('');
   const [account, setAccount] = useState('');
+  const [accountName, setAccountName] = useState('');
   const [promptPay, setPromptPay] = useState('');
   const [errors, setErrors] = useState<{ name?: string; account?: string; promptPay?: string }>({});
   // What the server holds; the form is "changed" when it differs from this.
-  const [saved, setSaved] = useState<{ name: string; bank: string; account: string; promptPay: string } | null>(null);
-  useUnsavedGuard(saved !== null && isDirty(saved, { name, bank, account, promptPay }));
+  const [saved, setSaved] = useState<{ name: string; bank: string; account: string; accountName: string; promptPay: string } | null>(null);
+  useUnsavedGuard(saved !== null && isDirty(saved, { name, bank, account, accountName, promptPay }));
 
   useEffect(() => {
-    api<{ profile: { name: string; email: string; bank: string; bankAccountNumber: string; promptPayPhone?: string } }>(
+    api<{ profile: { name: string; email: string; bank: string; bankAccountNumber: string; bankAccountName?: string; promptPayPhone?: string } }>(
       '/api/account/profile',
     )
       .then(({ profile }) => {
@@ -59,11 +60,13 @@ function ProfileSection() {
         setEmail(profile.email ?? '');
         setBank(profile.bank ?? '');
         setAccount(profile.bankAccountNumber ?? '');
+        setAccountName(profile.bankAccountName ?? '');
         setPromptPay(profile.promptPayPhone ?? '');
         setSaved({
           name: profile.name ?? '',
           bank: profile.bank ?? '',
           account: profile.bankAccountNumber ?? '',
+          accountName: profile.bankAccountName ?? '',
           promptPay: profile.promptPayPhone ?? '',
         });
       })
@@ -84,9 +87,9 @@ function ProfileSection() {
     try {
       await api('/api/account/profile', {
         method: 'PATCH',
-        json: { name: name.trim(), bank, bankAccountNumber: account, promptPayPhone: promptPay },
+        json: { name: name.trim(), bank, bankAccountNumber: account, bankAccountName: accountName.trim(), promptPayPhone: promptPay },
       });
-      setSaved({ name: name.trim(), bank, account, promptPay });
+      setSaved({ name: name.trim(), bank, account, accountName: accountName.trim(), promptPay });
       setName(name.trim());
       toast.ok('บันทึกข้อมูลแล้ว');
       announceAccountChanged();
@@ -132,6 +135,14 @@ function ProfileSection() {
           error={errors.account}
         />
       </div>
+      <TextField
+        label="ชื่อบัญชี (ไม่บังคับ)"
+        autoComplete="off"
+        maxLength={100}
+        value={accountName}
+        onChange={(e) => setAccountName(e.target.value)}
+        hint="พิมพ์ตามที่ธนาคารแสดง ไทยหรืออังกฤษก็ได้ ถ้าใส่ ระบบจะไม่รับสลิปที่โอนไปชื่ออื่น เพื่อนจะไม่เห็นชื่อนี้"
+      />
       <TextField
         label="เบอร์พร้อมเพย์ (ไม่บังคับ)"
         type="tel"

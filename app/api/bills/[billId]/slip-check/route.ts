@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser, isSessionUser, ADMIN_NOT_A_USER } from "@/lib/adminAuth";
 import { connectMongoDB } from "@/lib/mongodb";
-import { maskedMatch } from "@/lib/slipMatch";
+import { maskedMatch, namesSomebodyElse } from "@/lib/slipMatch";
 import { RATE_LIMITS, consumeRateLimit, minutesText } from "@/lib/rateLimit";
 import { bodyTooLarge, checkImageUpload, isObjectIdString } from "@/lib/validation";
 import { amountDue, isOwnerRow, isParticipantPaid, paidAmountOf, paidAndDue, reconcilePaid } from "@/lib/billStatus";
@@ -63,6 +63,7 @@ type OwnerPopulated = {
   name?: string;
   bank?: string;
   bankAccountNumber?: string;
+  bankAccountName?: string;
   promptPayPhone?: string;
 };
 
@@ -260,6 +261,8 @@ type SlipOkNormalized = {
   transTimestamp?: string;
   amount?: number;
   receiverName?: string;
+  /** Every name the slip gives the receiver, Thai and English. */
+  receiverNames?: string[];
   receiverProxy?: string;
   receiverAccount?: string;
 };
@@ -321,6 +324,8 @@ function normalizeSlipOk(json: unknown): SlipOkNormalized {
         ? (receiverObj.name as string)
         : undefined;
 
+  const receiverNames = [receiverObj?.displayName, receiverObj?.name].filter((n): n is string => typeof n === "string");
+
   const proxyObj =
     receiverObj && isObject(receiverObj.proxy)
       ? (receiverObj.proxy as Record<string, unknown>)
@@ -346,6 +351,7 @@ function normalizeSlipOk(json: unknown): SlipOkNormalized {
     transTimestamp,
     amount,
     receiverName,
+    receiverNames,
     receiverProxy,
     receiverAccount,
   };
@@ -553,7 +559,7 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
 
     const billDocRaw = await Bill.findById(billId).populate(
       "createdBy",
-      "name bank bankAccountNumber promptPayPhone",
+      "name bank bankAccountNumber bankAccountName promptPayPhone",
     );
     const billDoc = billDocRaw as unknown as BillHydrated | null;
 
@@ -824,13 +830,18 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
 
     const qrValid = true;
 
-    const receiverMatched =
+    const accountMatched =
       (ownerPhone && slip.receiverProxy
         ? maskedMatch(slip.receiverProxy, ownerPhone)
         : false) ||
       (ownerBankAcc && slip.receiverAccount
         ? maskedMatch(slip.receiverAccount, ownerBankAcc)
         : false);
+
+    // The profile name is what friends see, often a nickname, so only the
+    // account name the owner gave can refuse a slip.
+    const nameDiffers = accountMatched && namesSomebodyElse(ownerObj?.bankAccountName ?? "", slip.receiverNames ?? []);
+    const receiverMatched = accountMatched && !nameDiffers;
 
     const nameMatched =
       ownerName && slip.receiverName
@@ -878,7 +889,9 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
       reference: transRef,
       checkedAt: new Date(),
       verified,
-      receiverMatched: receiverMatched && !tooOld,
+      // The account alone: a slip refused by its name may still be the money the
+      // owner counts by hand, and then it must stay used (keepOldReference).
+      receiverMatched: accountMatched && !tooOld,
     };
 
     const referenceAsChecked = participant.slipInfo?.reference ?? "";
@@ -963,6 +976,7 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
         expected: expectedAmount,
         slipAmount: typeof slip.amount === "number" ? slip.amount : null,
         receiverMatched,
+        nameDiffers,
         amountMatched,
         tooOld,
         paidAmount: money.paidAmount,
@@ -972,8 +986,9 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
 
     if (!verified) {
       // Short when the check began, but the share changed meanwhile: it may not be short now.
+      const mayStandForHand = accountMatched && !tooOld && typeof slip.amount === "number" && (!amountMatched || nameDiffers);
       const onlyShort = receiverMatched && !tooOld && typeof slip.amount === "number" && !amountMatched;
-      if (onlyShort && countedByHand) {
+      if (mayStandForHand && countedByHand) {
         // What the hand "paid" stood for may be this slip: it stays used, as above.
         await claimSlipReference(transRef, billId, participantKey);
         return NextResponse.json<SlipCheckResponse>(
@@ -987,7 +1002,9 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
           { status: 409 },
         );
       }
-      const reason = !receiverMatched
+      const reason = nameDiffers
+        ? "ชื่อบัญชีผู้รับในสลิปไม่ตรงกับชื่อบัญชีของเจ้าของบิล"
+        : !receiverMatched
         ? "บัญชีผู้รับในสลิปไม่ตรงกับเจ้าของบิล"
         : typeof slip.amount !== "number"
           ? "อ่านยอดเงินจากสลิปไม่ได้"

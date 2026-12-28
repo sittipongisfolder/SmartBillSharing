@@ -11,6 +11,7 @@ export const dynamic = 'force-dynamic';
 type PatchBody = {
   bank?: string;
   bankAccountNumber?: string;
+  bankAccountName?: string;
   name?: string;
   promptPayPhone?: string;
 };
@@ -27,7 +28,7 @@ export async function GET() {
     await connectMongoDB();
 
     const user = await User.findOne({ email: sessionUser.email }).select(
-      'name email bank bankAccountNumber promptPayPhone role emailVerifiedAt'
+      'name email bank bankAccountNumber bankAccountName promptPayPhone role emailVerifiedAt'
     );
 
     if (!user) {
@@ -42,6 +43,7 @@ export async function GET() {
           email: user.email,
           bank: user.bank,
           bankAccountNumber: user.bankAccountNumber,
+          bankAccountName: user.bankAccountName,
           promptPayPhone: user.promptPayPhone,
           role: user.role,
           emailVerified: Boolean(user.emailVerifiedAt),
@@ -70,6 +72,8 @@ export async function PATCH(req: Request) {
     const bank = typeof body.bank === 'string' ? normalizeBankName(body.bank) : undefined;
     const bankAccountNumber =
       typeof body.bankAccountNumber === 'string' ? body.bankAccountNumber.trim() : undefined;
+    const bankAccountName =
+      typeof body.bankAccountName === 'string' ? body.bankAccountName.replace(/\s+/g, ' ').trim().slice(0, 100) : undefined;
     const promptPayPhone =
       typeof body.promptPayPhone === 'string' ? body.promptPayPhone.trim() : undefined;
     // validate
@@ -92,6 +96,8 @@ export async function PATCH(req: Request) {
     if (name) updateSet.name = name;
     if (bank) updateSet.bank = bank;
     if (bankAccountNumber) updateSet.bankAccountNumber = bankAccountNumber;
+    if (bankAccountName) updateSet.bankAccountName = bankAccountName;
+    else if (bankAccountName === '') updateUnset.bankAccountName = '';
     if (promptPayPhone !== undefined) {
       if (promptPayPhone.length > 0 && !/^0\d{9}$/.test(promptPayPhone)) {
         return NextResponse.json(
