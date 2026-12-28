@@ -37,6 +37,8 @@ import * as transferRoute from "@/app/api/trips/[tripId]/transfers/[transferId]/
 import * as slipRoute from "@/app/api/trips/[tripId]/transfers/[transferId]/slip/route";
 import * as remindRoute from "@/app/api/trips/[tripId]/transfers/[transferId]/remind/route";
 import * as bills from "@/app/api/bills/route";
+import * as drafts from "@/app/api/bills/draft/route";
+import * as publish from "@/app/api/bills/[billId]/publish/route";
 import * as billRoute from "@/app/api/bills/[billId]/route";
 import * as participants from "@/app/api/bills/[billId]/participants/route";
 import * as billSlip from "@/app/api/bills/[billId]/slip-check/route";
@@ -309,6 +311,140 @@ describe("bills on a trip", () => {
     expect((await Bill.findById(billId).lean())!.participants.find((p) => String(p.userId) === B)!.paymentStatus).toBe("unpaid");
     // The slip pays nothing, so it is free for the trip.
     expect(await SlipReference.countDocuments()).toBe(0);
+  });
+});
+
+describe("a draft opened onto a trip (#173)", () => {
+  const people = (ids: string[], total: number) => ids.map((userId) => ({ kind: "user", userId, name: NAMES[userId], amount: total / ids.length }));
+  /** A draft of `owner` with `with_`, as a spin of "กินไหนดี" leaves it. */
+  async function makeDraft(owner: string, with_: string[]): Promise<string> {
+    const made = await call(drafts.POST, owner, {}, { splitType: "equal", title: "Krua", participants: people(with_, 0) });
+    expect(made.status, made.body.error).toBe(201);
+    return String((made.body.bill as { _id: string })._id);
+  }
+  const open = (owner: string, billId: string, ids: string[], extra: object = {}) =>
+    call(publish.PATCH, owner, { billId }, { title: "Krua", splitType: "equal", totalPrice: 300, items: [{ items: "Food", price: 300 }], participants: people(ids, 300), ...extra }, "PATCH");
+  const stillDraft = async (billId: string) => {
+    const bill = (await Bill.findById(billId).lean())!;
+    expect(bill).toMatchObject({ stage: "draft", totalPrice: 0 });
+    expect(bill.tripId ?? null).toBeNull();
+    expect(bill.publishedAt ?? null).toBeNull();
+    return bill;
+  };
+
+  it("takes the people of the trip, friends or not, and tells them in the app only", async () => {
+    const tripId = await makeTrip();
+    // Bob made the draft with Ann; Cat is on the trip but is no friend of his.
+    const billId = await makeDraft(B, [A]);
+    line.mockClear();
+    await db().collection("notifications").deleteMany({});
+    const opened = await open(B, billId, [B, A, C], { tripId });
+    expect(opened.status, opened.body.error).toBe(200);
+
+    const bill = (await Bill.findById(billId).lean())!;
+    expect(bill).toMatchObject({ stage: "active", totalPrice: 300 });
+    expect(String(bill.tripId)).toBe(tripId);
+    expect((await view(tripId)).bills.map((b) => b._id)).toEqual([billId]);
+    expect(line).not.toHaveBeenCalled();
+    for (const heard of [A, C]) expect((await notices(heard)).map((n) => n.type)).toEqual(["TRIP_UPDATED"]);
+    expect(await notices(B)).toHaveLength(0);
+  });
+
+  it("refuses a person from outside, a Guest, a trip that is not the Owner's and a summed trip, and the draft stays", async () => {
+    const small = await makeTrip([B]);
+    const billId = await makeDraft(A, [B]);
+    expect((await open(A, billId, [A, B, C], { tripId: small })).body.error).toBe(store.NOT_ON_TRIP_TEXT);
+
+    const stored = await makeDraft(A, [B, C]);
+    const tookNobody = await open(A, stored, [A, B, C], { tripId: small });
+    expect([tookNobody.status, tookNobody.body.error]).toEqual([400, store.NOT_ON_TRIP_TEXT]);
+
+    const withGuest = await makeDraft(A, [B]);
+    const guestId = oid();
+    await Bill.updateOne({ _id: withGuest }, { $push: { participants: { kind: "guest", guestId, name: "G", amount: 0, paymentStatus: "unpaid" } } });
+    const guest = await open(A, withGuest, [A, B], { tripId: small, participants: [...people([A, B], 300), { kind: "guest", guestId: String(guestId), name: "G", amount: 0 }] });
+    expect([guest.status, guest.body.error]).toEqual([400, expect.stringContaining("Guest")]);
+
+    // Cat is not on the small trip: for her it does not exist.
+    const cats = await makeDraft(C, [A]);
+    expect((await open(C, cats, [C, A], { tripId: small })).status).toBe(404);
+
+    expect(await notices(B, "TRIP_UPDATED")).toHaveLength(0);
+    const { tripId } = await summedTrip();
+    expect((await open(A, billId, [A, B], { tripId })).status).toBe(409);
+    for (const id of [billId, stored, withGuest, cats]) await stillDraft(id);
+    expect((await view(small)).bills).toHaveLength(0);
+    expect((await view(tripId)).bills).toHaveLength(2);
+  });
+
+  it("stays on the trip when the Summary counted it while it opened", async () => {
+    const tripId = await makeTrip();
+    await makeBill(A, 300, [A, B], tripId);
+    const billId = await makeDraft(A, [B]);
+    const save = Bill.prototype.save;
+    const spy = vi.spyOn(Bill.prototype, "save").mockImplementationOnce(async function (this: InstanceType<typeof Bill>) {
+      const saved = await save.call(this);
+      // The bill is open and on the trip: this Summary holds it.
+      expect((await sumUp(tripId)).status).toBe(200);
+      getServerSession.mockResolvedValue({ user: { id: A, name: "Ann", email: "Ann@example.com", role: "user" } });
+      return saved;
+    } as never);
+    const opened = await open(A, billId, [A, B, C], { tripId });
+    spy.mockRestore();
+    expect(opened.status, opened.body.error).toBe(200);
+    const bill = (await Bill.findById(billId).lean())!;
+    expect(bill).toMatchObject({ stage: "active", totalPrice: 300 });
+    expect(bill.tripLock).toBeInstanceOf(Date);
+    expect((await view(tripId)).bills.map((b) => b._id)).toContain(billId);
+  });
+
+  it("is a draft again, as it was stored, when the trip is summed while it opens", async () => {
+    // Bob and Cat share no bill yet: only the trip puts them together.
+    const tripId = await makeTrip();
+    await makeBill(A, 300, [A, B], tripId);
+    const billId = await makeDraft(B, [A]);
+    // The draft has a photo and charge lines of its own; the opening sends others.
+    const OLD = "https://res.cloudinary.com/x/image/upload/v1/smartbill/receipts/old.jpg";
+    await Bill.updateOne({ _id: billId }, { $set: { receiptImageUrl: OLD, receiptImagePublicId: "smartbill/receipts/old", wholeBaht: true, chargeLines: [{ kind: "service_charge", name: "Service", value: 10, unit: "percent", rule: "in_proportion", amount: 0 }] } });
+    const before = (await Bill.findById(billId).lean())!;
+    await db().collection("notifications").deleteMany({});
+
+    const save = Bill.prototype.save;
+    let openedAt = -1;
+    let openedPhoto = "";
+    // The photo store's name, so that the opening takes the new photo as its own.
+    vi.stubEnv("CLOUDINARY_CLOUD_NAME", "x");
+    const spy = vi.spyOn(Bill.prototype, "save").mockImplementationOnce(async function (this: InstanceType<typeof Bill>) {
+      expect((await sumUp(tripId)).status).toBe(200);
+      getServerSession.mockResolvedValue({ user: { id: B, name: "Bob", email: "Bob@example.com", role: "user" } });
+      const saved = await save.call(this);
+      const opened = (await Bill.findById(billId).lean())!;
+      [openedAt, openedPhoto] = [opened.__v as number, String(opened.receiptImageUrl)];
+      return saved;
+    } as never);
+    const late = await open(B, billId, [B, A, C], {
+      tripId,
+      receiptImageUrl: OLD.replace("old", "new"),
+      receiptImagePublicId: "smartbill/receipts/new",
+    });
+    spy.mockRestore();
+    vi.unstubAllEnvs();
+    expect(late.status).toBe(409);
+    expect(openedPhoto).toBe(OLD.replace("old", "new"));
+
+    const after = await stillDraft(billId);
+    expect(after.participants.map((p) => String(p.userId))).toEqual([B, A]);
+    expect(after).toMatchObject({ title: before.title, items: before.items, billStatus: before.billStatus, draftExpiresAt: before.draftExpiresAt });
+    expect(after).toMatchObject({ receiptImageUrl: OLD, receiptImagePublicId: "smartbill/receipts/old", wholeBaht: true });
+    expect(after.chargeLines).toEqual(before.chargeLines);
+    expect(after.chargeLines).toHaveLength(1);
+    // Anything that read the opened bill meanwhile cannot save over the draft.
+    expect(after.__v).toBeGreaterThan(openedAt);
+    expect((await view(tripId)).bills).toHaveLength(1);
+    expect(await notices(C, "TRIP_UPDATED")).toHaveLength(0);
+    // Cat came on with the trip, without the friends check: outside it she is not Bob's to add.
+    expect((await open(B, billId, [B, A, C])).status).toBe(400);
+    expect((await open(B, billId, [B, A])).status).toBe(200);
   });
 });
 
