@@ -34,7 +34,7 @@ export function findTotalFromText(text: string) {
   return null;
 }
 
-export type SummaryCharge = { kind: Exclude<ChargeInputKind, "fee_discount">; label: string; amount: number; percent?: number };
+export type SummaryCharge = { kind: ChargeInputKind; label: string; amount: number; percent?: number };
 /** One way to read the lines under the items: which amount belongs to which label. */
 export type SummaryReading = {
   charges: SummaryCharge[];
@@ -57,12 +57,17 @@ const CHANGE = /\bchange\b|ทอน/i;
 const NOT_A_CHARGE = /before|vatable|ex(?:cl(?:uding|uded)?)?\.?\s*vat\s*(?:amount|total)|non[\s-]*vat|ก่อน|sub\s*total|saved|ประหยัด/i;
 const ITEMS_TOTAL = /sub\s*total|^items\b|รวมค่าอาหาร|รวมราคา/i;
 const CHARGES: Array<[SummaryCharge["kind"], RegExp]> = [
-  ["food_discount", /discount|\bdisc\b|voucher|coupon|\bpromo|ส่วนลด|คูปอง/i],
+  ["fee_discount", /ลด.*ส่ง|ส่งฟรี|(?:delivery|shipping).*(?:discount|voucher|promo)|(?:discount|voucher|promo).*(?:delivery|shipping)|free\s*delivery/i],
+  ["food_discount", /discount|\bdisc\b|voucher|coupon|\bpromo|ส่วนลด|คูปอง|โค้ดลด/i],
   ["service_charge", /service|\bs\.?\/?c\b|\bsvc\b|บริการ|เซอร์วิส/i],
-  ["fee", /delivery|packag|platform|\btip\b|ค่าส่ง|ค่าจัดส่ง|ค่าบรรจุ|ค่าแพลตฟอร์ม|ทิป/i],
+  ["fee", /delivery|packag|platform|\btip\b|ค่าส่ง|ค่าจัดส่ง|ค่าบรรจุ|ค่าแพลตฟอร์ม|ค่าธรรมเนียม|small\s*order|ทิป/i],
 ];
 const VAT = /\bvat\b|\btax\b|ภาษี/i;
-const TOTAL = /\btotal\b|amount\s*(?:net|due)|net\s*(?:amount|total)|\bnet\b|balance\s*due|ยอดรวม|รวม|สุทธิ|ยอดชำระ|ทั้งหมด/i;
+const TOTAL = /\btotal\b|amount\s*(?:net|due)|net\s*(?:amount|total)|\bnet\b|balance\s*due|ยอดรวม|รวม|สุทธิ|ยอดชำระ|ยอดที่ต้องชำระ|ทั้งหมด/i;
+
+/** Whether a line with this label sums up or charges, as far as the words known here tell. */
+export const isSummaryLabel = (label: string): boolean =>
+  isReceiptLabel(label) && [ROUNDING, NOT_A_CHARGE, ITEMS_TOTAL, CASH, VAT, TOTAL, ...CHARGES.map(([, words]) => words)].some((words) => words.test(label));
 
 function readingOf(pairs: Array<{ label: string; amount: number }>): SummaryReading {
   const charges: SummaryCharge[] = [];
@@ -89,6 +94,11 @@ function readingOf(pairs: Array<{ label: string; amount: number }>): SummaryRead
     // The last one printed is what was paid ("Total 460, Service 46, Net 506").
     else if (TOTAL.test(label) && amount > 0) total = round2(amount);
     else unknown.push(amount);
+  }
+  // Something off the delivery fee needs a fee as large; else it is off the food.
+  const feesOf = (kind: ChargeInputKind) => charges.reduce((sum, charge) => (charge.kind === kind ? sum + charge.amount : sum), 0);
+  if (round2(feesOf("fee_discount")) > round2(feesOf("fee"))) {
+    for (const charge of charges) if (charge.kind === "fee_discount") charge.kind = "food_discount";
   }
   return { charges, total, itemsTotal, largest, unknown, cashPaid };
 }

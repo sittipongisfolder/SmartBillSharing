@@ -2,6 +2,7 @@
 // total. The table is read here first; when it adds up to the printed total the
 // text model is not asked, which is most of a scan's waiting time.
 import { keepLineTotal, type OcrItem } from "@/lib/ocrItems";
+import { readAppScreen } from "./appScreen";
 import { SUMMARY_MONEY, round2, sumLineTotals, toNumber, type ReceiptItem } from "./amounts";
 import { normalizeSimpleItems } from "./items";
 import { isBadItemName } from "./labels";
@@ -74,11 +75,20 @@ export async function readReceipt(rawText: string, markup: string, askModel: () 
     proven: true,
   });
 
+  // It may be a delivery app's order screen. On one that was paid in part with
+  // something else, a sum that fits proves the wrong total.
+  const app = readAppScreen(rawText);
+  const canProve = !app?.partPaid;
+
   const nameFirst = normalizeSimpleItems(table.nameFirst);
   const quick =
     (table.quantitiesAreSure && looksCounted(rows) && (table.hasTable || isOneLayout(parts.dishes)) ? proveRead(rows, table.voids, summary) : null) ??
     (table.items.length === 0 && looksCounted(nameFirst) ? proveRead(nameFirst, table.voids, table.underNameFirst) : null);
-  if (quick) return answer(null, quick, table.hasTable ? "table" : "lines");
+  if (quick && canProve) return answer(null, quick, table.hasTable ? "table" : "lines");
+
+  // The shop's reader goes first; what it cannot prove may be the app's.
+  const fromApp = app?.counted && canProve ? proveRead(app.items, [], app.summary) : null;
+  if (fromApp) return answer(null, fromApp, "lines");
 
   // The model gives one row per receipt row; two equal rows are two orders.
   const model = await askModel();
@@ -86,28 +96,31 @@ export async function readReceipt(rawText: string, markup: string, askModel: () 
   const proven =
     // The model may have taken a cancelled row off already.
     proveRead(model.items, table.voids, underModel, model.total) ??
-    (table.voids.length > 0 ? proveRead(model.items, [], underModel, model.total) : null);
-  if (proven) return answer(model.title, proven, "model");
+    (table.voids.length > 0 ? proveRead(model.items, [], underModel, model.total) : null) ??
+    (app ? proveRead(model.items, [], app.summary, model.total) : null);
+  if (proven && canProve) return answer(model.title, proven, "model");
 
   // Nothing adds up: the read that looks right, as it was read, and the person checks it.
-  const ownTotal = findTotalFromText(table.hasTable ? table.summaryText : rawText);
-  const expected = model.total ?? ownTotal ?? (ownItems.length > 0 ? sumLineTotals(ownItems) : null);
+  const appOnly = app !== null && app.items.length > ownItems.length ? app : null;
+  const own = appOnly?.items ?? ownItems;
+  const ownTotal = findTotalFromText(appOnly?.summary ?? (table.hasTable ? table.summaryText : rawText));
+  const expected = model.total ?? ownTotal ?? (own.length > 0 ? sumLineTotals(own) : null);
   const looksRight =
     model.items.length > 0 &&
     !model.items.some((item) => isBadItemName(item.name)) &&
     (expected === null || Math.abs(sumLineTotals(model.items) - expected) <= Math.max(5, expected * 0.2));
-  const items = looksRight ? model.items : ownItems;
+  const items = looksRight ? model.items : own;
   if (items.length === 0) return null;
 
   // The lines under the dishes add up among themselves: only a dish was lost or misread.
   // The model may have taken a cancelled row off already, so then the table's own rows are used.
   const useOwn = table.voids.length > 0;
-  const under = proveSummary(useOwn ? ownItems : items, table.voids, underModel);
-  if (under) return { ...answer(model.title, under, looksRight && !useOwn ? "model" : "pattern", under.itemsTotal), proven: false };
+  const under = proveSummary(useOwn ? own : items, table.voids, appOnly?.summary ?? underModel);
+  if (under && canProve) return { ...answer(model.title, under, looksRight && !useOwn ? "model" : "pattern", under.itemsTotal), proven: false };
 
   // The model's total goes with the model's rows; without them it counts only when no
   // total line was read here and the receipt does print that amount.
-  const isPrinted = model.total !== null && [...rawText.matchAll(SUMMARY_MONEY)].some((m) => toNumber(m[1]) === model.total);
+  const isPrinted = model.total !== null && [...(appOnly?.summary ?? rawText).matchAll(SUMMARY_MONEY)].some((m) => toNumber(m[1]) === model.total);
   const printed = (looksRight ? model.total : null) ?? ownTotal ?? (isPrinted ? model.total : null);
   const total = round2(printed ?? sumLineTotals(items));
   return {
