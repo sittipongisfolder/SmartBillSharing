@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ApiError, api, errorText } from "@/lib/client/api";
 import { notify } from "@/lib/client/notify";
+import type { BillPlace } from "@/lib/lunch/place";
 import type { TripView } from "@/lib/client/trip";
 import { useFormReceipt } from "@/lib/client/useFormReceipt";
 import { useUnsavedGuard } from "@/lib/client/useUnsavedGuard";
@@ -30,6 +31,7 @@ const makeId = () =>
 export function useCreateBill(initialType: SplitType, draftId = "", initialTripId = "") {
   const [state, dispatch] = useReducer(formReducer, undefined, () => initialFormState(initialType, makeId(), makeId()));
   const [contacts, setContacts] = useState<Contact[]>([]);
+  const [place, setPlace] = useState<BillPlace | null>(null);
   const [trips, setTrips] = useState<FormTrip[]>([]);
   const [trip, setTrip] = useState<(FormTrip & { people: Contact[] }) | null>(null);
   const [meId, setMeId] = useState("");
@@ -114,12 +116,12 @@ export function useCreateBill(initialType: SplitType, draftId = "", initialTripI
   );
   const tripAsked = useRef(initialTripId);
   useEffect(() => {
-    // After the caller's own row is there: the people of the trip join it.
-    if (!meId || !tripAsked.current) return;
+    // After the caller's own row is there, and after a draft of the address brought its rows: the people of the trip join them.
+    if (!meId || draftToOpen || !tripAsked.current) return;
     const asked = tripAsked.current;
     tripAsked.current = "";
     void pickTrip(asked);
-  }, [meId, pickTrip]);
+  }, [draftToOpen, meId, pickTrip]);
 
   const retryContacts = useCallback(() => setLoadTick((n) => n + 1), []);
 
@@ -144,6 +146,7 @@ export function useCreateBill(initialType: SplitType, draftId = "", initialTripI
       if (bill.stage !== "draft") return gone("บิลนี้เปิดไปแล้ว");
       dispatch({ type: "openDraft", state: stateFromDraft(bill, makeId) });
       if (bill.receiptImageUrl) restorePhoto(bill.receiptImageUrl, bill.receiptImagePublicId ?? "");
+      setPlace(bill.place ?? null);
       setDraftBillId(bill._id);
       return null;
     };
@@ -268,6 +271,7 @@ export function useCreateBill(initialType: SplitType, draftId = "", initialTripI
       notify(id ? "เปิดบิลสำเร็จ!" : "สร้างบิลสำเร็จ!");
       const billId = String(data.bill?._id ?? data.billId ?? data._id ?? id).trim();
       if (trip) {
+        setParam("draft", "");
         leave(`/trips/${trip._id}`);
         return;
       }
@@ -372,6 +376,7 @@ export function useCreateBill(initialType: SplitType, draftId = "", initialTripI
     dismissRefusal: () => setRefusal(null),
     state,
     receiptStep,
+    place,
     trips,
     trip,
     derived: { computed, pill, contacts: trip?.people ?? contacts, meId, chargeProblems },

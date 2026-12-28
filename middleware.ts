@@ -17,6 +17,7 @@ export const config = {
     "/open-bill/:path*",
     "/bills/:path*",
     "/trips/:path*",
+    "/lunch/:path*",
     "/admin/:path*",
   ],
 };
