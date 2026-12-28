@@ -1,10 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
-import { useSearchParams } from 'next/navigation';
-import { ArrowDownTrayIcon, CameraIcon, ClipboardDocumentIcon, XMarkIcon } from '@heroicons/react/24/outline';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { ClipboardDocumentIcon } from '@heroicons/react/24/outline';
+import { PayTo } from '@/components/pay/PayTo';
+import { SlipStep } from '@/components/pay/SlipStep';
 import { Spinner } from '@/components/ui/Bits';
 import { Leader, Receipt, ShareBreakdown, ShareStamp } from '@/components/ui/Receipt';
 import { useFeedback } from '@/components/ui/Feedback';
@@ -37,6 +39,8 @@ type BillDoc = {
   _id: string;
   title: string;
   stage?: string;
+  /** Paid with its trip, not here. */
+  tripId?: string | null;
   createdBy: Owner | string;
   participants: Participant[];
   chargeLines?: ShownChargeLine[];
@@ -64,52 +68,9 @@ type PayBill = {
 
 const NOTHING_LOADED: PayBill = { title: '', isDraft: false, owner: null, viewerName: '', notOnBill: false, mine: {} };
 
-type GeneratePayloadFn = (target: string, opts?: { amount?: number }) => string;
-type ToDataURLFn = (text: string, options?: Record<string, unknown>) => Promise<string>;
-
-const digitsOnly = (s?: string) => (s ?? '').replace(/\D/g, '');
-
 function getUserId(v: Participant['userId']) {
   if (!v) return '';
   return typeof v === 'string' ? v : v._id;
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null;
-}
-
-function pickGeneratePayload(mod: unknown): GeneratePayloadFn {
-  if (typeof mod === 'function') return mod as GeneratePayloadFn;
-  if (!isRecord(mod)) throw new Error('promptpay-qr: invalid module shape');
-  if (typeof mod['default'] === 'function') return mod['default'] as GeneratePayloadFn;
-  if (typeof mod['generatePayload'] === 'function') return mod['generatePayload'] as GeneratePayloadFn;
-  throw new Error('promptpay-qr: generatePayload not found');
-}
-
-function pickToDataURL(mod: unknown): ToDataURLFn {
-  if (isRecord(mod) && typeof mod['toDataURL'] === 'function') return mod['toDataURL'] as ToDataURLFn;
-  if (isRecord(mod) && isRecord(mod['default']) && typeof mod['default']['toDataURL'] === 'function') {
-    return mod['default']['toDataURL'] as ToDataURLFn;
-  }
-  throw new Error('qrcode: toDataURL not found');
-}
-
-/** "0812345678" → "081-234-5678", easier to check against a banking app. */
-function formatPhone(phone: string): string {
-  const d = digitsOnly(phone);
-  return d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : phone;
-}
-
-
-function StepTitle({ n, children }: { n: number; children: React.ReactNode }) {
-  return (
-    <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
-      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-ink font-display text-sm text-white">
-        {n}
-      </span>
-      {children}
-    </h2>
-  );
 }
 
 export default function PaySlipClient({
@@ -122,6 +83,7 @@ export default function PaySlipClient({
   const searchParams = useSearchParams();
   const { data: session } = useSession();
   const { toast } = useFeedback();
+  const router = useRouter();
 
   const myUserId = (session?.user as { id?: string } | undefined)?.id;
   const guestAccessToken = forcedGuestAccessToken?.trim() || String(searchParams.get('guestAccessToken') ?? '').trim();
@@ -156,24 +118,9 @@ export default function PaySlipClient({
   const tip = !paid || (justPaid && !showsCounted) ? toSatang(Number(tipText)) : 0;
   const total = fromSatang(addSatang(base, tip));
 
-  const [qr, setQr] = useState<{ url: string; carries: string } | null>(null);
-  const [qrError, setQrError] = useState<string | null>(null);
-
   const [file, setFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<SlipResult | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!file) {
-      setPreviewUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
 
   // The bill, from the guest link or from the signed-in session.
   const sessionName = session?.user?.name;
@@ -197,6 +144,10 @@ export default function PaySlipClient({
     const json = (await res.json()) as { bill?: BillDoc };
     if (!res.ok || !json.bill) throw new Error('load');
     const b = json.bill;
+    if (b.tripId) {
+      router.replace(`/trips/${b.tripId}`);
+      return new Promise<never>(() => undefined);
+    }
     const me = myUserId ? b.participants.find((p) => getUserId(p.userId) === myUserId) : undefined;
     return {
       title: b.title ?? '',
@@ -207,7 +158,7 @@ export default function PaySlipClient({
       mine: me ?? {},
       chargeLines: b.chargeLines,
     };
-  }, [billId, guestAccessToken, isGuestMode, myUserId, sessionName]);
+  }, [billId, guestAccessToken, isGuestMode, myUserId, router, sessionName]);
 
   const showBill = useCallback((loaded: PayBill) => {
     setBill(loaded);
@@ -230,63 +181,8 @@ export default function PaySlipClient({
     };
   }, [readBill, showBill, reloadKey]);
 
-  // The PromptPay QR for the amount to send. It is shown only while it carries
-  // the number and the amount on the page: drawing a new one takes a moment.
-  const phone = digitsOnly(owner?.promptPayPhone);
-  const qrShouldCarry = `${phone}:${total}`;
-  const qrDataUrl = qr?.carries === qrShouldCarry ? qr.url : null;
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      setQrError(null);
-      if (phone.length !== 10) {
-        setQr(null);
-        if (owner?.promptPayPhone) setQrError('เบอร์พร้อมเพย์ของเจ้าของบิลไม่ถูกต้อง โอนผ่านเลขบัญชีแทน');
-        return;
-      }
-      try {
-        const [ppMod, qrMod] = await Promise.all([import('promptpay-qr'), import('qrcode')]);
-        const payload = pickGeneratePayload(ppMod)(phone, total > 0 ? { amount: total } : undefined);
-        const url = await pickToDataURL(qrMod)(payload, { width: 360, margin: 1, color: { dark: '#16233b' } });
-        if (alive) setQr({ url, carries: qrShouldCarry });
-      } catch {
-        if (alive) {
-          setQr(null);
-          setQrError('สร้าง QR ไม่สำเร็จ โอนผ่านเลขบัญชีแทน');
-        }
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [owner?.promptPayPhone, phone, total, qrShouldCarry]);
-
   const step = payStep({ paid, isDraft, notOnBill, share: myShare });
   const canSubmit = useMemo(() => Boolean(file) && !checking && !paid && !isDraft, [file, checking, paid, isDraft]);
-
-  async function saveQr() {
-    if (!qrDataUrl) return;
-    const fileName = `promptpay-${billTitle || billId}.png`.replace(/[\\/:*?"<>|\s]+/g, '-');
-    const blob = await (await fetch(qrDataUrl)).blob();
-    const qrFile = new File([blob], fileName, { type: 'image/png' });
-    // On a phone: the share sheet, so the QR goes straight into the banking app's gallery.
-    if (navigator.share && navigator.canShare?.({ files: [qrFile] })) {
-      try {
-        await navigator.share({ files: [qrFile], title: 'QR พร้อมเพย์' });
-        return;
-      } catch {
-        // cancelled: fall back to a download
-      }
-    }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  }
 
   async function copy(text: string, what: string) {
     try {
@@ -295,11 +191,6 @@ export default function PaySlipClient({
     } catch {
       toast.error(`คัดลอก${what}ไม่ได้ กรุณาจดเอง`);
     }
-  }
-
-  function clearFile() {
-    setFile(null);
-    if (fileInputRef.current) fileInputRef.current.value = '';
   }
 
   async function submitSlip() {
@@ -339,7 +230,7 @@ export default function PaySlipClient({
         setJustPaid(closedByThisSlip);
         // Counted or paid: the slip is done with, and so is the tip, unless the page now shows it as sent.
         if (freshPaid || nowPaid || (!json.ok && json.counted)) {
-          clearFile();
+          setFile(null);
           if (!closedByThisSlip) setTipText('');
         }
       }
@@ -397,8 +288,6 @@ export default function PaySlipClient({
       </main>
     );
   }
-
-  const hasPromptPay = phone.length === 10;
 
   return (
     <main className="mx-auto max-w-5xl px-4 pt-6">
@@ -496,125 +385,25 @@ export default function PaySlipClient({
             </section>
           ) : step === 'transfer' ? (
             <>
-              <section className="panel p-5" aria-labelledby="step-1">
-                <StepTitle n={1}>
-                  <span id="step-1">โอน {formatAmount(total)} บาท</span>
-                </StepTitle>
+              <PayTo
+                payee={owner}
+                role="เจ้าของบิล"
+                total={total}
+                fileName={billTitle || billId}
+                onCopy={(text, what) => void copy(text, what)}
+              />
 
-                {hasPromptPay && qr ? (
-                  <div className="mt-4 grid items-center gap-5 sm:grid-cols-[auto_minmax(0,1fr)]">
-                    {qrDataUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={qrDataUrl}
-                        alt={`QR พร้อมเพย์ จ่าย ${formatAmount(total)} บาท ให้ ${owner?.name ?? 'เจ้าของบิล'}`}
-                        className="mx-auto h-56 w-56 rounded-lg border border-line bg-white p-2"
-                      />
-                    ) : (
-                      <div className="mx-auto h-56 w-56 rounded-lg border border-line bg-white" aria-hidden="true" />
-                    )}
-                    <div>
-                      <p className="text-ink-soft">สแกนด้วยแอปธนาคาร ยอดเงินใส่ไว้ให้แล้ว</p>
-                      <p className="mt-2 text-sm text-ink-soft">
-                        พร้อมเพย์ <span className="amount font-semibold text-ink">{formatPhone(owner?.promptPayPhone ?? '')}</span>
-                      </p>
-                      <button type="button" className="btn btn-ink mt-4 w-full sm:w-auto" disabled={!qrDataUrl} onClick={() => void saveQr()}>
-                        <ArrowDownTrayIcon className="h-5 w-5" aria-hidden="true" />
-                        บันทึก QR ไปจ่ายในแอป
-                      </button>
-                    </div>
-                  </div>
-                ) : hasPromptPay && !qrError ? (
-                  <div className="py-6">
-                    <Spinner label="กำลังสร้าง QR" />
-                  </div>
-                ) : null}
-
-                {qrError ? <p className="note note-warn mt-4">{qrError}</p> : null}
-
-                {owner?.bankAccountNumber ? (
-                  <div className={hasPromptPay && qr ? 'mt-5 border-t border-line-soft pt-4' : 'mt-4'}>
-                    <p className="text-sm text-ink-soft">{hasPromptPay ? 'หรือโอนเข้าบัญชี' : 'โอนเข้าบัญชี'}</p>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-2">
-                      <div className="min-w-0">
-                        <p className="font-semibold text-ink">{owner.bank || 'ธนาคาร'}</p>
-                        <p className="amount text-xl font-bold tracking-wide text-ink">{owner.bankAccountNumber}</p>
-                        <p className="text-sm text-ink-soft">ชื่อบัญชี {owner.name}</p>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-quiet btn-sm"
-                        onClick={() => void copy(owner.bankAccountNumber ?? '', 'เลขบัญชี')}
-                      >
-                        <ClipboardDocumentIcon className="h-5 w-5" aria-hidden="true" />
-                        คัดลอกเลขบัญชี
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-              </section>
-
-              <section className="panel p-5" aria-labelledby="step-2">
-                <StepTitle n={2}>
-                  <span id="step-2">แนบสลิป</span>
-                </StepTitle>
-                <p className="mt-1 text-ink-soft">ระบบจะตรวจว่าโอนถึงบัญชีที่ถูกต้องและยอดครบ แล้วบันทึกว่าจ่ายแล้ว</p>
-
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
-                  className="sr-only"
-                  id="slip-file"
-                  onChange={(e) => {
-                    setFile(e.target.files?.[0] ?? null);
-                    setResult(null);
-                  }}
-                />
-
-                {previewUrl ? (
-                  <div className="relative mt-4 overflow-hidden rounded-xl border border-line bg-table">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={previewUrl} alt="สลิปที่เลือก" className="mx-auto max-h-96 w-auto object-contain" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        clearFile();
-                        setResult(null);
-                      }}
-                      disabled={checking}
-                      className="absolute right-2 top-2 grid h-11 w-11 place-items-center rounded-full bg-ink/70 text-white"
-                      aria-label="เอารูปสลิปออก"
-                    >
-                      <XMarkIcon className="h-6 w-6" aria-hidden="true" />
-                    </button>
-                  </div>
-                ) : (
-                  <label
-                    htmlFor="slip-file"
-                    className="mt-4 flex min-h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-line bg-table/50 px-4 text-center text-ink-soft hover:border-ink-faint"
-                  >
-                    <CameraIcon className="h-8 w-8" aria-hidden="true" />
-                    <span className="font-semibold text-ink">เลือกรูปสลิป</span>
-                    <span className="text-sm">ภาพหน้าจอสลิปจากแอปธนาคาร หรือรูปถ่ายที่เห็น QR ชัด</span>
-                  </label>
-                )}
-
-                <p className="hint mt-3">
-                  สลิปจากกรุงเทพรอประมาณ 7 นาที และไทยพาณิชย์ประมาณ 2 นาทีหลังโอน ก่อนแนบ ระบบธนาคารจึงจะยืนยันได้
-                </p>
-
-                {refusal ? <div className="mt-3">{refusal}</div> : null}
-
-                <button
-                  type="button"
-                  className="btn btn-primary btn-block mt-4"
-                  disabled={!canSubmit}
-                  onClick={() => void submitSlip()}
-                >
-                  {checking ? 'กำลังตรวจสลิป…' : 'ตรวจสลิปและยืนยันการจ่าย'}
-                </button>
-              </section>
+              <SlipStep
+                file={file}
+                onFile={(next) => {
+                  setFile(next);
+                  setResult(null);
+                }}
+                checking={checking}
+                canSubmit={canSubmit}
+                refusal={refusal}
+                onSubmit={() => void submitSlip()}
+              />
             </>
           ) : null}
 

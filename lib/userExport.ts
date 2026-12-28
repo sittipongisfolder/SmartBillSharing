@@ -30,6 +30,7 @@ type BillRow = {
   publishedAt?: When;
   receiptImageUrl?: string;
   createdBy?: Id;
+  tripId?: Id;
   items?: Array<{ items?: string; qty?: number; unitPrice?: number; price?: number; splitMode?: string }>;
   participants?: ParticipantRow[];
 };
@@ -56,6 +57,17 @@ export type UserExportRows = {
   relations: Array<{ requesterId: Id; addresseeId: Id; status: string; createdAt?: When; respondedAt?: When }>;
   /** Bills the person created, drafts too. */
   created: BillRow[];
+  /** Trips the person is on. */
+  trips: Array<{
+    _id: Id;
+    name: string;
+    status: string;
+    makerId: Id;
+    createdAt?: When;
+    summedAt?: When;
+    closedAt?: When;
+    transfers?: Array<{ fromId: Id; toId: Id; amount: number; status: string; paidAt?: When; slip?: { reference?: string; imageUrl?: string; checkedAt?: When } | null }>;
+  }>;
   /** Bills of other people that the person is on. */
   joined: BillRow[];
   notices: Array<{ type: string; title: string; message: string; billId?: Id; isRead?: boolean; createdAt?: When }>;
@@ -71,7 +83,7 @@ export type UserExportRows = {
     meta?: Record<string, unknown> | null;
     createdAt?: When;
   }>;
-  /** Display names, by account id, of the friends and of the creators of joined bills. */
+  /** Display names, by account id, of the friends, of the creators of joined bills and of the other side of a Transfer. */
   names: Map<string, string>;
 };
 
@@ -215,6 +227,8 @@ export function buildUserExport(rows: UserExportRows, now: Date) {
       title: b.title ?? "",
       description: b.description ?? "",
       stage: b.stage ?? "active",
+      // Settled with that trip, under `trips`: its shares are not owed beside it.
+      tripId: b.tripId ? idOf(b.tripId) : null,
       status: b.billStatus ?? computeBillStatus(b.participants, b.createdBy),
       total: b.totalPrice ?? 0,
       splitType: b.splitType ?? null,
@@ -246,12 +260,36 @@ export function buildUserExport(rows: UserExportRows, now: Date) {
         createdBy: names.get(idOf(b.createdBy)) ?? null,
         createdAt: iso(b.createdAt),
         publishedAt: iso(b.publishedAt),
+        tripId: b.tripId ? idOf(b.tripId) : null,
         share: mine.amount ?? 0,
         status: paymentStatus(mine),
         paidAt: iso(mine.paidAt),
         slip: slipOf(mine),
       };
     }),
+    // The person's own Transfers only, and the picture of a slip only where they sent it.
+    trips: rows.trips.map((t) => ({
+      id: idOf(t._id),
+      name: t.name,
+      status: t.status === "summing" ? "open" : t.status,
+      madeByThem: idOf(t.makerId) === id,
+      createdAt: iso(t.createdAt),
+      summedAt: iso(t.summedAt),
+      closedAt: iso(t.closedAt),
+      transfers: (t.transfers ?? [])
+        .filter((x) => [idOf(x.fromId), idOf(x.toId)].includes(id))
+        .map((x) => {
+          const sent = idOf(x.fromId) === id;
+          return {
+            direction: sent ? "sent" : "received",
+            with: names.get(sent ? idOf(x.toId) : idOf(x.fromId)) ?? null,
+            amount: x.amount,
+            status: x.status,
+            paidAt: iso(x.paidAt),
+            ...(sent ? { slip: slipOf({ slipInfo: x.slip }) } : {}),
+          };
+        }),
+    })),
     notices: rows.notices.map((n) => ({
       type: n.type,
       title: n.title,

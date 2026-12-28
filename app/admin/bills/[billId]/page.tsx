@@ -8,6 +8,7 @@ import { BillStamp, ChargeLines, Leader, PaidSoFar, Receipt, ShareStamp } from '
 import { useFeedback } from '@/components/ui/Feedback';
 import ActivityList, { type ActivityRow } from '@/components/admin/ActivityList';
 import { receiptLines, type ShownChargeLine } from '@/lib/chargeView';
+import { TRIP_STATUS_TEXT, type TripRow } from '@/lib/client/trip';
 import { api, errorText } from '@/lib/client/api';
 import { isParticipantPaid } from '@/lib/billStatus';
 import { formatThaiDateTime } from '@/lib/dates';
@@ -39,6 +40,8 @@ type Bill = {
   chargeLines?: ShownChargeLine[];
   participants: Participant[];
   receiptImageUrl?: string;
+  /** The trip it is settled with; its state decides what can still change. */
+  trip?: { name: string; status: TripRow['status'] } | null;
   owner: { id: string; name: string | null; email: string | null } | null;
 };
 
@@ -118,6 +121,11 @@ export default function AdminBillPage({ params }: { params: Promise<{ billId: st
                 'ไม่พบบัญชี'
               )}
             </p>
+            {bill.trip ? (
+              <p className="text-sm text-ink-soft break-words">
+                ทริป {bill.trip.name} · {TRIP_STATUS_TEXT[bill.trip.status]}
+              </p>
+            ) : null}
             <div className="mt-3 space-y-1">
               {(bill.items ?? []).map((it, i) => (
                 <Leader key={i} label={it.items} amount={it.price} />
@@ -164,7 +172,7 @@ export default function AdminBillPage({ params }: { params: Promise<{ billId: st
                         สลิป{p.slipInfo.verified ? '' : ' (ไม่ผ่าน)'}
                       </a>
                     ) : null}
-                    {!isOwnerRow ? (
+                    {!isOwnerRow && !bill.trip ? (
                       <>
                         <ShareStamp paid={paid} />
                         <button

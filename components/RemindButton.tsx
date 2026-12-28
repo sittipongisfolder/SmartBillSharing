@@ -7,20 +7,21 @@ import { api, errorText } from '@/lib/client/api';
 import { notReadySummary, remindSummary, type RemindPerson, type RemindResult } from '@/lib/client/remind';
 
 /**
- * Asks everyone who still owes on this bill (#147). `owing` changes when a
+ * Asks everyone who still owes on a bill (#147), or the sender of a trip's
+ * Transfer: `path` is its remind route. `owing` changes when a
  * share or a payment does, and the list is read again.
  */
-export default function RemindButton({ billId, owing }: { billId: string; owing: string }) {
+export default function RemindButton({ path, owing }: { path: string; owing: string }) {
   const { toast, confirm } = useFeedback();
   const [people, setPeople] = useState<RemindPerson[]>([]);
   const [results, setResults] = useState<RemindResult[] | null>(null);
   const [step, setStep] = useState<'idle' | 'asking' | 'sending'>('idle');
 
   const read = useCallback(async () => {
-    const data = await api<{ people: RemindPerson[] }>(`/api/bills/${billId}/remind`);
+    const data = await api<{ people: RemindPerson[] }>(path);
     setPeople(data.people);
     return data.people;
-  }, [billId]);
+  }, [path]);
 
   useEffect(() => {
     // Without the list there is no button; the rest of the bill does not need it.
@@ -40,7 +41,7 @@ export default function RemindButton({ billId, owing }: { billId: string; owing:
       });
       if (!yes) return;
       setStep('sending');
-      const data = await api<{ results: RemindResult[] }>(`/api/bills/${billId}/remind`, { method: 'POST' });
+      const data = await api<{ results: RemindResult[] }>(path, { method: 'POST' });
       setResults(data.results);
       await read().catch(() => undefined);
     } catch (e) {

@@ -19,6 +19,10 @@ type NotificationType =
   | 'BILL_CLOSED'
   | 'DAILY_UNPAID_SUMMARY'
   | 'PAYMENT_REMINDER'
+  | 'TRIP_ADDED'
+  | 'TRIP_UPDATED'
+  | 'TRIP_SUMMED'
+  | 'TRIP_CLOSED'
   | 'FRIEND_REQUEST';
 
 type BillLean = {
@@ -30,6 +34,8 @@ type BillLean = {
   chargeLines?: ShownChargeLine[];
   createdAt: Date;
   createdBy?: mongoose.Types.ObjectId;
+  /** On a trip: told in the app only, and settled with the trip (lib/trip/notices.ts). */
+  tripId?: mongoose.Types.ObjectId;
   participants: Array<{
     userId?: mongoose.Types.ObjectId;
     guestId?: mongoose.Types.ObjectId;
@@ -103,6 +109,10 @@ const DEFAULT_TYPES: NotificationType[] = [
   'BILL_CLOSED',
   'DAILY_UNPAID_SUMMARY',
   'PAYMENT_REMINDER',
+  'TRIP_ADDED',
+  'TRIP_UPDATED',
+  'TRIP_SUMMED',
+  'TRIP_CLOSED',
   'FRIEND_REQUEST',
 ];
 
@@ -204,7 +214,7 @@ async function createOnce(args: {
 }
 
 async function loadBillLean(billId: mongoose.Types.ObjectId): Promise<BillLean | null> {
-  const b = await Bill.findById(billId).select('title billStatus receiptImageUrl totalPrice chargeLines participants createdAt createdBy').lean();
+  const b = await Bill.findById(billId).select('title billStatus receiptImageUrl totalPrice chargeLines participants createdAt createdBy tripId').lean();
   return b as unknown as BillLean | null;
 }
 
@@ -294,17 +304,19 @@ export async function sendPaymentReminder(args: {
   ownerName: string;
   userId: string;
   due: number;
+  /** A Transfer of a trip, not a bill: where it is paid. */
+  payPath?: string;
 }): Promise<'line' | 'app' | 'lineFailed'> {
   const short = (text: string) => cutText(text, MAX_TYPED_TEXT);
-  const text = `${short(args.ownerName)} ขอเตือนให้จ่ายบิล "${short(args.title)}" ยอดที่ค้าง ${formatTHB(args.due)}`;
-  const payPath = `/bills/${args.billId.toString()}/pay`;
+  const text = `${short(args.ownerName)} ขอเตือนให้จ่าย${args.payPath ? 'ทริป' : 'บิล'} "${short(args.title)}" ยอดที่ค้าง ${formatTHB(args.due)}`;
+  const payPath = args.payPath ?? `/bills/${args.billId.toString()}/pay`;
 
   await createOnce({
     userId: toId(args.userId),
     type: 'PAYMENT_REMINDER',
-    title: 'มีบิลรอคุณจ่าย',
+    title: args.payPath ? 'มีทริปรอคุณโอน' : 'มีบิลรอคุณจ่าย',
     message: text,
-    billId: args.billId,
+    ...(args.payPath ? {} : { billId: args.billId }),
     href: payPath,
     dedupe: false,
   });
@@ -315,6 +327,26 @@ export async function sendPaymentReminder(args: {
   );
   if (pushed.ok) return 'line';
   return pushed.reason === 'push_failed' ? 'lineFailed' : 'app';
+}
+
+/** One person's notice about a trip, in the app, and by LINE when `line` says so. */
+export async function sendTripNotice(args: {
+  tripId: string;
+  userId: string;
+  type: 'TRIP_ADDED' | 'TRIP_UPDATED' | 'TRIP_SUMMED' | 'TRIP_CLOSED';
+  title: string;
+  message: string;
+  line?: boolean;
+  /** Not again when the person already has this type for this trip. */
+  once?: boolean;
+}): Promise<void> {
+  await connectMongoDB();
+  const userId = toId(args.userId);
+  if (!(await isEnabled(userId, args.type))) return;
+  const href = `/trips/${args.tripId}`;
+  if (args.once && (await Notification.exists({ userId, type: args.type, href }))) return;
+  await createOnce({ userId, type: args.type, title: args.title, message: args.message, href, dedupe: false });
+  if (args.line) await pushToUserLine(args.userId, `🧳 ${args.message}\n\nเปิดทริป: ${APP_URL}${href}`);
 }
 
 /** ✅ 0) หัวบิลสร้างบิลสำเร็จ */
@@ -388,7 +420,7 @@ export async function notifyBillAddedYou(params: { billId: ObjectIdLike; actorUs
       dedupe: true, // ✅ กันซ้ำแบบง่าย: type+user+bill ซ้ำไม่สร้างซ้ำ 
     });
 
-    if (created) {
+    if (created && !bill.tripId) {
       const { detail } = buildLineBillDetail(bill, uid);
       const lineText = `🧾 คุณถูกเพิ่มเข้าบิลใหม่\nโดย: ${typedText(bill, actorName)}\n\n${detail}\n\nเปิดบิลนี้: ${historyBillUrl(billId)}\nถ้ายังไม่ได้ล็อกอิน: ${loginToHistoryBillUrl(billId)}`;
       const receiptImageUrl = (bill.receiptImageUrl ?? '').trim();
@@ -456,7 +488,7 @@ export async function notifyBillUpdated(params: { billId: ObjectIdLike; actorUse
       dedupe: false,
     });
 
-    if (created) {
+    if (created && !bill.tripId) {
       const lineHeading = isOwner ? `✏️ บิลของคุณถูกแก้ไขโดย ${actorName}` : '✏️ บิลถูกแก้ไข';
 
       const detail = isOwner ? buildLineOwnerDetail(bill).detail : buildLineBillDetail(bill, uid).detail;
@@ -618,7 +650,7 @@ export async function notifyBillClosed(params: { billId: ObjectIdLike }) {
 
   const bill = await loadBillLean(billId);
   if (!bill) return;
-  if (bill.billStatus !== 'paid') return;
+  if (bill.billStatus !== 'paid' || bill.tripId) return;
 
   for (const p of bill.participants) {
     if (!p.userId) continue;

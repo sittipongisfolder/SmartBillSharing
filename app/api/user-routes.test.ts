@@ -25,6 +25,7 @@ vi.mock("@/lib/notify", () => {
     notifyGuestPaidToOwner: send,
     notifyBillClosed: send,
     notifyFriendRequest: send,
+    sendTripNotice: send,
     sendPaymentReminder: vi.fn(async () => "app"),
   };
 });
@@ -82,6 +83,13 @@ const CLASSES: Record<string, Class> = {
   "notifications/settings": "user",
   "ocr": "user",
   "ocr/upload-receipt": "user",
+  "trips": "user",
+  "trips/[tripId]": "user",
+  "trips/[tripId]/bills": "user",
+  "trips/[tripId]/summary": "user",
+  "trips/[tripId]/transfers/[transferId]": "user",
+  "trips/[tripId]/transfers/[transferId]/remind": "user",
+  "trips/[tripId]/transfers/[transferId]/slip": "user",
   "users": "user",
 
   "admin/activity": "admin",
@@ -137,6 +145,12 @@ const asked = id(); // I asked, to be cancelled
 const activeBill = id();
 const draftBill = id();
 const guestDraft = id();
+const emptyTrip = id();
+const billTrip = id(); // holds tripBill
+const tripBill = id();
+const summedTrip = id();
+const toMe = id(); // a Transfer the friend owes me
+const fromMe = id(); // a Transfer I owe the asker
 const myRow = id();
 const friendRow = id();
 const guestRow = id();
@@ -210,6 +224,14 @@ async function seed() {
     bill(draftBill, "draft", participants),
     bill(guestDraft, "draft", [participants[0], { _id: guestRow, kind: "guest_placeholder", name: "Guest", amount: 60, paymentStatus: "unpaid" }]),
   ]);
+  await db().collection("bills").insertOne({ ...bill(tripBill, "active", participants), tripId: billTrip });
+  const transfer = (_id: mongoose.Types.ObjectId, fromId: mongoose.Types.ObjectId, toId: mongoose.Types.ObjectId) => ({ _id, fromId, toId, amount: 60, status: "unpaid" });
+  const trip = (_id: mongoose.Types.ObjectId, extra: object = {}) => ({ _id, name: "Trip", makerId: me, people: [me, friend], status: "open", transfers: [], createdAt: new Date(), ...extra });
+  await db().collection("trips").insertMany([
+    trip(emptyTrip),
+    trip(billTrip),
+    trip(summedTrip, { people: [me, friend, asker], status: "summed", summingAt: new Date(), summedAt: new Date(), transfers: [transfer(toMe, friend, me), transfer(fromMe, me, asker)] }),
+  ]);
   await db().collection("notifications").insertOne({ userId: me, type: "BILL_UPDATED", isRead: false, createdAt: new Date() });
 }
 beforeEach(seed);
@@ -225,7 +247,7 @@ async function wholeDatabase() {
 // call gets through the guard (so a 403 from some later check cannot hide a
 // missing guard), and whether it does write with a User session.
 // ---------------------------------------------------------------------------
-type Scenario = { bill?: mongoose.Types.ObjectId; writes: boolean; build: () => { url?: string; body?: unknown; form?: FormData } };
+type Scenario = { bill?: mongoose.Types.ObjectId; trip?: mongoose.Types.ObjectId; transfer?: mongoose.Types.ObjectId; writes: boolean; build: () => { url?: string; body?: unknown; form?: FormData } };
 const participantsWithShares = [
   { kind: "user", userId: String(me), name: "Owner", amount: 72 },
   { kind: "user", userId: String(friend), name: "Friend", amount: 48 },
@@ -309,6 +331,36 @@ const SCENARIOS: Record<string, Partial<Record<Method, Scenario>>> = {
   // These two spend paid quota outside; a User call is stopped by the stubbed network.
   ocr: { POST: { writes: false, build: () => ({ form: imageForm() }) } },
   "ocr/upload-receipt": { POST: { writes: false, build: () => ({ form: imageForm({ billId: String(activeBill) }) }) } },
+  trips: {
+    GET: { writes: false, build: () => ({}) },
+    POST: { writes: true, build: () => ({ body: { name: "New", people: [String(friend)] } }) },
+  },
+  "trips/[tripId]": {
+    GET: { trip: billTrip, writes: false, build: () => ({}) },
+    PATCH: { trip: emptyTrip, writes: true, build: () => ({ body: { name: "Changed" } }) },
+    DELETE: { trip: emptyTrip, writes: true, build: () => ({}) },
+  },
+  "trips/[tripId]/bills": {
+    GET: { trip: billTrip, writes: false, build: () => ({}) },
+    POST: { trip: emptyTrip, writes: true, build: () => ({ body: { billId: String(activeBill) } }) },
+    DELETE: { trip: billTrip, writes: true, build: () => ({ body: { billId: String(tripBill) } }) },
+  },
+  "trips/[tripId]/summary": {
+    POST: { trip: billTrip, writes: true, build: () => ({ body: { transfers: [{ from: String(friend), to: String(me), amount: 60 }] } }) },
+    DELETE: { trip: summedTrip, writes: true, build: () => ({}) },
+  },
+  "trips/[tripId]/transfers/[transferId]": {
+    GET: { trip: summedTrip, transfer: fromMe, writes: false, build: () => ({}) },
+    PATCH: { trip: summedTrip, transfer: toMe, writes: true, build: () => ({ body: { received: true } }) },
+  },
+  "trips/[tripId]/transfers/[transferId]/remind": {
+    GET: { trip: summedTrip, transfer: toMe, writes: false, build: () => ({}) },
+    POST: { trip: summedTrip, transfer: toMe, writes: true, build: () => ({}) },
+  },
+  // Reaches the slip service at most, which is off here.
+  "trips/[tripId]/transfers/[transferId]/slip": {
+    POST: { trip: summedTrip, transfer: fromMe, writes: false, build: () => ({ form: imageForm() }) },
+  },
   users: { GET: { writes: false, build: () => ({ url: "http://localhost/api/users?q=Fri" }) } },
 };
 
@@ -338,7 +390,9 @@ async function userCalls() {
 
 async function call(c: { handler: Handler; scenario: Scenario; method: Method }, session: unknown) {
   getServerSession.mockResolvedValueOnce(session);
-  const res = await c.handler(requestFor(c.method, c.scenario), { params: Promise.resolve({ billId: String(c.scenario.bill ?? activeBill) }) });
+  const res = await c.handler(requestFor(c.method, c.scenario), {
+    params: Promise.resolve({ billId: String(c.scenario.bill ?? activeBill), tripId: String(c.scenario.trip), transferId: String(c.scenario.transfer) }),
+  });
   const text = await res.text();
   let body: { error?: string; message?: string } = {};
   try {

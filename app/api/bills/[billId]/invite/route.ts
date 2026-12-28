@@ -5,6 +5,7 @@ import { connectMongoDB } from "@/lib/mongodb";
 import Bill from "@/models/bill";
 import Invite from "@/models/invite";
 import { createInvitePublicToken, generateToken, hashToken } from "@/lib/tokens";
+import { NOT_ON_TRIP_TEXT } from "@/lib/trip/store";
 import { isRecord } from "@/lib/typeGuards";
 import GuestAccessLink from "@/models/guestAccessLink";
 import { INVITE_LIFETIME_MS, inviteExpiresAt, isInviteExpired } from "@/lib/inviteExpiry";
@@ -88,6 +89,7 @@ export async function POST(req: Request, { params }: RouteContext) {
   if (!bill) {
     return NextResponse.json({ error: "Bill not found" }, { status: 404 });
   }
+  if (bill.tripId) return NextResponse.json({ error: NOT_ON_TRIP_TEXT }, { status: 409 });
 
   if (String(bill.createdBy) !== String(userId)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });

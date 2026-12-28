@@ -25,6 +25,7 @@ import {
 import { addSatang, editedEqualShares, fromSatang, moneyInSatang, parseMoney, toSatang } from "@/lib/money";
 import { isObjectIdString } from "@/lib/validation";
 import { recordAudit } from "@/lib/audit";
+import { isTripLocked, keepOnTrip, NOT_ON_TRIP_TEXT, peopleOfOpenTrip, tripFor, TRIP_LOCKED_TEXT } from "@/lib/trip/store";
 import { DELETED_USER_NAME } from "@/lib/deletedUser";
 
 type SlipInfo = {
@@ -152,7 +153,9 @@ export async function GET(_req: NextRequest, ctx: RouteContext) {
     const rawParticipants = (bill as unknown as { participants?: ParticipantDoc[] }).participants ?? [];
     const isParticipant = rawParticipants.some((p) => idOf(p.userId) === String(sessionUserId));
 
-    if (!isOwner && !isParticipant) {
+    // Everyone on a trip sees every bill of it, but whom to pay is for the people of the bill.
+    const onBill = isOwner || isParticipant;
+    if (!onBill && !(bill.tripId && (await tripFor(String(bill.tripId), sessionUserId)))) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -164,10 +167,14 @@ export async function GET(_req: NextRequest, ctx: RouteContext) {
         ? {
             _id: ownerId,
             name: (rawCreatedBy as { name?: string }).name ?? "",
-            email: (rawCreatedBy as { email?: string }).email ?? "",
-            bank: (rawCreatedBy as { bank?: string }).bank ?? "",
-            bankAccountNumber: (rawCreatedBy as { bankAccountNumber?: string }).bankAccountNumber ?? "",
-            promptPayPhone: (rawCreatedBy as { promptPayPhone?: string }).promptPayPhone ?? "",
+            ...(onBill
+              ? {
+                  email: (rawCreatedBy as { email?: string }).email ?? "",
+                  bank: (rawCreatedBy as { bank?: string }).bank ?? "",
+                  bankAccountNumber: (rawCreatedBy as { bankAccountNumber?: string }).bankAccountNumber ?? "",
+                  promptPayPhone: (rawCreatedBy as { promptPayPhone?: string }).promptPayPhone ?? "",
+                }
+              : {}),
           }
         : rawCreatedBy,
 
@@ -278,6 +285,8 @@ async function editBill(billId: string, body: UpdateBillBody, sessionUser: Sessi
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
+  if (await isTripLocked(billDoc)) return NextResponse.json({ error: TRIP_LOCKED_TEXT }, { status: 409 });
+
   const stored = editSignature(billDoc);
   first.signature ??= stored;
   const editedMeanwhile = stored !== first.signature;
@@ -358,7 +367,7 @@ async function editBill(billId: string, body: UpdateBillBody, sessionUser: Sessi
 
     billDoc.title = nextTitle;
     billDoc.description = nextDescription;
-    await billDoc.save();
+    if (!(await saveIfUnchanged(billDoc))) return null;
     await recordAudit({
       actor: { kind: "user", id: String(sessionUserId), email: sessionUser.email ?? null },
       action: "BILL_UPDATED",
@@ -433,9 +442,11 @@ async function editBill(billId: string, body: UpdateBillBody, sessionUser: Sessi
 
   const addedIds = rows.map((p) => p.userId).filter((id) => !oldByUserId.has(id));
   if (addedIds.length > 0) {
-    const known = await addableUserIds(ownerId, addedIds);
+    const trip = billDoc.tripId ? await peopleOfOpenTrip(String(billDoc.tripId), ownerId) : null;
+    if (trip && !trip.ok) return NextResponse.json({ error: trip.error }, { status: trip.status });
+    const known = trip ? trip.people : await addableUserIds(ownerId, addedIds);
     if (addedIds.some((id) => !known.has(id))) {
-      return NextResponse.json({ error: NOT_ADDABLE_TEXT }, { status: 400 });
+      return NextResponse.json({ error: trip ? NOT_ON_TRIP_TEXT : NOT_ADDABLE_TEXT }, { status: 400 });
     }
   }
 
@@ -529,6 +540,7 @@ async function editBill(billId: string, body: UpdateBillBody, sessionUser: Sessi
   billDoc.billStatus = computeBillStatus(nextParticipants, ownerId);
 
   if (!(await saveIfUnchanged(billDoc))) return null;
+  if (billDoc.tripId && addedIds.length > 0) await keepOnTrip(billDoc.tripId, addedIds);
 
   // What the people other than the owner have paid and still owe, together.
   const others = nextParticipants.filter((p) => !isOwnerRow(p, ownerId)).map((p) => paidAndDue(p, false));
@@ -613,7 +625,9 @@ export async function DELETE(_req: NextRequest, ctx: RouteContext) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    await Bill.deleteOne({ _id: billId });
+    const locked = NextResponse.json({ error: TRIP_LOCKED_TEXT }, { status: 409 });
+    if (await isTripLocked(billDoc)) return locked;
+    if ((await Bill.deleteOne({ _id: billId, tripLock: null })).deletedCount === 0) return locked;
     await recordAudit({
       actor: { kind: "user", id: String(sessionUserId), email: sessionUser.email ?? null },
       action: "BILL_DELETED",

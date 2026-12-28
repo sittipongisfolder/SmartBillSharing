@@ -26,6 +26,8 @@ export type ApiBill = {
   billStatus?: string;
   stage?: string;
   createdAt?: string;
+  /** On a trip: what is owed on it is part of the trip's Transfers. */
+  tripId?: string | null;
   createdBy?: string | { _id?: string; name?: string; email?: string } | null;
   participants?: ApiParticipant[];
 };
@@ -69,9 +71,9 @@ export function viewBill(bill: ApiBill, viewerId: string): BillForViewer {
   const owner = refId(bill.createdBy);
   const rows = bill.participants ?? [];
   const mine = rows.find((p) => refId(p.userId) === viewerId);
-  const unpaid = rows.filter((p) => refId(p.userId) !== owner && !isPaid(p));
+  const unpaid = bill.tripId ? [] : rows.filter((p) => refId(p.userId) !== owner && !isPaid(p));
   const owedToOwner = fromSatang(addSatang(...unpaid.map((p) => toSatang(shareMoney(p).due))));
   const isOwner = owner === viewerId;
-  const myDue = mine && !isOwner ? shareMoney(mine).due : 0;
+  const myDue = mine && !isOwner && !bill.tripId ? shareMoney(mine).due : 0;
   return { bill, isOwner, mine, myDue, unpaid, owedToOwner };
 }

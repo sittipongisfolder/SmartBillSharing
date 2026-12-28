@@ -31,6 +31,13 @@ export const AUDIT_ACTIONS = [
   "SLIP_VERIFIED",
   "SLIP_REJECTED",
   "GUEST_JOINED",
+  // trips
+  "TRIP_CREATED",
+  "TRIP_DELETED",
+  "TRIP_SUMMED",
+  "TRIP_REOPENED",
+  "TRIP_TRANSFER_PAID",
+  "TRIP_TRANSFER_UNPAID",
   // administration
   "ADMIN_BILL_UPDATED",
   "ADMIN_BILL_DELETED",
@@ -50,7 +57,7 @@ export const AUDIT_ACTIONS = [
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
-export type AuditTargetType = "bill" | "user" | "system";
+export type AuditTargetType = "bill" | "trip" | "user" | "system";
 
 export interface IAuditLog extends Document {
   /** A user id, "guest:<id>" or "system". */

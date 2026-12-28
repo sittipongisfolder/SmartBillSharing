@@ -17,6 +17,10 @@ const ALL_TYPES = [
   'BILL_CLOSED',
   'DAILY_UNPAID_SUMMARY',
   'PAYMENT_REMINDER',
+  'TRIP_ADDED',
+  'TRIP_UPDATED',
+  'TRIP_SUMMED',
+  'TRIP_CLOSED',
   'FRIEND_REQUEST',
 ] as const satisfies readonly NotificationType[];
 

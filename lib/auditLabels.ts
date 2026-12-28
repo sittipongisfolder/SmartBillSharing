@@ -24,6 +24,12 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   SLIP_VERIFIED: "สลิปผ่านการตรวจ",
   SLIP_REJECTED: "สลิปไม่ผ่านการตรวจ",
   GUEST_JOINED: "Guest เข้าร่วมบิล",
+  TRIP_CREATED: "สร้างทริป",
+  TRIP_DELETED: "ลบทริป",
+  TRIP_SUMMED: "สรุปทริป",
+  TRIP_REOPENED: "เปิดทริปกลับมาแก้",
+  TRIP_TRANSFER_PAID: "ยืนยันการโอนของทริป",
+  TRIP_TRANSFER_UNPAID: "เปลี่ยนการโอนของทริปเป็นยังไม่โอน",
   ADMIN_BILL_UPDATED: "ผู้ดูแลแก้บิล",
   ADMIN_BILL_DELETED: "ผู้ดูแลลบบิล",
   ADMIN_ROLE_CHANGED: "ผู้ดูแลเปลี่ยนสิทธิ์",
@@ -61,12 +67,12 @@ export const AUDIT_GROUPS: Array<{ key: string; label: string; actions: AuditAct
   {
     key: "bill",
     label: "บิล",
-    actions: ["BILL_CREATED", "BILL_PUBLISHED", "BILL_UPDATED", "BILL_DELETED", "GUEST_JOINED"],
+    actions: ["BILL_CREATED", "BILL_PUBLISHED", "BILL_UPDATED", "BILL_DELETED", "GUEST_JOINED", "TRIP_CREATED", "TRIP_DELETED", "TRIP_SUMMED", "TRIP_REOPENED"],
   },
   {
     key: "money",
     label: "การจ่ายเงิน",
-    actions: ["PAYMENT_MARKED_PAID", "PAYMENT_MARKED_UNPAID", "PAYMENT_REMINDED", "SLIP_VERIFIED", "SLIP_REJECTED"],
+    actions: ["PAYMENT_MARKED_PAID", "PAYMENT_MARKED_UNPAID", "PAYMENT_REMINDED", "SLIP_VERIFIED", "SLIP_REJECTED", "TRIP_TRANSFER_PAID", "TRIP_TRANSFER_UNPAID"],
   },
   {
     key: "admin",

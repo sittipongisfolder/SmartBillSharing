@@ -1,6 +1,7 @@
 // The slip check's writes: the record of which transfer paid whom
 // (SlipReference), and the change of one person's row on the bill.
 
+import { idOf } from "@/lib/billAccess";
 import { computeBillStatus, isOwnerRow, paidAmountOf, type BillStatus } from "@/lib/billStatus";
 import { isDuplicateKeyError } from "@/lib/validation";
 import Bill from "@/models/bill";
@@ -42,15 +43,17 @@ export async function claimSlipReference(
   reference: string,
   billId: string,
   participantKey: string,
+  /** What the id is of: a slip pays a Share of a bill or a Transfer of a trip. */
+  target: "billId" | "tripId" = "billId",
 ): Promise<"new" | "already-mine" | false> {
   try {
-    await SlipReference.create({ reference, billId, participantKey });
+    await SlipReference.create({ reference, [target]: billId, participantKey });
     return "new";
   } catch (error) {
     if (!isDuplicateKeyError(error)) throw error;
     const existing = await SlipReference.findOne({ reference }).lean();
     const mine =
-      !!existing && String(existing.billId) === String(billId) && existing.participantKey === participantKey;
+      !!existing && String(existing[target]) === String(billId) && existing.participantKey === participantKey;
     // "already-mine": the same slip sent twice for the same share (a double tap).
     // That request did not create the row, so it must never remove it.
     return mine ? "already-mine" : false;
@@ -91,10 +94,10 @@ async function keepOldReference(row: ParticipantDoc, billId: string, participant
 }
 
 /** The transfer paid nothing after all: it may be sent again. */
-export async function releaseSlipReference(reference: string, billId: string, participantKey: string): Promise<void> {
+export async function releaseSlipReference(reference: string, billId: string, participantKey: string, target: "billId" | "tripId" = "billId"): Promise<void> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      await SlipReference.deleteOne({ reference, billId, participantKey });
+      await SlipReference.deleteOne({ reference, [target]: billId, participantKey });
       return;
     } catch {
       // Tried once more. No error object in the log: it can carry the query.
@@ -103,12 +106,52 @@ export async function releaseSlipReference(reference: string, billId: string, pa
   console.error("Slip reference not released:", { reference, billId });
 }
 
-type StoredBill = { createdBy?: unknown; participants?: ParticipantDoc[]; billStatus?: BillStatus; __v?: number | null };
+// Slips verified before the SlipReference collection existed live only on the
+// bills themselves; this scan still finds those. New slips are guarded by the
+// unique index in claimSlipReference below.
+type DupHit = { billId: string; userId?: string; guestId?: string };
+
+export async function findDuplicateSlipReference(
+  reference: string,
+): Promise<DupHit | null> {
+  const doc = await Bill.findOne(
+    {
+      participants: {
+        $elemMatch: { "slipInfo.reference": reference, "slipInfo.verified": true },
+      },
+    },
+    { _id: 1, participants: 1 },
+  ).lean();
+
+  if (!doc) return null;
+
+  const d = doc as unknown as {
+    _id: unknown;
+    participants?: Array<{
+      userId?: unknown;
+      guestId?: unknown;
+      slipInfo?: { reference?: string; verified?: boolean };
+    }>;
+  };
+
+  const hit = (d.participants ?? []).find(
+    (p) =>
+      (p.slipInfo?.reference ?? "") === reference && p.slipInfo?.verified === true,
+  );
+
+  return {
+    billId: idOf(d._id),
+    userId: hit?.userId ? idOf(hit.userId) : undefined,
+    guestId: hit?.guestId ? idOf(hit.guestId) : undefined,
+  };
+}
+
+type StoredBill = { tripId?: unknown; createdBy?: unknown; participants?: ParticipantDoc[]; billStatus?: BillStatus; __v?: number | null };
 
 export type RowWrite =
   | { done: true; row: ParticipantDoc; billStatus: BillStatus; previousBillStatus?: BillStatus }
-  /** Nothing was written. `row` is what is stored now; missing when the bill or the person is gone. */
-  | { done: false; gone?: "bill" | "row"; row?: ParticipantDoc };
+  /** Nothing was written. `row` is what is stored now; missing when the bill or the person is gone, or the bill went on a trip. */
+  | { done: false; gone?: "bill" | "row" | "trip"; row?: ParticipantDoc };
 
 /** How often a write starts over because the bill moved on under it. */
 const WRITE_ATTEMPTS = 6;
@@ -132,6 +175,9 @@ export async function writeRow(args: {
   for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
     const bill = (await Bill.findById(args.billId).lean()) as unknown as StoredBill | null;
     if (!bill) return { done: false, gone: "bill" };
+
+    // It went on a trip while the slip was checked: it is not paid by itself any more.
+    if (bill.tripId) return { done: false, gone: "trip" };
 
     const rows = bill.participants ?? [];
     const idx = rows.findIndex(args.isTheirs);

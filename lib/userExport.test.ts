@@ -21,6 +21,7 @@ function rows(over: Partial<UserExportRows> = {}): UserExportRows {
     created: [],
     joined: [],
     notices: [],
+    trips: [],
     auditRows: [],
     names: new Map([
       [String(BOB), "Bob"],
@@ -172,6 +173,7 @@ describe("buildUserExport: bills the person created", () => {
         title: "Dinner",
         description: "Friday",
         stage: "active",
+        tripId: null,
         status: "pending",
         total: 300,
         splitType: "personal",
@@ -240,6 +242,21 @@ describe("buildUserExport: bills the person created", () => {
   });
 });
 
+describe("buildUserExport: trips", () => {
+  it("holds the person's own Transfers, and the slip only where they sent it", () => {
+    const slip = { reference: "R1", imageUrl: "https://x/1.jpg", checkedAt: at(3) };
+    const transfer = (fromId: unknown, toId: unknown) => ({ fromId, toId, amount: 100, status: "paid", paidAt: at(3), slip });
+    const [trip] = build({
+      trips: [{ _id: oid(), name: "Khao Yai", status: "summed", makerId: BOB, createdAt: at(1), summedAt: at(2), transfers: [transfer(ME, BOB), transfer(EVE, ME), transfer(EVE, BOB)] }],
+    }).trips;
+    expect(trip).toMatchObject({ name: "Khao Yai", status: "summed", madeByThem: false });
+    expect(trip.transfers).toEqual([
+      { direction: "sent", with: "Bob", amount: 100, status: "paid", paidAt: iso(3), slip: { reference: "R1", checkedAt: iso(3), imageUrl: "https://x/1.jpg" } },
+      { direction: "received", with: "Eve", amount: 100, status: "paid", paidAt: iso(3) },
+    ]);
+  });
+});
+
 describe("buildUserExport: bills someone else created", () => {
   const BILL = oid();
   const joined = (mine: object) => stored([
@@ -278,6 +295,7 @@ describe("buildUserExport: bills someone else created", () => {
         createdBy: "Bob",
         createdAt: iso(1),
         publishedAt: iso(2),
+        tripId: null,
         share: 233.34,
         status: "paid",
         paidAt: iso(3),

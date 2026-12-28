@@ -35,6 +35,7 @@ export function PeopleSheet({
   usedUserIds,
   meId,
   onAdd,
+  onTrip = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -43,8 +44,11 @@ export function PeopleSheet({
   usedUserIds: Set<string>;
   meId: string;
   onAdd: (c: Contact) => void;
+  /** The bill is on a trip: `contacts` are its people, and nobody else can be added. */
+  onTrip?: boolean;
 }) {
-  const [tab, setTab] = useState<Tab>("friends");
+  const [chosenTab, setTab] = useState<Tab>("friends");
+  const tab = onTrip ? "friends" : chosenTab;
   const [query, setQuery] = useState("");
   const [sendingTo, setSendingTo] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -87,6 +91,7 @@ export function PeopleSheet({
         </button>
       }
     >
+      {onTrip ? null : (
       <div className="grid grid-cols-2 gap-1 rounded-lg bg-table p-1" role="tablist" aria-label="วิธีเลือกผู้ร่วมบิล">
         {tabs.map(([key, label]) => (
           <button
@@ -101,6 +106,7 @@ export function PeopleSheet({
           </button>
         ))}
       </div>
+      )}
 
       {tab === "friends" ? (
         <div className="mt-3">
@@ -110,7 +116,7 @@ export function PeopleSheet({
             </div>
           ) : available.length === 0 ? (
             <p className="py-4 text-center text-ink-soft">
-              {friends.length === 0 ? "ยังไม่มีเพื่อน ค้นหาด้วยชื่อหรืออีเมลได้ที่แท็บ “ค้นหาคนอื่น”" : "เพิ่มเพื่อนทุกคนแล้ว"}
+              {friends.length === 0 ? "ยังไม่มีเพื่อน ค้นหาด้วยชื่อหรืออีเมลได้ที่แท็บ “ค้นหาคนอื่น”" : (onTrip ? "คนในทริปอยู่ในบิลครบแล้ว" : "เพิ่มเพื่อนทุกคนแล้ว")}
             </p>
           ) : (
             <ul className="space-y-1">
