@@ -25,7 +25,7 @@ async function loadRows(userId: string): Promise<UserExportRows | null> {
   const newest = { createdAt: -1 } as const;
   const [user, settings, relations, created, joined, notices, auditRows] = await Promise.all([
     User.findById(me)
-      .select("name email role createdAt updatedAt disabledAt passwordChangedAt bank bankAccountNumber promptPayPhone line lineNotifyEnabled")
+      .select("name email role createdAt updatedAt disabledAt passwordChangedAt bank bankAccountNumber bankAccountName promptPayPhone line lineNotifyEnabled")
       .lean<UserExportRows["user"] | null>(),
     NotificationSettings.findOne({ userId: me })
       .select("dailySummaryEnabled dailySummaryHour enabledTypes")

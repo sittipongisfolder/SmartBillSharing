@@ -28,6 +28,8 @@ interface IUser extends Document {
 
   bank: string;
   bankAccountNumber: string;
+  /** The name the bank has for the account, when the person gave it: a slip naming somebody else is refused. */
+  bankAccountName?: string;
 
   // ✅ PromptPay ไม่บังคับ
   promptPayPhone?: string;
@@ -78,6 +80,8 @@ const userSchema: Schema<IUser> = new Schema(
       trim: true,
       match: [/^\d{10,12}$/, "bankAccountNumber must be 10-12 digits"],
     },
+
+    bankAccountName: { type: String, trim: true, maxlength: 100 },
 
     promptPayPhone: {
       type: String,

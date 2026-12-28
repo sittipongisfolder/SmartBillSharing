@@ -58,6 +58,7 @@ export const ERASE_MAP: Record<string, Record<string, string>> = {
     password: "replace: random text no password matches",
     bank: "replace: empty",
     bankAccountNumber: "replace: empty",
+    bankAccountName: "remove",
     lineNotifyEnabled: "replace: false",
     role: "replace: user",
     resetPasswordToken: "replace: null",

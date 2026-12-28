@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { maskedMatch } from "@/lib/slipMatch";
+import { maskedMatch, namesSomebodyElse } from "@/lib/slipMatch";
 
 describe("maskedMatch, same length", () => {
   it("accepts a phone whose shown digits match", () => {
@@ -60,4 +60,52 @@ describe("maskedMatch, missing values", () => {
     expect(maskedMatch("", "0861237894")).toBe(false);
     expect(maskedMatch("086xxx7894", "")).toBe(false);
   });
+});
+
+describe("namesSomebodyElse (#4)", () => {
+  it.each<[string, string, Array<string | undefined>]>([
+    ["the documented Thai form", "ธนาคาร กสิกร", ["นาย ธนาคาร ก", "Mr. Thanakarn K"]],
+    ["no title on the slip", "น.ส. กสิกร รักไทย", ["กสิกร ร", "KASIKORN R"]],
+    ["the owner typed English", "Kasikorn Rakthai", ["กสิกร ร", "KASIKORN R"]],
+    ["a title without a space", "นายสมชาย ใจดี", ["นาย สมชาย ใ"]],
+    ["another title", "นางสาวสมหญิง ใจดี", ["นาง สมหญิง ใ"]],
+    ["น.ส. without a space", "สมหญิง ใจดี", ["น.ส.สมหญิง ใ"]],
+    ["a name that begins like a title", "นายิกา ดีงาม", ["น.ส. นายิกา ด"]],
+    ["another one", "นางนวล ดีงาม", ["นางนวล ด"]],
+    ["an English name that begins like a title", "Mrigank Rao", ["MR. MRIGANK R"]],
+    ["a name cut short", "สมชาย ใจดี", ["นาย สมช"]],
+    ["a masked first name", "Somchai Jaidee", ["MR. SOMXXXX J"]],
+    ["a masked first name with stars", "สมชาย ใจดี", ["นาย สม*** ใ***"]],
+    ["one mistyped letter", "Somchai Jaidee", ["MR. SOMCHAY J"]],
+    ["a surname that changed", "สมหญิง ใจดี", ["นาง สมหญิง ร"]],
+    ["only the other script", "Somchai Jaidee", ["นาย วิชัย ก"]],
+    ["one of the two names agrees", "สมชาย ใจดี", ["นาย สมชาย ใ", "MR. WICHAI K"]],
+    ...["ว่าที่ ร.ต. สมชาย ใ", "ร.ต.อ. สมชาย ใ", "ร.ต.อ.สมชาย ใ", "ดร. สมชาย ใ", "ดร.สมชาย ใ", "นพ. สมชาย ใ", "ม.ล. สมชาย ใ"].map(
+      (slip): [string, string, string[]] => [`a rank or title: ${slip}`, "สมชาย ใจดี", [slip]],
+    ),
+    ["an English title", "Somchai Jaidee", ["DR. SOMCHAI J"]],
+    ["คุณ typed close up", "คุณสมชาย ใจดี", ["นาย สมชาย ใ"]],
+    ["Dr. typed", "Dr. Somchai Jaidee", ["MR. SOMCHAI J"]],
+    ["the surname typed first", "ใจดี สมชาย", ["นาย สมชาย ใ"]],
+    ["a firm", "บริษัท สยามฟู้ด จำกัด", ["บจก. สยามฟู้ด"]],
+    ["a firm under another name", "สมชาย ใจดี", ["ร้าน เจ๊แดง"]],
+    ["ํา for ำ", "คำปัน ดีงาม", ["นาย ค\u0E4D\u0E32ปัน ด"]],
+    ["ํ้า for ้ำ", "น้ำฝน ดีงาม", ["น.ส. น\u0E4D\u0E49\u0E32ฝน ด"]],
+    ["เเ for แ", "แดง ดีงาม", ["นาย \u0E40\u0E40ดง ด"]],
+    ["a hidden name", "สมชาย ใจดี", ["***"]],
+    ["no name on the slip", "สมชาย ใจดี", [undefined, ""]],
+    ["no account name", "", ["นาย วิชัย ก"]],
+  ])("does not refuse: %s", (_case, accountName, slip) => expect(namesSomebodyElse(accountName, slip)).toBe(false));
+
+  it.each<[string, string, Array<string | undefined>]>([
+    ["another Thai name", "สมชาย ใจดี", ["นาย วิชัย ก", "MR. WICHAI K"]],
+    ["the same title, another name", "นายสมชาย ใจดี", ["นาย วิชัย ใ"]],
+    ["short names under a title written close up", "นายสม ใจดี", ["นายชม ใ"]],
+    ["a name that begins like the slip's title", "นางนวล ดีงาม", ["นาง สมหญิง ใ"]],
+    ["a rank in front of another name", "สมชาย ใจดี", ["ร.ต.อ. วิชัย ก"]],
+    ["คุณ in front of both", "คุณ สมชาย", ["คุณ วิชัย"]],
+    ["another English name", "Somchai Jaidee", ["นาย วิชัย ก", "MR. WICHAI K"]],
+    ["names that begin alike", "สมชาย ใจดี", ["นาย สมศักดิ์ ใ"]],
+    ["a masked other name", "Somchai Jaidee", ["MR. WICXXX K"]],
+  ])("refuses: %s", (_case, accountName, slip) => expect(namesSomebodyElse(accountName, slip)).toBe(true));
 });
