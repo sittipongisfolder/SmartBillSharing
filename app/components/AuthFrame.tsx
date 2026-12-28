@@ -1,54 +1,9 @@
 import type { ReactNode } from "react";
-import { Leader, Receipt, ShareStamp } from "@/components/ui/Receipt";
 import { Wordmark } from "./AppShell";
 
 // The frame of the pages a visitor sees before signing in. Beside the form sits
-// what the app is for, shown rather than described: one receipt from a meal,
-// split three ways, two of them already paid.
-
-const SAMPLE_ITEMS: Array<[string, number]> = [
-  ["ส้มตำไทย", 60],
-  ["ไก่ย่าง 1 ตัว", 180],
-  ["ข้าวเหนียว 3", 30],
-  ["น้ำเปล่า 2", 30],
-];
-
-const SAMPLE_PEOPLE: Array<[string, boolean]> = [
-  ["มายด์", true],
-  ["ต้น", true],
-  ["เบส", false],
-];
-
-function SampleReceipt() {
-  return (
-    <Receipt className="w-full max-w-[19rem] rotate-[-2deg]">
-      <div className="px-5 pb-3 pt-5 text-ink">
-        <p className="font-display text-lg font-bold">ส้มตำเจ๊แดง</p>
-        <p className="text-sm text-ink-soft">หารเท่ากัน 3 คน</p>
-
-        <div className="mt-3 space-y-1 text-[0.9375rem]">
-          {SAMPLE_ITEMS.map(([name, price]) => (
-            <Leader key={name} label={name} amount={price} />
-          ))}
-        </div>
-
-        <hr className="perforation my-3" />
-        <Leader label="รวม" amount={300} strong />
-
-        <ul className="mt-3 space-y-2">
-          {SAMPLE_PEOPLE.map(([name, paid]) => (
-            <li key={name} className="flex items-center justify-between gap-3">
-              <span>
-                {name} <span className="amount text-ink-soft">100.00</span>
-              </span>
-              <ShareStamp paid={paid} />
-            </li>
-          ))}
-        </ul>
-      </div>
-    </Receipt>
-  );
-}
+// what the app is for, shown rather than described: one bill of a meal, torn
+// three ways, two of the shares already paid.
 
 /** The headline and its line, on the dark ground of both widths. */
 const HEADLINE = (
@@ -69,6 +24,22 @@ const PIECES: Array<{ digit: string; name: string; paid: boolean; tear: string }
   { digit: '0', name: 'เบส', paid: false, tear: 'tear-right' },
 ];
 
+/** The torn bill: a picture, whose lower end runs under the form's sheet or off the screen. */
+function TornBill({ className = '' }: { className?: string }) {
+  return (
+    <div aria-hidden="true" className={`grid select-none grid-cols-3 text-ink ${className}`}>
+      {PIECES.map(({ digit, name, paid, tear }) => (
+        <div key={name} className={`torn-piece bg-paper pb-14 pt-3 text-center max-lg:compact:pb-12 max-lg:compact:pt-2 lg:pb-28 lg:pt-6 ${tear}`}>
+          <p className="font-display text-[4.5rem] font-bold leading-[0.95] tracking-tight max-lg:compact:text-[3.25rem] lg:text-[clamp(6rem,11vw,9.5rem)] lg:compact:text-[6rem]">{digit}</p>
+          <p className="mx-4 mt-2 border-t-2 border-dashed border-line pt-2 text-sm leading-snug text-ink-soft max-lg:compact:mt-1 max-lg:compact:pt-1 lg:mx-7 lg:mt-4 lg:pt-4 lg:text-lg">{name}</p>
+          <p className="amount text-lg font-bold leading-snug lg:text-2xl">100.00</p>
+          <p className={`font-display text-sm font-bold leading-snug lg:text-lg ${paid ? 'text-paid' : 'text-owe'}`}>{paid ? 'จ่ายแล้ว' : 'ยังไม่จ่าย'}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /**
  * The phone's top: the headline, and under it the torn bill, whose lower end is
  * tucked behind the sheet the form stands on. It is a picture: it covers no word.
@@ -82,16 +53,7 @@ function PhoneIntro() {
         </div>
         <p className="mt-3 compact:mt-2 font-display text-[2.25rem] compact:text-[1.875rem] font-bold leading-[1.15]">{HEADLINE}</p>
         <p className="mt-2 compact:mt-1 text-[0.9375rem] leading-relaxed compact:leading-snug text-white/85">{ABOUT}</p>
-        <div aria-hidden="true" className="-mb-6 mt-6 compact:mt-3 grid select-none grid-cols-3 text-ink short:hidden">
-          {PIECES.map(({ digit, name, paid, tear }) => (
-            <div key={name} className={`torn-piece bg-paper pb-14 pt-3 compact:pb-12 compact:pt-2 text-center ${tear}`}>
-              <p className="font-display text-[4.5rem] compact:text-[3.25rem] font-bold leading-[0.95] tracking-tight">{digit}</p>
-              <p className="mx-4 mt-2 compact:mt-1 border-t-2 border-dashed border-line pt-2 compact:pt-1 text-sm leading-snug text-ink-soft">{name}</p>
-              <p className="amount text-lg font-bold leading-snug">100.00</p>
-              <p className={`font-display text-sm font-bold leading-snug ${paid ? 'text-paid' : 'text-owe'}`}>{paid ? 'จ่ายแล้ว' : 'ยังไม่จ่าย'}</p>
-            </div>
-          ))}
-        </div>
+        <TornBill className="-mb-6 mt-6 compact:mt-3 short:hidden" />
       </div>
       <div className="short:h-6" />
     </div>
@@ -119,15 +81,12 @@ export default function AuthFrame({
         <div className="[&_a]:text-white">
           <Wordmark href="/" />
         </div>
-        <div className="my-auto grid items-center gap-10 xl:grid-cols-[minmax(0,1fr)_auto]">
-          <div>
-            <p className="font-display text-[2.6rem] font-bold leading-[1.15]">
-              {HEADLINE}
-            </p>
-            <p className="mt-4 max-w-sm text-lg text-white/75">{ABOUT}</p>
-          </div>
-          <SampleReceipt />
+        <div className="my-auto pt-8">
+          <p className="font-display text-[clamp(2.6rem,4.4vw,3.75rem)] font-bold leading-[1.15]">{HEADLINE}</p>
+          <p className="mt-4 max-w-md text-lg text-white/85">{ABOUT}</p>
         </div>
+        {/* It runs off the lower edge, as it does behind the form's sheet on a phone. */}
+        <TornBill className="-mb-24 mt-10 max-w-3xl compact:mt-6 short:hidden" />
       </aside>
 
       {intro ? <PhoneIntro /> : null}
