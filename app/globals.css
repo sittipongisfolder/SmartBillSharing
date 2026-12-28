@@ -457,6 +457,28 @@
   }
 }
 
+/* ---------- "กินไหนดี": the result comes out of a printer ---------- */
+
+.printer-slot {
+  position: relative;
+  z-index: 1;
+  height: 1rem;
+  border-radius: 0.5rem;
+  background: var(--color-ink);
+  box-shadow: inset 0 -5px 0 #0b1424;
+}
+
+/* In steps, as a thermal printer feeds its paper. The paper's finished place is its own style. */
+.printing {
+  animation: print-out 1.6s steps(16) both;
+}
+
+@keyframes print-out {
+  from {
+    transform: translateY(-100%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

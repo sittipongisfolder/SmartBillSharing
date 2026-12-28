@@ -83,6 +83,9 @@ const CLASSES: Record<string, Class> = {
   "notifications/settings": "user",
   "ocr": "user",
   "ocr/upload-receipt": "user",
+  "lunch": "user",
+  "lunch/places": "user",
+  "lunch/places/[placeId]": "user",
   "trips": "user",
   "trips/[tripId]": "user",
   "trips/[tripId]/bills": "user",
@@ -146,6 +149,7 @@ const asked = id(); // I asked, to be cancelled
 const activeBill = id();
 const draftBill = id();
 const guestDraft = id();
+const ownPlace = id();
 const emptyTrip = id();
 const billTrip = id(); // holds tripBill
 const tripBill = id();
@@ -228,6 +232,7 @@ async function seed() {
   await db().collection("bills").insertOne({ ...bill(tripBill, "active", participants), tripId: billTrip });
   const transfer = (_id: mongoose.Types.ObjectId, fromId: mongoose.Types.ObjectId, toId: mongoose.Types.ObjectId) => ({ _id, fromId, toId, amount: 60, status: "unpaid" });
   const trip = (_id: mongoose.Types.ObjectId, extra: object = {}) => ({ _id, name: "Trip", makerId: me, people: [me, friend], status: "open", transfers: [], createdAt: new Date(), ...extra });
+  await db().collection("lunchplaces").insertOne({ _id: ownPlace, ownerId: me, name: "Mine", mapUrl: "", createdAt: new Date() });
   await db().collection("trips").insertMany([
     trip(emptyTrip),
     trip(billTrip),
@@ -248,7 +253,7 @@ async function wholeDatabase() {
 // call gets through the guard (so a 403 from some later check cannot hide a
 // missing guard), and whether it does write with a User session.
 // ---------------------------------------------------------------------------
-type Scenario = { bill?: mongoose.Types.ObjectId; trip?: mongoose.Types.ObjectId; transfer?: mongoose.Types.ObjectId; writes: boolean; build: () => { url?: string; body?: unknown; form?: FormData } };
+type Scenario = { place?: mongoose.Types.ObjectId; bill?: mongoose.Types.ObjectId; trip?: mongoose.Types.ObjectId; transfer?: mongoose.Types.ObjectId; writes: boolean; build: () => { url?: string; body?: unknown; form?: FormData } };
 const participantsWithShares = [
   { kind: "user", userId: String(me), name: "Owner", amount: 72 },
   { kind: "user", userId: String(friend), name: "Friend", amount: 48 },
@@ -362,6 +367,9 @@ const SCENARIOS: Record<string, Partial<Record<Method, Scenario>>> = {
   "trips/[tripId]/transfers/[transferId]/slip": {
     POST: { trip: summedTrip, transfer: fromMe, writes: false, build: () => ({ form: imageForm() }) },
   },
+  lunch: { GET: { writes: false, build: () => ({}) } },
+  "lunch/places": { POST: { writes: true, build: () => ({ body: { name: "Noodles" } }) } },
+  "lunch/places/[placeId]": { DELETE: { place: ownPlace, writes: true, build: () => ({}) } },
   users: { GET: { writes: false, build: () => ({ url: "http://localhost/api/users?q=Fri" }) } },
 };
 
@@ -392,7 +400,7 @@ async function userCalls() {
 async function call(c: { handler: Handler; scenario: Scenario; method: Method }, session: unknown) {
   getServerSession.mockResolvedValueOnce(session);
   const res = await c.handler(requestFor(c.method, c.scenario), {
-    params: Promise.resolve({ billId: String(c.scenario.bill ?? activeBill), tripId: String(c.scenario.trip), transferId: String(c.scenario.transfer) }),
+    params: Promise.resolve({ billId: String(c.scenario.bill ?? activeBill), tripId: String(c.scenario.trip), placeId: String(c.scenario.place), transferId: String(c.scenario.transfer) }),
   });
   const text = await res.text();
   let body: { error?: string; message?: string } = {};

@@ -1,5 +1,6 @@
 "use client";
 
+import { mapLinkOf } from "@/lib/lunch/place";
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { CheckIcon, ChevronDownIcon, LinkIcon, PlusIcon, TrashIcon, UserPlusIcon, XMarkIcon } from "@heroicons/react/24/outline";
@@ -55,7 +56,7 @@ function PersonShare({ row, lines }: { row: ShareRow; lines: Computed["lines"] }
 }
 
 export default function CreateBillForm({ initialType, draftId = "", tripId = "" }: { initialType: SplitType; draftId?: string; tripId?: string }) {
-  const { opening, state, receiptStep, derived, problems, refusal, saving, contactsFailed, draftBillId, inviteLinks, copied, inviting, inviteNote, dismissRefusal, trips, trip, actions } =
+  const { opening, state, receiptStep, derived, problems, refusal, saving, contactsFailed, draftBillId, inviteLinks, copied, inviting, inviteNote, dismissRefusal, place, trips, trip, actions } =
     useCreateBill(initialType, draftId, tripId);
   const { dispatch } = actions;
   const [adding, setAdding] = useState(false);
@@ -71,6 +72,8 @@ export default function CreateBillForm({ initialType, draftId = "", tripId = "" 
   const usedIds = new Set(state.participants.filter((p) => p.userId).map((p) => p.userId as string));
   const named = state.participants.filter((p) => p.name.trim());
   const byItem = state.splitType === "personal";
+  // A Guest who opened the invite link is a person on the bill: a trip takes accounts only.
+  const guestJoined = state.participants.some((p) => p.kind === "guest");
   const people = state.participants.filter(isSelectableParticipant);
   const ownerKey = state.ownerKey ?? state.participants[0]?.localId ?? "";
 
@@ -167,12 +170,23 @@ export default function CreateBillForm({ initialType, draftId = "", tripId = "" 
 
       <section className="mt-6" id="field-participants">
         <StepHeader n={2} title="ใครอยู่ในบิลนี้" aside={`${named.length} คน`} />
-        {!draftBillId && (trip || trips.length > 0) ? (
+        {place ? (
+          <div className="mb-3 flex items-center justify-between gap-3 rounded-[0.625rem] bg-table px-3 py-2.5">
+            <span className="min-w-0">
+              <span className="block text-sm text-ink-soft">ร้านจากกินไหนดี</span>
+              <span className="block truncate font-semibold text-ink">{place.name}</span>
+            </span>
+            <a href={mapLinkOf(place)} target="_blank" rel="noreferrer" className="inline-flex min-h-11 shrink-0 items-center text-[0.9375rem] font-semibold underline underline-offset-4">
+              เปิดแผนที่
+            </a>
+          </div>
+        ) : null}
+        {trip || trips.length > 0 ? (
           <div className="mb-3">
             <label htmlFor="bill-trip" className="label">
               รวมในทริป
             </label>
-            <select id="bill-trip" className="field" value={trip?._id ?? ""} onChange={(e) => void actions.pickTrip(e.target.value)}>
+            <select id="bill-trip" className="field" value={trip?._id ?? ""} disabled={guestJoined && !trip} onChange={(e) => void actions.pickTrip(e.target.value)}>
               <option value="">ไม่อยู่ในทริป จ่ายแยก</option>
               {(trip && !trips.some((t) => t._id === trip._id) ? [trip, ...trips] : trips).map((t) => (
                 <option key={t._id} value={t._id}>
@@ -180,7 +194,7 @@ export default function CreateBillForm({ initialType, draftId = "", tripId = "" 
                 </option>
               ))}
             </select>
-            {trip ? <p className="hint">เลือกได้เฉพาะคนในทริป และทุกคนจ่ายรวมครั้งเดียวตอนจบ</p> : null}
+            {trip ? <p className="hint">เลือกได้เฉพาะคนในทริป และทุกคนจ่ายรวมครั้งเดียวตอนจบ</p> : guestJoined ? <p className="hint">บิลที่มี Guest ใส่ในทริปไม่ได้ นำ Guest ออกก่อน</p> : null}
           </div>
         ) : null}
         {inviteNote && waitingGuests(state.participants) > 0 ? (

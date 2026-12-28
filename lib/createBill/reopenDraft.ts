@@ -1,6 +1,7 @@
 // A saved draft back as the form's state (spec #86, story 17). The server keeps
 // what the bill is, not every key that was pressed: a card without a value and an
 // item without a name were never sent, and a percent bill holds amounts only.
+import type { BillPlace } from "@/lib/lunch/place";
 import type { StoredChargeLine } from "@/lib/billCharges";
 import { fromSatang, percentOfSatang, subtractSatang, toSatang, moneyInSatang } from "@/lib/money";
 import { isDefaultDraftTitle } from "./draft";
@@ -25,6 +26,8 @@ export type SavedDraft = {
   wholeBaht?: boolean;
   receiptImageUrl?: string;
   receiptImagePublicId?: string;
+  /** The shop a spin of "กินไหนดี" gave. */
+  place?: BillPlace;
 };
 
 const text = (value: number) => (value > 0 ? String(value) : "");

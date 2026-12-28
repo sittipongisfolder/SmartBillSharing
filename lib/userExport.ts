@@ -57,6 +57,8 @@ export type UserExportRows = {
   relations: Array<{ requesterId: Id; addresseeId: Id; status: string; createdAt?: When; respondedAt?: When }>;
   /** Bills the person created, drafts too. */
   created: BillRow[];
+  /** The person's own shops for "กินไหนดี". */
+  places: Array<{ name: string; mapUrl?: string; createdAt?: When }>;
   /** Trips the person is on. */
   trips: Array<{
     _id: Id;
@@ -267,6 +269,7 @@ export function buildUserExport(rows: UserExportRows, now: Date) {
         slip: slipOf(mine),
       };
     }),
+    ownShops: rows.places.map((p) => ({ name: p.name, mapUrl: p.mapUrl || null, createdAt: iso(p.createdAt) })),
     // The person's own Transfers only, and the picture of a slip only where they sent it.
     trips: rows.trips.map((t) => ({
       id: idOf(t._id),

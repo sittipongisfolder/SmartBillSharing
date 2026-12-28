@@ -49,8 +49,8 @@ it("lists the owner's drafts, the newest first, with what each waits for", async
   const { status, body } = await listFor(owner);
   expect(status).toBe(200);
   expect(body.drafts).toEqual([
-    { _id: expect.any(String), title: "New", totalPrice: 300, people: 3, waitingGuests: 2, hasDeleted: false, expiresAt: expect.any(String) },
-    { _id: expect.any(String), title: "Old", totalPrice: 300, people: 2, waitingGuests: 0, hasDeleted: true, expiresAt: expect.any(String) },
+    { _id: expect.any(String), title: "New", totalPrice: 300, people: 3, waitingGuests: 2, hasDeleted: false, shop: null, expiresAt: expect.any(String) },
+    { _id: expect.any(String), title: "Old", totalPrice: 300, people: 2, waitingGuests: 0, hasDeleted: true, shop: null, expiresAt: expect.any(String) },
   ]);
 });
 

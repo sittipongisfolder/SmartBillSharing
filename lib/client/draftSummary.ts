@@ -10,6 +10,8 @@ export type DraftSummary = {
   /** Somebody on it deleted their account: it cannot become a bill until they are taken off. */
   hasDeleted: boolean;
   expiresAt: string | null;
+  /** The shop's name, when the draft came from a spin of "กินไหนดี": it waits for the receipt. */
+  shop: string | null;
 };
 
 const HOUR_MS = 60 * 60 * 1000;

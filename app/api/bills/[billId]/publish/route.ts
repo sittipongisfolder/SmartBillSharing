@@ -19,6 +19,8 @@ import { anyDeleted, addableUserIds, keepDeletedName, openAccount, NO_ACCOUNT_TE
   NOT_ADDABLE_TEXT, isSplitType, type SplitType } from "@/lib/billParticipants";
 import { isObjectIdString } from "@/lib/validation";
 import { notifyBillAddedYou, notifyBillCreatedOwner } from "@/lib/notify";
+import { notifyTripBill } from "@/lib/trip/notices";
+import { NOT_ON_TRIP_TEXT, peopleOfOpenTrip, staysOnTrip } from "@/lib/trip/store";
 import { recordAudit } from "@/lib/audit";
 
 type PublishBillBody = {
@@ -32,6 +34,8 @@ type PublishBillBody = {
   wholeBaht?: unknown;
   receiptImageUrl?: unknown;
   receiptImagePublicId?: unknown;
+  /** The trip the bill opens onto (#173): the rules of a new bill there. */
+  tripId?: unknown;
 };
 
 type RouteContext = { params: Promise<{ billId: string }> };
@@ -40,6 +44,19 @@ type RouteContext = { params: Promise<{ billId: string }> };
 function toPlain<T>(doc: T): T {
   const maybe = doc as unknown as { toObject?: () => T };
   return typeof maybe?.toObject === "function" ? maybe.toObject() : doc;
+}
+
+/** Every field that opening a draft writes. */
+const WRITTEN = ["title", "description", "items", "totalPrice", "splitType", "chargeLines", "wholeBaht", "participants", "stage", "billStatus", "draftExpiresAt", "receiptImageUrl", "receiptImagePublicId"] as const;
+
+/** The update that makes an opened bill the draft it was. */
+function backToDraft(stored: Record<string, unknown>) {
+  const had = WRITTEN.filter((field) => stored[field] !== undefined);
+  return {
+    $set: Object.fromEntries(had.map((field) => [field, stored[field]])),
+    $unset: { tripId: "", publishedAt: "", ...Object.fromEntries(WRITTEN.filter((field) => !had.includes(field)).map((field) => [field, ""])) },
+    $inc: { __v: 1 },
+  };
 }
 
 // Opening a draft: from here on people owe their shares, so this is where the
@@ -130,11 +147,24 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       );
     }
 
-    // Only people newly added are checked: those already stored stay.
-    const others = notYetOnBill(otherUserIds(merged, ownerId), existing);
-    const known = await addableUserIds(ownerId, others);
-    if (others.some((id) => !known.has(id))) {
-      return NextResponse.json({ error: NOT_ADDABLE_TEXT }, { status: 400 });
+    const tripId = body.tripId ? String(body.tripId) : "";
+    const trip = tripId ? await peopleOfOpenTrip(tripId, ownerId) : null;
+    if (trip && !trip.ok) return NextResponse.json({ error: trip.error }, { status: trip.status });
+    if (trip) {
+      // A trip nets debts between its own people: everyone stored on the draft is asked too, and a Guest is on no trip.
+      if (merged.some((p) => p.kind !== "user")) {
+        return NextResponse.json({ error: "บิลในทริปมี Guest ไม่ได้ นำ Guest ออกก่อน หรือเปิดบิลนี้นอกทริป" }, { status: 400 });
+      }
+      if (merged.some((p) => !trip.people.has(idOf(p.userId)))) {
+        return NextResponse.json({ error: NOT_ON_TRIP_TEXT }, { status: 400 });
+      }
+    } else {
+      // Only people newly added are checked: those already stored stay.
+      const others = notYetOnBill(otherUserIds(merged, ownerId), existing);
+      const known = await addableUserIds(ownerId, others);
+      if (others.some((id) => !known.has(id))) {
+        return NextResponse.json({ error: NOT_ADDABLE_TEXT }, { status: 400 });
+      }
     }
 
     // One of those stored may have been deleted since: like the slot above,
@@ -162,6 +192,10 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const unpaidAgain = money.participants.map((p) => ({ ...p, paymentStatus: "unpaid" as const, paidAt: undefined }));
     const participants = settleStatuses(unpaidAgain, ownerId);
 
+    // The draft as stored, to put back when the trip does not take the bill. All of it, its people too:
+    // those of the trip were let on without the friends check, and may not stay on a bill outside it.
+    const stored = draftBill.toObject() as unknown as Record<string, unknown>;
+
     draftBill.set({
       title,
       description: String(body.description ?? "").trim().slice(0, 500),
@@ -175,6 +209,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       stage: "active",
       publishedAt: new Date(),
       billStatus: computeBillStatus(participants, ownerId),
+      ...(trip ? { tripId } : {}),
       ...receiptPhoto(body),
     });
 
@@ -182,6 +217,13 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     draftBill.markModified("participants");
 
     await draftBill.save();
+
+    // The trip was shut, or lost somebody, while this was written: the bill is the stored draft again.
+    // What was typed for this opening is still in the person's form, to send again.
+    if (trip && !(await staysOnTrip(billId, async (filter) => (await Bill.updateOne(filter, backToDraft(stored))).modifiedCount))) {
+      return NextResponse.json({ error: "ทริปนี้เพิ่งสรุปยอดหรือเปลี่ยนคน บิลยังเป็นฉบับร่างอยู่ เลือกทริปใหม่แล้วกดเปิดบิลอีกครั้ง" }, { status: 409 });
+    }
+
     await recordAudit({
       actor: { kind: "user", id: ownerId, email: sessionUser.email ?? null },
       action: "BILL_PUBLISHED",
@@ -191,13 +233,15 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     });
 
     try {
-      await notifyBillAddedYou({ billId: draftBill._id, actorUserId: ownerId });
+      // On a trip nobody pays this bill: its people hear of it in the app, as for a new bill there.
+      if (trip) await notifyTripBill(tripId, draftBill._id, ownerId);
+      else await notifyBillAddedYou({ billId: draftBill._id, actorUserId: ownerId });
     } catch (notifyError) {
       console.error("NOTIFY AFTER PUBLISH ERROR:", notifyError);
     }
 
     try {
-      await notifyBillCreatedOwner({ billId: draftBill._id, ownerUserId: ownerId });
+      if (!trip) await notifyBillCreatedOwner({ billId: draftBill._id, ownerUserId: ownerId });
     } catch (notifyError) {
       console.error("NOTIFY OWNER AFTER PUBLISH ERROR:", notifyError);
     }

@@ -15,6 +15,7 @@ import { addableUserIds, deletedAmong, goneMeanwhile, openAccount, NO_ACCOUNT_TE
   NOT_ADDABLE_TEXT, isSplitType } from "@/lib/billParticipants";
 import { defaultDraftTitle } from "@/lib/createBill/draft";
 import { settleBillMoney } from "@/lib/billCharges";
+import { cleanPlace } from "@/lib/lunch/place";
 import { isObjectIdString } from "@/lib/validation";
 import { recordAudit } from "@/lib/audit";
 import { idOf } from "@/lib/billAccess";
@@ -31,6 +32,8 @@ type CreateDraftBillBody = {
   wholeBaht?: unknown;
   receiptImageUrl?: unknown;
   receiptImagePublicId?: unknown;
+  /** The shop a spin of "กินไหนดี" gave. */
+  place?: unknown;
 };
 
 type StoredDraft = {
@@ -39,6 +42,7 @@ type StoredDraft = {
   totalPrice?: number;
   draftExpiresAt?: Date;
   participants?: Array<{ kind?: string; userId?: unknown }>;
+  place?: { name?: string };
 };
 
 /** The caller's own drafts, the newest first: the home page's way back to them. */
@@ -55,7 +59,7 @@ export async function GET() {
 
     // MongoDB removes an expired draft up to a minute late.
     const stored = await Bill.find({ createdBy: ownerId, stage: "draft", draftExpiresAt: { $not: { $lte: new Date() } } })
-      .select("title totalPrice draftExpiresAt participants.kind participants.userId")
+      .select("title totalPrice draftExpiresAt place.name participants.kind participants.userId")
       .sort({ createdAt: -1 })
       .lean<StoredDraft[]>();
 
@@ -71,6 +75,7 @@ export async function GET() {
         waitingGuests: people(draft).filter((p) => p.kind === "guest_placeholder").length,
         hasDeleted: people(draft).some((p) => deleted.has(idOf(p.userId))),
         expiresAt: draft.draftExpiresAt ? draft.draftExpiresAt.toISOString() : null,
+        shop: draft.place?.name ?? null,
       }),
     );
     return NextResponse.json({ drafts });
@@ -135,6 +140,7 @@ export async function POST(req: NextRequest) {
     const { participants, totalPrice } = money;
 
     const now = new Date();
+    const place = cleanPlace(body.place);
 
     const draftBill = await Bill.create({
       title: clampName(body.title) || defaultDraftTitle(now),
@@ -146,6 +152,7 @@ export async function POST(req: NextRequest) {
       participants,
       description: String(body.description ?? "").trim().slice(0, 500),
       ...receiptPhoto(body),
+      ...(place ? { place } : {}),
       createdBy: ownerId,
       createdAt: now,
       stage: "draft",

@@ -22,6 +22,7 @@ function rows(over: Partial<UserExportRows> = {}): UserExportRows {
     joined: [],
     notices: [],
     trips: [],
+    places: [],
     auditRows: [],
     names: new Map([
       [String(BOB), "Bob"],

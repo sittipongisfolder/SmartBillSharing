@@ -8,7 +8,7 @@ import { api } from '@/lib/client/api';
 type Friend = { _id: string; name: string; email: string; friendStatus: string };
 
 /** The person's friends to tick, for a trip: only friends can be put on one. */
-export default function FriendPicker({ picked, onChange, hidden = [] }: { picked: string[]; onChange: (ids: string[]) => void; hidden?: string[] }) {
+export default function FriendPicker({ picked, onChange, hidden = [] }: { picked: string[]; onChange: (ids: string[], people: Array<{ _id: string; name: string }>) => void; hidden?: string[] }) {
   const [friends, setFriends] = useState<Friend[] | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -45,7 +45,10 @@ export default function FriendPicker({ picked, onChange, hidden = [] }: { picked
               type="checkbox"
               className="h-5 w-5 accent-[#16233b]"
               checked={picked.includes(f._id)}
-              onChange={(e) => onChange(e.target.checked ? [...picked, f._id] : picked.filter((id) => id !== f._id))}
+              onChange={(e) => {
+                const ids = e.target.checked ? [...picked, f._id] : picked.filter((id) => id !== f._id);
+                onChange(ids, friends.filter((friend) => ids.includes(friend._id)).map(({ _id, name }) => ({ _id, name })));
+              }}
             />
           </label>
         </li>

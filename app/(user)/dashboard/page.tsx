@@ -140,6 +140,10 @@ export default function Dashboard() {
     };
   }, [bills, trips, viewerId]);
 
+  // A draft with a shop came from a spin of "กินไหนดี": all it waits for is the receipt.
+  const waitingForReceipt = drafts.filter((draft) => draft.shop);
+  const otherDrafts = drafts.filter((draft) => !draft.shop);
+
   return (
     <main className="mx-auto max-w-5xl px-4 pt-6">
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:items-start">
@@ -167,10 +171,15 @@ export default function Dashboard() {
               )}
 
               <hr className="perforation my-4" />
-              <Link href="/open-bill" className="btn btn-primary btn-block">
-                <PlusIcon className="h-5 w-5" aria-hidden="true" />
-                สร้างบิลใหม่
-              </Link>
+              <div className="grid grid-cols-2 gap-2.5">
+                <Link href="/open-bill" className="btn btn-primary">
+                  <PlusIcon className="h-5 w-5" aria-hidden="true" />
+                  สร้างบิลใหม่
+                </Link>
+                <Link href="/lunch" className="btn btn-quiet border-ink">
+                  กินไหนดี
+                </Link>
+              </div>
             </div>
           </Receipt>
         </section>
@@ -185,13 +194,37 @@ export default function Dashboard() {
             </div>
           ) : null}
 
-          {drafts.length > 0 ? (
+          {waitingForReceipt.length > 0 ? (
+            <section className="panel px-4 py-3" aria-labelledby="receipt-title">
+              <h2 id="receipt-title" className="text-lg font-bold text-ink">
+                รอใบเสร็จ
+              </h2>
+              <p className="text-sm text-ink-soft">ร้านที่สุ่มได้ กินเสร็จแล้วถ่ายใบเสร็จได้เลย</p>
+              <ul className="divide-y divide-line-soft">
+                {waitingForReceipt.map((draft) => (
+                  <li key={draft._id} className="flex items-center gap-3 py-3">
+                    <Link href={`/open-bill/new?draft=${draft._id}`} className="min-w-0 flex-1">
+                      <span className="block truncate font-medium text-ink">{draft.title}</span>
+                      <span className={`block text-sm ${draft.hasDeleted ? 'text-owe' : 'text-ink-soft'}`}>
+                        {draftState(draft)} · {expiryText(draft.expiresAt)}
+                      </span>
+                    </Link>
+                    <Link href={`/open-bill/new?draft=${draft._id}`} className="btn btn-primary btn-sm shrink-0" aria-label={`ถ่ายใบเสร็จของ ${draft.title}`}>
+                      ถ่ายใบเสร็จ
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          {otherDrafts.length > 0 ? (
             <section className="panel px-4 py-3" aria-labelledby="drafts-title">
               <h2 id="drafts-title" className="text-lg font-bold text-ink">
                 บิลที่ทำค้างไว้
               </h2>
               <ul className="divide-y divide-line-soft">
-                {drafts.map((draft) => (
+                {otherDrafts.map((draft) => (
                   <DraftRow key={draft._id} draft={draft} />
                 ))}
               </ul>

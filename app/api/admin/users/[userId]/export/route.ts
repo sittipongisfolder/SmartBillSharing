@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import mongoose from "mongoose";
+import LunchPlace from "@/models/lunchPlace";
 import Trip from "@/models/trip";
 import User from "@/models/user";
 import Bill from "@/models/bill";
@@ -24,7 +25,7 @@ type RouteContext = { params: Promise<{ userId: string }> };
 async function loadRows(userId: string): Promise<UserExportRows | null> {
   const me = new mongoose.Types.ObjectId(userId);
   const newest = { createdAt: -1 } as const;
-  const [user, settings, relations, created, joined, notices, auditRows, trips] = await Promise.all([
+  const [user, settings, relations, created, joined, notices, auditRows, trips, places] = await Promise.all([
     User.findById(me)
       .select("name email role createdAt updatedAt disabledAt passwordChangedAt bank bankAccountNumber bankAccountName promptPayPhone line lineNotifyEnabled")
       .lean<UserExportRows["user"] | null>(),
@@ -56,13 +57,14 @@ async function loadRows(userId: string): Promise<UserExportRows | null> {
       .select("name status makerId createdAt summedAt closedAt transfers")
       .sort(newest)
       .lean<UserExportRows["trips"]>(),
+    LunchPlace.find({ ownerId: me }).select("name mapUrl createdAt").sort(newest).lean<UserExportRows["places"]>(),
   ]);
   if (!user) return null;
 
   const others = [...relations.flatMap((r) => [r.requesterId, r.addresseeId]), ...joined.map((b) => b.createdBy), ...trips.flatMap((t) => (t.transfers ?? []).flatMap((x) => [x.fromId, x.toId]))];
   const named = await User.find({ _id: { $in: others as mongoose.Types.ObjectId[] } }).select("name").lean();
   const names = new Map(named.map((u) => [idOf(u._id), u.name]));
-  return { user, settings, relations, created, joined, notices, auditRows, trips, names };
+  return { user, settings, relations, created, joined, notices, auditRows, trips, places, names };
 }
 
 /**

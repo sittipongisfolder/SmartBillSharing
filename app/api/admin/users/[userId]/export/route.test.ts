@@ -217,6 +217,16 @@ describe("GET /api/admin/users/[userId]/export: the file", () => {
     ]);
   });
 
+  it("holds the person's own shops and nobody else's", async () => {
+    await db().collection("lunchplaces").insertMany([
+      { ownerId: ANN, name: "ครัวหลังออฟฟิศ", mapUrl: "https://maps.app.goo.gl/abc", createdAt: at(3) },
+      { ownerId: BOB, name: "Shop-LEAK", mapUrl: "", createdAt: at(4) },
+    ]);
+    const { body, text } = await exportAnn();
+    expect((body as unknown as { ownShops: unknown[] }).ownShops).toEqual([{ name: "ครัวหลังออฟฟิศ", mapUrl: "https://maps.app.goo.gl/abc", createdAt: at(3).toISOString() }]);
+    expect(text).not.toContain("Shop-LEAK");
+  });
+
   it("holds no secret of the account and nothing that belongs to anyone else", async () => {
     await seedAnnsData();
     const { text } = await exportAnn();
