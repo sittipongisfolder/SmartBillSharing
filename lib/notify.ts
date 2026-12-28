@@ -306,7 +306,9 @@ export async function sendPaymentReminder(args: {
   due: number;
   /** A Transfer of a trip, not a bill: where it is paid. */
   payPath?: string;
-}): Promise<'line' | 'app' | 'lineFailed'> {
+  /** False when the month's LINE messages are nearly used up: the notice in the app is all there is. */
+  line: boolean;
+}): Promise<'line' | 'app' | 'lineFailed' | 'appOnly'> {
   const short = (text: string) => cutText(text, MAX_TYPED_TEXT);
   const text = `${short(args.ownerName)} ขอเตือนให้จ่าย${args.payPath ? 'ทริป' : 'บิล'} "${short(args.title)}" ยอดที่ค้าง ${formatTHB(args.due)}`;
   const payPath = args.payPath ?? `/bills/${args.billId.toString()}/pay`;
@@ -321,6 +323,7 @@ export async function sendPaymentReminder(args: {
     dedupe: false,
   });
 
+  if (!args.line) return 'appOnly';
   const pushed = await pushToUserLine(args.userId, `🔔 ${text}\n\nจ่ายที่นี่: ${APP_URL}${payPath}`).catch(
     // The notice in the app is stored: from here on the person was asked.
     () => ({ ok: false as const, reason: 'push_failed' as const }),

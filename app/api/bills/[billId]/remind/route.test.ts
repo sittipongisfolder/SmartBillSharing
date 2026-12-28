@@ -11,6 +11,7 @@ vi.mock("next-auth", () => ({ getServerSession }));
 vi.mock("@/lib/authOptions", () => ({ authOptions: {} }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 
+import Notification from "@/models/notification";
 import RateLimit from "@/models/rateLimit";
 import { clearTestMongo, startTestMongo, stopTestMongo } from "@/test/mongo";
 import * as t from "@/test/payAgain";
@@ -129,6 +130,62 @@ describe("the Owner reminds", () => {
     await t.storeBill([t.row.olive(), t.row.ann(t.paid()), t.row.bob({ amount: 0 }), t.row.guest()]);
     expect((await remind()).status).toBe(409);
     expect(await notices()).toHaveLength(0);
+  });
+});
+
+describe("the limits", () => {
+  const day = (n: number) => new Date(Date.UTC(2026, 11, n, 5));
+
+  it("three reminders per person and bill in all, then nothing is sent and the Owner is told", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: day(1) });
+    for (const n of [1, 2, 3]) {
+      vi.setSystemTime(day(n));
+      expect((await remind()).rows).toEqual(["Ann line", "Bob app"]);
+    }
+    vi.setSystemTime(day(4));
+    expect((await list()).rows).toEqual(["Ann limit", "Bob limit"]);
+    expect((await remind()).rows).toEqual(["Ann limit", "Bob limit"]);
+    expect(sent).toHaveLength(3);
+    expect(await notices()).toHaveLength(6);
+  });
+
+  it("does not spend one of the three on a reminder that failed, nor on a second press of the day", async () => {
+    const spy = vi.spyOn(Notification, "create").mockRejectedValue(new Error("down") as never);
+    expect((await remind()).rows).toEqual(["Ann failed", "Bob failed"]);
+    spy.mockRestore();
+    expect(await RateLimit.countDocuments({ key: /^remind-total:/, count: { $gt: 0 } })).toBe(0);
+    await remind();
+    expect((await remind()).rows).toEqual(["Ann today", "Bob today"]);
+    const totals = await RateLimit.find({ key: /^remind-total:/ }).lean();
+    expect(totals.map((row) => row.count)).toEqual([1, 1]);
+  });
+
+  it("counts every push of the month, and reminders stop using LINE at their share", async () => {
+    await remind();
+    const month = await RateLimit.find({ key: /^line-/ }).sort({ key: 1 }).lean();
+    expect(month.map((row) => [row.key.replace(/:.*/, ""), row.count])).toEqual([["line-month", 1], ["line-reminders", 1]]);
+
+    await RateLimit.deleteMany({ key: /^remind/ });
+    await RateLimit.updateOne({ key: /^line-reminders:/ }, { $set: { count: 100 } });
+    expect((await remind()).rows).toEqual(["Ann appOnly", "Bob appOnly"]);
+    expect(sent).toHaveLength(1);
+    expect(await notices()).toHaveLength(4);
+  });
+
+  it.each([
+    ["the app's own count of the month", async () => void (await RateLimit.updateOne({ key: /^line-month:/ }, { $set: { count: 270 } }))],
+    ["LINE's own figures, read this month", async () => void (await t.db().collection("servicehealths").insertOne({ service: "line", quota: { used: 180, limit: 200 }, quotaCheckedAt: new Date() }))],
+  ])("keeps the last messages of the plan for other notices, by %s", async (_what, fill) => {
+    await remind();
+    await RateLimit.deleteMany({ key: /^remind/ });
+    await fill();
+    expect((await remind()).rows).toEqual(["Ann appOnly", "Bob appOnly"]);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("does not trust figures LINE gave in an earlier month", async () => {
+    await t.db().collection("servicehealths").insertOne({ service: "line", quota: { used: 299, limit: 300 }, quotaCheckedAt: new Date(Date.now() - 40 * 86_400_000) });
+    expect((await remind()).rows).toEqual(["Ann line", "Bob app"]);
   });
 });
 
