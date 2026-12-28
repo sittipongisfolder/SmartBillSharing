@@ -109,8 +109,9 @@ export const ERASE_MAP: Record<string, Record<string, string>> = {
     "transfers.slip.publicId": "destroy and clear the picture on Transfers they sent or received",
   },
   // Some keys hold an id or an email address as typed; MongoDB removes each row
-  // when its window ends, a day at most (RATE_LIMITS in lib/rateLimit.ts).
-  RateLimit: { key: "keep: gone within a day" },
+  // when its window ends: a day at most (RATE_LIMITS in lib/rateLimit.ts), or 400
+  // days for the count of reminders on one bill, which holds an account id only.
+  RateLimit: { key: "keep: gone within a day, a count of reminders within 400 days" },
   // An older account's request to prove its address goes with the account.
   // A sign-up form is of somebody who has no account yet, so no erasure reaches it:
   // it goes when its link is used, or 24 hours after its last link was made,

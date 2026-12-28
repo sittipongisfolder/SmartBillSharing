@@ -5,7 +5,7 @@ import Bill from '@/models/bill';
 import User from '@/models/user';
 import Notification from '@/models/notification';
 import NotificationSettings from '@/models/notificationSettings';
-import { pushToUserLine, pushToUserLineWithImage } from '@/lib/lineNotify';
+import { isLineRecipient, pushToUserLine, pushToUserLineWithImage } from '@/lib/lineNotify';
 import { canReceiveNotices } from '@/lib/noticeRecipient';
 import { hasLines, shareRows, type OwnShare, type ShownChargeLine } from '@/lib/chargeView';
 
@@ -306,7 +306,9 @@ export async function sendPaymentReminder(args: {
   due: number;
   /** A Transfer of a trip, not a bill: where it is paid. */
   payPath?: string;
-}): Promise<'line' | 'app' | 'lineFailed'> {
+  /** False when the month's LINE messages are nearly used up: the notice in the app is all there is. */
+  line: boolean;
+}): Promise<'line' | 'app' | 'lineFailed' | 'appOnly'> {
   const short = (text: string) => cutText(text, MAX_TYPED_TEXT);
   const text = `${short(args.ownerName)} ขอเตือนให้จ่าย${args.payPath ? 'ทริป' : 'บิล'} "${short(args.title)}" ยอดที่ค้าง ${formatTHB(args.due)}`;
   const payPath = args.payPath ?? `/bills/${args.billId.toString()}/pay`;
@@ -321,6 +323,8 @@ export async function sendPaymentReminder(args: {
     dedupe: false,
   });
 
+  // Said only of somebody LINE would have reached.
+  if (!args.line) return (await isLineRecipient(args.userId)) ? 'appOnly' : 'app';
   const pushed = await pushToUserLine(args.userId, `🔔 ${text}\n\nจ่ายที่นี่: ${APP_URL}${payPath}`).catch(
     // The notice in the app is stored: from here on the person was asked.
     () => ({ ok: false as const, reason: 'push_failed' as const }),

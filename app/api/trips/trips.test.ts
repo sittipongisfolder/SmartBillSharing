@@ -673,6 +673,11 @@ describe("paying a Transfer", () => {
     expect(line.mock.calls[0][1]).toContain(`/trips/${tripId}/pay/${fromC}`);
     expect((await ask(A)).body.results).toMatchObject([{ outcome: "today" }]);
     expect(line).toHaveBeenCalledTimes(1);
+    // Summed up again, the Transfer is a new one, the debt and its limits are not.
+    await call(summary.DELETE, A, { tripId }, undefined, "DELETE");
+    await sumUp(tripId);
+    const again = (await view(tripId)).transfers.find((t) => t.from === C)!._id;
+    expect((await call(remindRoute.POST, A, { tripId, transferId: again })).body.results).toMatchObject([{ outcome: "today" }]);
   });
 });
 

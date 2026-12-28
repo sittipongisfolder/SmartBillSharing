@@ -1,5 +1,6 @@
 // lib/line.ts
 import crypto from "crypto";
+import { countLinePush } from "@/lib/lineBudget";
 import { httpFailure, NOT_CONFIGURED, recordServiceResult, thrownFailure } from "@/lib/serviceHealth";
 
 export const LINE_API = "https://api.line.me/v2/bot";
@@ -67,6 +68,8 @@ async function lineFetch(path: string, body: unknown) {
     const t = await res.text().catch(() => "");
     throw new Error(`LINE API error ${res.status}: ${t}`);
   }
+  // A reply is free; a push is one of the month's messages, whatever it holds.
+  if (path === "/message/push") await countLinePush();
 }
 
 export async function replyText(replyToken: string, text: string) {

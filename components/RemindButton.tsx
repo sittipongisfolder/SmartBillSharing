@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { BellAlertIcon } from '@heroicons/react/24/outline';
 import { useFeedback } from '@/components/ui/Feedback';
 import { api, errorText } from '@/lib/client/api';
-import { notReadySummary, remindSummary, type RemindPerson, type RemindResult } from '@/lib/client/remind';
+import { notReadySummary, remindSummary, REMINDERS_PER_BILL, type RemindPerson, type RemindResult } from '@/lib/client/remind';
 
 /**
  * Asks everyone who still owes on a bill (#147), or the sender of a trip's
@@ -36,7 +36,7 @@ export default function RemindButton({ path, owing }: { path: string; owing: str
       if (ready.length === 0) return;
       const yes = await confirm({
         title: `ทวง ${ready.length} คน?`,
-        body: `จะส่งแจ้งเตือนถึง ${ready.map((person) => person.name).join(', ')} ในแอป และทาง LINE ถ้าเชื่อมไว้ พร้อมยอดที่ค้างและลิงก์จ่าย ส่งแล้วเรียกคืนไม่ได้ และทวงได้วันละครั้ง`,
+        body: `จะส่งแจ้งเตือนถึง ${ready.map((person) => person.name).join(', ')} ในแอป และทาง LINE ถ้าเชื่อมไว้ พร้อมยอดที่ค้างและลิงก์จ่าย ส่งแล้วเรียกคืนไม่ได้ ทวงได้วันละครั้ง รวมไม่เกิน ${REMINDERS_PER_BILL} ครั้งต่อคน`,
         confirmText: 'ส่งเลย',
       });
       if (!yes) return;
@@ -60,7 +60,7 @@ export default function RemindButton({ path, owing }: { path: string; owing: str
       {people.length > 0 ? (
         <button type="button" className="btn btn-primary" onClick={() => void remind()} disabled={!canSend || step !== 'idle'}>
           <BellAlertIcon className="h-5 w-5" aria-hidden="true" />
-          {step === 'sending' ? 'กำลังทวง…' : canSend ? 'ทวงเลย' : people.some((person) => person.state === 'today') ? 'ทวงแล้ววันนี้' : 'ทวงไม่ได้'}
+          {step === 'sending' ? 'กำลังทวง…' : canSend ? 'ทวงเลย' : people.some((person) => person.state === 'today') ? 'ทวงแล้ววันนี้' : people.some((person) => person.state === 'limit') ? 'ทวงครบแล้ว' : 'ทวงไม่ได้'}
         </button>
       ) : null}
       <div role="status" className="mt-2 space-y-0.5 text-sm text-ink-soft empty:hidden">

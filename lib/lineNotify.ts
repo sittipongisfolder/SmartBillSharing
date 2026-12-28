@@ -86,6 +86,13 @@ export async function pushToUserLine(userObjectId: string, text: string) {
   }
 }
 
+/** Whether a message to this person would go to LINE at all: linked, switched on, and a User. */
+export async function isLineRecipient(userObjectId: string): Promise<boolean> {
+  await connectMongoDB();
+  const u = await User.findById(userObjectId).select(`line lineNotifyEnabled ${FINDABLE_FIELDS}`);
+  return isFindable(u) && Boolean(u?.line?.userId) && (u?.lineNotifyEnabled ?? true);
+}
+
 // Pictures the app stored itself, nothing else: LINE fetches the address, and
 // the bill's picture address once came straight from the browser.
 function canUseLineImageUrl(imageUrl: string) {

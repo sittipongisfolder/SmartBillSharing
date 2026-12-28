@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { recordAudit, userActor } from "@/lib/audit";
-import type { RemindPerson } from "@/lib/client/remind";
+import { wasReminded, type RemindPerson } from "@/lib/client/remind";
 import { peopleToRemind, remindAll, type RemindBill } from "@/lib/remind";
 import { onTransfer, refuse, type TripCall, type TripContext } from "@/lib/trip/route";
 import type { TripTransfer } from "@/models/trip";
@@ -17,6 +17,8 @@ async function asBill({ trip, transfer }: TripCall & { transfer: TripTransfer })
   const due = trip.status === "summed" ? transfer.amount : 0;
   return {
     _id: transfer._id,
+    // A reopened trip gives its Transfers new ids: the limits are for the two people on this trip.
+    remindKey: `${trip._id}:${transfer.fromId}>${transfer.toId}`,
     title: trip.name,
     payPath: `/trips/${trip._id}/pay/${transfer._id}`,
     createdBy: transfer.toId,
@@ -38,7 +40,7 @@ export const POST = (_req: NextRequest, context: Context) =>
     if (call.side !== "receiver") return refuse(403, RECEIVER_ONLY);
     const results = await remindAll(await asBill(call), call.user.name ?? "เพื่อนของคุณ");
     if (results.length === 0) return refuse(409, "รายการนี้โอนแล้ว");
-    if (results.some(({ outcome }) => outcome === "line" || outcome === "app" || outcome === "lineFailed")) {
+    if (results.some(wasReminded)) {
       await recordAudit({ actor: userActor(call.user), action: "PAYMENT_REMINDED", targetType: "trip", targetId: String(call.trip._id), meta: { people: 1 } });
     }
     return NextResponse.json({ results });
