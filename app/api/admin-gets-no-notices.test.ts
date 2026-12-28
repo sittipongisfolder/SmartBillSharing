@@ -97,7 +97,7 @@ describe("an Admin gets no bill or friend notice, by app or LINE", () => {
   const events: Array<[string, () => Promise<unknown>, string[]]> = [
     // [name, send, the non-Admin recipients who must still be told]
     ["added to a bill", () => notifyBillAddedYou({ billId: bill, actorUserId: owner }), [noRole, other].map(String)],
-    ["bill edited", () => notifyBillUpdated({ billId: bill, actorUserId: owner }), [owner, noRole, other].map(String)],
+    ["bill edited", () => notifyBillUpdated({ billId: bill, actorUserId: owner }), [noRole, other].map(String)],
     ["share marked paid (to the Admin)", () => notifyBillStatusChanged({ billId: bill, targetUserId: admin, actorUserId: owner, action: "paid" }), []],
     ["share marked paid (to a User)", () => notifyBillStatusChanged({ billId: bill, targetUserId: other, actorUserId: owner, action: "paid" }), [String(other)]],
     ["friend request to an Admin", () => notifyFriendRequest({ targetUserId: admin, fromUserId: owner }), []],
