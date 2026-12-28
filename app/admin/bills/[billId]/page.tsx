@@ -8,7 +8,7 @@ import { BillStamp, ChargeLines, Leader, PaidSoFar, Receipt, ShareStamp } from '
 import { useFeedback } from '@/components/ui/Feedback';
 import ActivityList, { type ActivityRow } from '@/components/admin/ActivityList';
 import { receiptLines, type ShownChargeLine } from '@/lib/chargeView';
-import { TRIP_STATUS_TEXT, type TripRow } from '@/lib/client/trip';
+import { TRIP_STATUS_TEXT, type AdminTrip } from '@/lib/client/trip';
 import { api, errorText } from '@/lib/client/api';
 import { isParticipantPaid } from '@/lib/billStatus';
 import { formatThaiDateTime } from '@/lib/dates';
@@ -41,7 +41,7 @@ type Bill = {
   participants: Participant[];
   receiptImageUrl?: string;
   /** The trip it is settled with; its state decides what can still change. */
-  trip?: { name: string; status: TripRow['status'] } | null;
+  trip?: AdminTrip | null;
   owner: { id: string; name: string | null; email: string | null } | null;
 };
 
@@ -83,6 +83,26 @@ export default function AdminBillPage({ params }: { params: Promise<{ billId: st
     } catch (e) {
       toast.error(errorText(e));
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmTransfer = async (trip: AdminTrip, t: AdminTrip['transfers'][number]) => {
+    const yes = await confirm({
+      title: `ยืนยันแทน ${t.to} ว่าได้รับเงินแล้ว?`,
+      body: `${t.from} โอน ${formatAmount(t.amount)} บาทให้ ${t.to} ทั้งสองคนจะได้แจ้งเตือน และคุณเปลี่ยนกลับเองไม่ได้ ใช้เมื่อผู้รับติดต่อไม่ได้และเห็นหลักฐานการโอนแล้ว`,
+      confirmText: 'ยืนยันแทนผู้รับ',
+      danger: true,
+    });
+    if (!yes) return;
+    setBusy(true);
+    try {
+      await api(`/api/admin/trips/${trip._id}/transfers/${t._id}`, { method: 'PATCH' });
+      toast.ok('ยืนยันการโอนแล้ว');
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      await load();
       setBusy(false);
     }
   };
@@ -204,6 +224,40 @@ export default function AdminBillPage({ params }: { params: Promise<{ billId: st
               })}
             </ul>
           </section>
+
+          {bill.trip && bill.trip.transfers.length > 0 ? (
+            <section className="panel px-4 py-3" aria-labelledby="trip-title">
+              <h2 id="trip-title" className="font-bold text-ink break-words">
+                การโอนของทริป {bill.trip.name}
+              </h2>
+              <ul className="divide-y divide-line-soft">
+                {bill.trip.transfers.map((t) => (
+                  <li key={t._id} className="flex flex-wrap items-center gap-3 py-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words font-medium text-ink">
+                        {t.from} โอนให้ {t.to}
+                      </p>
+                      <p className="amount text-sm text-ink-soft">{formatAmount(t.amount)}</p>
+                      {t.paid ? (
+                        <p className="text-sm text-ink-soft">{t.byAdmin ? 'ผู้ดูแลระบบยืนยัน' : t.byHand ? 'ผู้รับยืนยัน' : 'สลิปผ่านการตรวจ'}</p>
+                      ) : null}
+                    </div>
+                    {t.slip ? (
+                      <a href={t.slip.imageUrl} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
+                        สลิป{t.slip.verified ? '' : ' (ไม่ผ่าน)'}
+                      </a>
+                    ) : null}
+                    <ShareStamp paid={t.paid} />
+                    {!t.paid && bill.trip ? (
+                      <button type="button" className="btn btn-quiet btn-sm" disabled={busy} onClick={() => void confirmTransfer(bill.trip!, t)}>
+                        ยืนยันแทนผู้รับ
+                      </button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
 
           <section className="panel p-4" aria-labelledby="manage-title">
             <h2 id="manage-title" className="font-bold text-ink">

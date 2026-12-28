@@ -16,6 +16,8 @@ export type TripTransfer = {
   paidAt?: Date;
   /** The receiver said so, without a slip that passed. */
   byHand?: boolean;
+  /** With byHand: an Admin said so in place of the receiver. */
+  byAdmin?: boolean;
   /** References of refused slips whose money did reach the receiver: their word may stand for them. */
   reached?: string[];
   /** The last slip sent, passed or not. For its sender and receiver only. */
@@ -46,6 +48,7 @@ const transferSchema = new Schema<TripTransfer>({
   status: { type: String, enum: ["unpaid", "paid"], default: "unpaid" },
   paidAt: { type: Date },
   byHand: { type: Boolean },
+  byAdmin: { type: Boolean },
   reached: { type: [String], default: undefined },
   slip: {
     type: new Schema(

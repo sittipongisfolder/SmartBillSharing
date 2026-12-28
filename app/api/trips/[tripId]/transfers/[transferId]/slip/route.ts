@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { recordAudit, userActor } from "@/lib/audit";
+import { deleteByPublicId } from "@/lib/cloudinary";
 import { formatAmount, toSatang } from "@/lib/money";
 import { consumeRateLimit, minutesText, RATE_LIMITS } from "@/lib/rateLimit";
 import { hasPayout, matchPayee, slipokCheckSlip, slipPredates, slipProblem, uploadSlipToCloudinary } from "@/lib/slipCheck";
@@ -54,7 +55,14 @@ export const POST = (req: NextRequest, context: TripContext<{ tripId: string; tr
     const picture = await uploadSlipToCloudinary({ file, folder: `trips/${tripId}`, name: `${transferId}_${reference}` });
     const stored = { reference, checkedAt: new Date(), verified, ...picture };
     const claim = verified ? await claimSlipReference(reference, tripId, participantKey, "tripId") : false;
-    if (verified && !claim) return refuse(409, USED_TEXT);
+    /** No record will hold this picture, unless the same slip was sent here before. */
+    const dropPicture = async () => {
+      if ((await transferNow())?.slip?.publicId !== picture.publicId) await deleteByPublicId(picture.publicId);
+    };
+    if (verified && !claim) {
+      await dropPicture();
+      return refuse(409, USED_TEXT);
+    }
 
     // Should this throw, the slip stays claimed for this Transfer: sent again, it passes.
     const confirmed = verified && (await confirmTransfer(tripId, transferId, { slip: stored }));
@@ -99,6 +107,7 @@ export const POST = (req: NextRequest, context: TripContext<{ tripId: string; tr
       // Confirmed meanwhile by the same slip sent twice, or by the receiver, who then meant this money: it stays used.
       if (!paid || !(now.byHand || now.slip?.reference === reference)) {
         if (claim === "new") await releaseSlipReference(reference, tripId, participantKey, "tripId");
+        await dropPicture();
         return refuse(409, paid ? PAID_TEXT : "ทริปนี้ถูกเปิดกลับมาแก้ระหว่างตรวจสลิป กรุณาเก็บสลิปไว้ แล้วแจ้งผู้รับหลังสรุปใหม่");
       }
     }

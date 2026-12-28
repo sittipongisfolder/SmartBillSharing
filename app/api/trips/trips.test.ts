@@ -4,11 +4,12 @@ import { NextRequest } from "next/server";
 
 // The routes, the store and the database are real; who is signed in, LINE,
 // SlipOK and Cloudinary are not.
-const { getServerSession, line, slip, pictures } = vi.hoisted(() => ({
+const { getServerSession, line, slip, pictures, dropped } = vi.hoisted(() => ({
   getServerSession: vi.fn(),
   line: vi.fn<(to: string, text: string) => Promise<{ ok: true }>>(async () => ({ ok: true })),
   slip: { upload: null as null | (() => Promise<unknown>), now: {} as object, during: null as null | (() => Promise<unknown>) },
   pictures: [] as string[],
+  dropped: [] as string[],
 }));
 vi.mock("next-auth", () => ({ getServerSession }));
 vi.mock("@/lib/authOptions", () => ({ authOptions: {} }));
@@ -26,7 +27,7 @@ vi.mock("@/lib/slipCheck", async (original) => ({
     return { imageUrl: `https://res.cloudinary.com/x/image/upload/v1/smartbill/slips/${folder}/${name}.jpg`, publicId: `smartbill/slips/${folder}/${name}` };
   },
 }));
-vi.mock("@/lib/cloudinary", async (original) => ({ ...(await original<object>()), destroyPicture: async () => undefined }));
+vi.mock("@/lib/cloudinary", async (original) => ({ ...(await original<object>()), destroyPicture: async () => undefined, deleteByPublicId: async (id: string) => void dropped.push(id) }));
 
 import * as trips from "@/app/api/trips/route";
 import * as tripRoute from "@/app/api/trips/[tripId]/route";
@@ -42,6 +43,7 @@ import * as billSlip from "@/app/api/bills/[billId]/slip-check/route";
 import * as billRemind from "@/app/api/bills/[billId]/remind/route";
 import * as invite from "@/app/api/bills/[billId]/invite/route";
 import * as adminBill from "@/app/api/admin/bills/[billId]/route";
+import * as adminTransfer from "@/app/api/admin/trips/[tripId]/transfers/[transferId]/route";
 import * as overview from "@/app/api/admin/overview/route";
 import * as cron from "@/app/api/cron/daily-unpaid-summary/route";
 import { eraseAccount } from "@/lib/eraseAccount";
@@ -74,6 +76,7 @@ beforeEach(async () => {
   await clearTestMongo();
   line.mockClear();
   pictures.length = 0;
+  dropped.length = 0;
   slip.now = {};
   slip.during = null;
   slip.upload = null;
@@ -610,6 +613,37 @@ describe("paying a Transfer", () => {
     };
     expect((await pay(tripId, fromC, C)).status).toBe(409);
     expect((await SlipReference.find().lean()).map((r) => r.reference)).toEqual(["REF2"]);
+    expect(dropped).toEqual([`smartbill/slips/trips/${tripId}/${fromC}_REF1`]);
+  });
+
+  it("frees on reopening only slips of the Transfers it undid", async () => {
+    const { tripId } = await summedTrip();
+    const real = Bill.updateMany.bind(Bill);
+    // A reopening that stalls while the trip is summed up again and paid.
+    const spy = vi.spyOn(Bill, "updateMany").mockImplementationOnce((async (...args: Parameters<typeof real>) => {
+      expect((await sumUp(tripId)).status).toBe(200);
+      slip.now = goodSlip(1300);
+      expect((await pay(tripId, (await view(tripId)).transfers.find((t) => t.from === C)!._id, C)).status).toBe(200);
+      return real(...args);
+    }) as never);
+    await store.reopen(tripId, A);
+    spy.mockRestore();
+    expect(await SlipReference.countDocuments({ reference: "REF1" })).toBe(1);
+    // Its lock is the later Summary's, and stays.
+    expect(await Bill.countDocuments({ tripId, tripLock: null })).toBe(0);
+  });
+
+  it("stands though noting its slip fails, and asking again finishes that", async () => {
+    const { tripId, fromC } = await summedTrip();
+    slip.now = goodSlip(1290);
+    await pay(tripId, fromC, C);
+    const say = () => call(transferRoute.PATCH, A, { tripId, transferId: fromC }, { received: true }, "PATCH");
+    const spy = vi.spyOn(SlipReference, "create").mockRejectedValueOnce(new Error("down") as never);
+    expect((await say()).status).toBe(200);
+    spy.mockRestore();
+    expect(await SlipReference.countDocuments()).toBe(0);
+    expect((await say()).status).toBe(409);
+    expect(await SlipReference.countDocuments()).toBe(1);
   });
 
   it("is never followed by a reopening, also when it was taken back", async () => {
@@ -660,7 +694,35 @@ describe("the rest of the app", () => {
 
   it("names the trip on an Admin's page of the bill", async () => {
     const { hotel } = await summedTrip();
-    expect(((await call(adminBill.GET, ADMIN, { billId: hotel }, undefined, "GET")).body.bill as { trip: unknown }).trip).toEqual({ name: "เขาใหญ่", status: "summed" });
+    expect(((await call(adminBill.GET, ADMIN, { billId: hotel }, undefined, "GET")).body.bill as { trip: unknown }).trip).toMatchObject({
+      name: "เขาใหญ่",
+      status: "summed",
+      transfers: expect.arrayContaining([expect.objectContaining({ from: "Cat", to: "Ann", amount: 1300, paid: false, slip: null })]),
+    });
+  });
+
+  it("lets an Admin confirm in place of the receiver, says so to both, and closes the trip with the last one", async () => {
+    const { tripId, hotel, fromB, fromC } = await summedTrip();
+    const asAdmin = (transferId: string, as = ADMIN) => call(adminTransfer.PATCH, as, { tripId, transferId }, undefined, "PATCH");
+    expect([(await asAdmin(fromC, A)).status, (await asAdmin(fromC, C)).status, (await asAdmin(String(oid()))).status]).toEqual([403, 403, 404]);
+    expect((await view(tripId)).transfers.map((t) => t.status)).toEqual(["unpaid", "unpaid"]);
+
+    // A refused slip that did reach Ann is used up, as by her own word.
+    slip.now = goodSlip(1290);
+    await call(slipRoute.POST, C, { tripId, transferId: fromC }, slipForm());
+    expect(await asAdmin(fromC)).toMatchObject({ status: 200, body: { closed: false } });
+    expect((await asAdmin(fromC)).status).toBe(409);
+    expect(await SlipReference.countDocuments({ reference: "REF1" })).toBe(1);
+    expect((await view(tripId)).transfers.find((t) => t._id === fromC)).toMatchObject({ status: "paid", byHand: true, byAdmin: true });
+    for (const person of [A, C]) expect((await notices(person, "TRIP_UPDATED")).at(-1)!.message).toContain("ผู้ดูแลระบบยืนยัน");
+    expect(await db().collection("auditlogs").countDocuments({ action: "ADMIN_TRANSFER_CONFIRMED", actorId: ADMIN, targetId: tripId })).toBe(1);
+
+    // The receiver came back: their word stands over it.
+    await call(transferRoute.PATCH, A, { tripId, transferId: fromC }, { received: false }, "PATCH");
+    expect((await view(tripId)).transfers.find((t) => t._id === fromC)).toMatchObject({ status: "unpaid", byAdmin: false });
+    await asAdmin(fromC);
+    expect((await asAdmin(fromB)).body.closed).toBe(true);
+    expect((await Bill.findById(hotel).lean())!.billStatus).toBe("paid");
   });
 
   it("erases nobody whose trip is not settled; afterwards they are a Deleted user on it", async () => {

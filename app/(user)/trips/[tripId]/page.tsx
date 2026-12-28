@@ -144,7 +144,7 @@ function Transfers({ trip, onChanged, onShowSlip }: { trip: TripView; onChanged:
                 <span className="amount shrink-0 font-semibold text-ink">{formatAmount(t.amount)}</span>
               </TransferLine>
               <p className={`text-sm font-semibold ${paid ? 'text-paid' : 'text-owe'}`}>
-                {paid ? `โอนแล้ว ${t.byHand ? '(ผู้รับยืนยัน)' : '(สลิปผ่านการตรวจ)'}` : 'ยังไม่โอน'}
+                {paid ? `โอนแล้ว ${t.byAdmin ? '(ผู้ดูแลระบบยืนยัน)' : t.byHand ? '(ผู้รับยืนยัน)' : '(สลิปผ่านการตรวจ)'}` : 'ยังไม่โอน'}
               </p>
               {t.slip || (mine && trip.status === 'summed') ? (
                 <div className="mt-2 flex flex-wrap items-start gap-2">
