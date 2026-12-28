@@ -4,11 +4,12 @@ import { NextRequest } from "next/server";
 
 // The routes, the store and the database are real; who is signed in, LINE,
 // SlipOK and Cloudinary are not.
-const { getServerSession, line, slip, pictures } = vi.hoisted(() => ({
+const { getServerSession, line, slip, pictures, dropped } = vi.hoisted(() => ({
   getServerSession: vi.fn(),
   line: vi.fn<(to: string, text: string) => Promise<{ ok: true }>>(async () => ({ ok: true })),
   slip: { upload: null as null | (() => Promise<unknown>), now: {} as object, during: null as null | (() => Promise<unknown>) },
   pictures: [] as string[],
+  dropped: [] as string[],
 }));
 vi.mock("next-auth", () => ({ getServerSession }));
 vi.mock("@/lib/authOptions", () => ({ authOptions: {} }));
@@ -26,7 +27,7 @@ vi.mock("@/lib/slipCheck", async (original) => ({
     return { imageUrl: `https://res.cloudinary.com/x/image/upload/v1/smartbill/slips/${folder}/${name}.jpg`, publicId: `smartbill/slips/${folder}/${name}` };
   },
 }));
-vi.mock("@/lib/cloudinary", async (original) => ({ ...(await original<object>()), destroyPicture: async () => undefined }));
+vi.mock("@/lib/cloudinary", async (original) => ({ ...(await original<object>()), destroyPicture: async () => undefined, deleteByPublicId: async (id: string) => void dropped.push(id) }));
 
 import * as trips from "@/app/api/trips/route";
 import * as tripRoute from "@/app/api/trips/[tripId]/route";
@@ -75,6 +76,7 @@ beforeEach(async () => {
   await clearTestMongo();
   line.mockClear();
   pictures.length = 0;
+  dropped.length = 0;
   slip.now = {};
   slip.during = null;
   slip.upload = null;
@@ -611,6 +613,37 @@ describe("paying a Transfer", () => {
     };
     expect((await pay(tripId, fromC, C)).status).toBe(409);
     expect((await SlipReference.find().lean()).map((r) => r.reference)).toEqual(["REF2"]);
+    expect(dropped).toEqual([`smartbill/slips/trips/${tripId}/${fromC}_REF1`]);
+  });
+
+  it("frees on reopening only slips of the Transfers it undid", async () => {
+    const { tripId } = await summedTrip();
+    const real = Bill.updateMany.bind(Bill);
+    // A reopening that stalls while the trip is summed up again and paid.
+    const spy = vi.spyOn(Bill, "updateMany").mockImplementationOnce((async (...args: Parameters<typeof real>) => {
+      expect((await sumUp(tripId)).status).toBe(200);
+      slip.now = goodSlip(1300);
+      expect((await pay(tripId, (await view(tripId)).transfers.find((t) => t.from === C)!._id, C)).status).toBe(200);
+      return real(...args);
+    }) as never);
+    await store.reopen(tripId, A);
+    spy.mockRestore();
+    expect(await SlipReference.countDocuments({ reference: "REF1" })).toBe(1);
+    // Its lock is the later Summary's, and stays.
+    expect(await Bill.countDocuments({ tripId, tripLock: null })).toBe(0);
+  });
+
+  it("stands though noting its slip fails, and asking again finishes that", async () => {
+    const { tripId, fromC } = await summedTrip();
+    slip.now = goodSlip(1290);
+    await pay(tripId, fromC, C);
+    const say = () => call(transferRoute.PATCH, A, { tripId, transferId: fromC }, { received: true }, "PATCH");
+    const spy = vi.spyOn(SlipReference, "create").mockRejectedValueOnce(new Error("down") as never);
+    expect((await say()).status).toBe(200);
+    spy.mockRestore();
+    expect(await SlipReference.countDocuments()).toBe(0);
+    expect((await say()).status).toBe(409);
+    expect(await SlipReference.countDocuments()).toBe(1);
   });
 
   it("is never followed by a reopening, also when it was taken back", async () => {

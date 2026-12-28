@@ -222,16 +222,17 @@ export async function reopen(tripId: string, makerId: string): Promise<{ ok: tru
   if (!found) return refused(404, NO_TRIP_TEXT);
   if (String(found.makerId) !== makerId) return refused(403, "คนสร้างทริปเท่านั้นที่เปิดทริปกลับได้");
   if (await anyDeleted(found.people.map(String))) return refused(409, DELETED_OWES_TEXT);
-  const written = await Trip.updateOne(
+  // Answers with the trip as it was: its own lock and Transfers are undone, never those of a later Summary.
+  const was = await Trip.findOneAndUpdate(
     { _id: tripId, status: "summed", confirmedAt: null },
     { $set: { status: "open", transfers: [] }, $unset: { summedAt: "" } },
-  );
-  if (written.modifiedCount !== 1) {
+  ).lean<ITrip>();
+  if (!was) {
     return refused(409, found.status === "open" ? "ทริปนี้ยังไม่ได้สรุป" : "มีคนโอนแล้ว จึงเปิดทริปกลับไม่ได้ ถ้าลืมบิลไหน ให้สร้างเป็นบิลแยก");
   }
-  await unlockBills(found);
+  await unlockBills(was);
   // Nothing was ever confirmed, so a slip claimed by a check that broke off paid nothing.
-  await SlipReference.deleteMany({ tripId: found._id });
+  await SlipReference.deleteMany({ tripId: was._id, participantKey: { $in: was.transfers.map((t) => `transfer:${t._id}`) } });
   return { ok: true };
 }
 
@@ -288,14 +289,20 @@ export async function confirmTransfer(tripId: string, transferId: string, how: {
 /**
  * Confirms one Transfer without a slip: the receiver's word, or an Admin's in
  * their place. Refused slips that did reach the receiver may be the money that
- * is meant, so those pay nothing else.
+ * is meant, so those pay nothing else. A claim that fails is logged and does not
+ * undo the word; asking again finishes it. False when it was confirmed already.
  */
 export async function confirmByHand(tripId: string, transferId: string, byAdmin = false): Promise<boolean> {
-  if (!(await confirmTransfer(tripId, transferId, { byHand: true, byAdmin }))) return false;
+  const written = await confirmTransfer(tripId, transferId, { byHand: true, byAdmin });
   // Read now: one may have been checked meanwhile. The slip route looks the other way round.
-  const now = (await Trip.findById(tripId).lean<ITrip>())?.transfers.find((t) => String(t._id) === transferId);
-  for (const reference of now?.reached ?? []) await claimSlipReference(reference, tripId, `transfer:${transferId}`, "tripId");
-  return true;
+  try {
+    const now = (await Trip.findById(tripId).lean<ITrip>())?.transfers.find((t) => String(t._id) === transferId);
+    const meant = now?.status === "paid" && now.byHand ? (now.reached ?? []) : [];
+    for (const reference of meant) await claimSlipReference(reference, tripId, `transfer:${transferId}`, "tripId");
+  } catch (error) {
+    console.error("Trip slip claim failed:", error instanceof Error ? error.name : "unknown");
+  }
+  return written;
 }
 
 /** The receiver takes a confirmation back, while the trip has another open Transfer. */
