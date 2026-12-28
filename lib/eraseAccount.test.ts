@@ -827,6 +827,8 @@ describe("eraseAccount: a run that stops half way", () => {
       "Notification.updateMany",
       "NotificationSettings.deleteMany",
       "LineLinkCode.deleteMany",
+      // The invitations to the person's shared rounds, in other people's bells.
+      "Notification.deleteMany",
       "Invite.updateMany",
       "AuditLog.updateMany",
       "User.replaceOne",
@@ -836,6 +838,8 @@ describe("eraseAccount: a run that stops half way", () => {
       "Notification.updateMany",
       "NotificationSettings.deleteMany",
       "LineLinkCode.deleteMany",
+      // The invitations to the person's shared rounds, in other people's bells.
+      "Notification.deleteMany",
       "Invite.updateMany",
       "AuditLog.updateMany",
     ]);

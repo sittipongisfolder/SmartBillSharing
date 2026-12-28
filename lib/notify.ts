@@ -19,6 +19,7 @@ type NotificationType =
   | 'BILL_CLOSED'
   | 'DAILY_UNPAID_SUMMARY'
   | 'PAYMENT_REMINDER'
+  | 'LUNCH_ROUND'
   | 'TRIP_ADDED'
   | 'TRIP_UPDATED'
   | 'TRIP_SUMMED'
@@ -113,6 +114,7 @@ const DEFAULT_TYPES: NotificationType[] = [
   'TRIP_UPDATED',
   'TRIP_SUMMED',
   'TRIP_CLOSED',
+  'LUNCH_ROUND',
   'FRIEND_REQUEST',
 ];
 
@@ -351,6 +353,18 @@ export async function sendTripNotice(args: {
   if (args.once && (await Notification.exists({ userId, type: args.type, href }))) return;
   await createOnce({ userId, type: args.type, title: args.title, message: args.message, href, dedupe: false });
   if (args.line) await pushToUserLine(args.userId, `🧳 ${args.message}\n\nเปิดทริป: ${APP_URL}${href}`);
+}
+
+/** One person's notice about a shared round of "กินไหนดี" (#177): in the app only, never by LINE. A failure stops nothing. */
+export async function sendLunchNotice(args: { roundId: string; userId: string; title: string; message: string }): Promise<void> {
+  try {
+    await connectMongoDB();
+    const userId = toId(args.userId);
+    if (!(await isEnabled(userId, 'LUNCH_ROUND'))) return;
+    await createOnce({ userId, type: 'LUNCH_ROUND', title: args.title, message: args.message, href: `/lunch/rounds/${args.roundId}`, dedupe: false });
+  } catch (error) {
+    console.error('Lunch notice failed:', error instanceof Error ? error.name : 'unknown');
+  }
 }
 
 /** ✅ 0) หัวบิลสร้างบิลสำเร็จ */

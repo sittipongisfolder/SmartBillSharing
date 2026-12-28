@@ -21,6 +21,7 @@ const ALL_TYPES = [
   'TRIP_UPDATED',
   'TRIP_SUMMED',
   'TRIP_CLOSED',
+  'LUNCH_ROUND',
   'FRIEND_REQUEST',
 ] as const satisfies readonly NotificationType[];
 

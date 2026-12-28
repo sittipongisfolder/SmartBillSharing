@@ -38,6 +38,7 @@ import Invite from "@/models/invite";
 import LineLinkCode from "@/models/lineLinkCode";
 import Notification from "@/models/notification";
 import LunchPlace from "@/models/lunchPlace";
+import LunchRound from "@/models/lunchRound";
 import NotificationSettings from "@/models/notificationSettings";
 import Trip, { type ITrip } from "@/models/trip";
 import User from "@/models/user";
@@ -98,6 +99,13 @@ export const ERASE_MAP: Record<string, Record<string, string>> = {
   Invite: { createdBy: "keep the row; revoke it", participantId: "keep: the id of a participant row" },
   LineLinkCode: { userId: "delete the row" },
   LunchPlace: { ownerId: "delete the row", mapUrl: "deleted with the row: the address of a map" },
+  // A round lives 24 hours; the person leaves the ones that are still there at once.
+  LunchRound: {
+    makerId: "delete the row",
+    people: "remove the person from other people's rounds",
+    "strikes.userId": "remove the strike from other people's rounds",
+    "shops.mapUrl": "keep: the address of a map; deleted with the maker's rows",
+  },
   Notification: { userId: "delete the row", fromUserId: "keep the row; remove the field" },
   NotificationSettings: { userId: "delete the row" },
   // "user:<id>" and a bank reference: nothing personal once the account is anonymous.
@@ -614,6 +622,11 @@ async function eraseRecords(person: Person): Promise<void> {
   await NotificationSettings.deleteMany({ userId: id });
   await LineLinkCode.deleteMany({ userId: id });
   await LunchPlace.deleteMany({ ownerId: id });
+  // The invitations name the maker: they go with the rounds.
+  const rounds = await LunchRound.find({ makerId: id }).select("_id").lean();
+  await Notification.deleteMany({ type: "LUNCH_ROUND", href: { $in: rounds.map((round) => `/lunch/rounds/${round._id}`) } });
+  await LunchRound.deleteMany({ makerId: id });
+  await LunchRound.updateMany({ people: id }, { $pull: { people: id, strikes: { userId: id } }, $inc: { __v: 1 } });
   await EmailVerification.deleteMany({ kind: "confirm", userId: id });
   await Invite.updateMany({ createdBy: id, revoked: { $ne: true } }, { $set: { revoked: true } });
   for (const { filter, change } of auditScrubs(person)) await AuditLog.updateMany(filter, change);
