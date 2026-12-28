@@ -51,6 +51,8 @@ const billId = t.billId;
 const added = () => notifyBillAddedYou({ billId, actorUserId: t.olive });
 const created = () => notifyBillCreatedOwner({ billId, ownerUserId: t.olive });
 const updated = () => notifyBillUpdated({ billId, actorUserId: t.olive, hint: "ชื่อบิล" });
+/** Somebody else's edit, so the Owner is told too. No page can do this today. */
+const updatedByAnn = () => notifyBillUpdated({ billId, actorUserId: t.ann, hint: "ชื่อบิล" });
 const markedPaid = () => notifyBillStatusChanged({ billId, targetUserId: t.ann, actorUserId: t.olive, action: "paid" });
 const slipSent = () => notifyBillStatusChanged({ billId, targetUserId: t.ann, actorUserId: t.ann, action: "slip_uploaded" });
 const guestPaid = () => notifyGuestPaidToOwner({ billId, guestId: t.guest, guestName: "Gus", action: "paid" });
@@ -78,8 +80,11 @@ describe("a bill without Charge lines: each text is the one from before them", (
       ["Olive", `✅ สร้างบิลสำเร็จ\nบิล: Dinner\n\nลูกบิลและยอด:\n1. Ann: ฿100.00\n2. Bob: ฿100.00\n3. Gus: ฿100.00\n\n${HEAD}${PENDING}\n\n${LINKS}`],
     ]],
     ["bill edited", updated, [
-      ["Olive", `✏️ คุณแก้ไขบิลนี้แล้ว\nรายละเอียด: ชื่อบิล\n\n${HEAD}${PENDING}\n\nเปิดบิลนี้:`],
       ["Ann", `✏️ บิลถูกแก้ไข\nรายละเอียด: ชื่อบิล\n\n${unpaidDetail}\n\nเปิดบิลนี้:`],
+      ["Bob", `✏️ บิลถูกแก้ไข\nรายละเอียด: ชื่อบิล\n\n${paidDetail}\n\nเปิดบิลนี้:`],
+    ]],
+    ["bill edited by somebody else", updatedByAnn, [
+      ["Olive", `✏️ บิลของคุณถูกแก้ไขโดย Ann\nรายละเอียด: ชื่อบิล\n\n${HEAD}${PENDING}\n\nเปิดบิลนี้:`],
       ["Bob", `✏️ บิลถูกแก้ไข\nรายละเอียด: ชื่อบิล\n\n${paidDetail}\n\nเปิดบิลนี้:`],
     ]],
     ["marked paid, to the person", markedPaid, [
@@ -190,7 +195,7 @@ describe("a bill with Charge lines", () => {
   it("the texts that state no Share of the reader hold no parts", async () => {
     await storeWithLines();
     await created();
-    await updated();
+    await updatedByAnn();
     await guestPaid();
     const toOlive = sent.filter(([to]) => to === "Olive").map(([, text]) => text);
     expect(toOlive).toHaveLength(3);
@@ -275,7 +280,7 @@ describe("LINE's limit for one text", () => {
     expect(text.match(/^\d+\. .+: ฿100,000\.00$/gmu)).toHaveLength(49);
   });
 
-  it.each<[string, () => Promise<unknown>]>([["the Owner's list", created], ["edited", updated], ["a Guest paid", guestPaid]])(
+  it.each<[string, () => Promise<unknown>]>([["the Owner's list", created], ["edited", updatedByAnn], ["a Guest paid", guestPaid]])(
     "a title without a stored maximum is cut for the Owner too: %s",
     async (_name, send) => {
       await storeWithLines({}, {}, { title: "ข".repeat(5000) });

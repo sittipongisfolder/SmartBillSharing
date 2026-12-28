@@ -428,32 +428,24 @@ export async function notifyBillUpdated(params: { billId: ObjectIdLike; actorUse
     recipientIdSet.add(String(p.userId));
   }
   if (ownerIdStr) recipientIdSet.add(ownerIdStr);
-  recipientIdSet.add(actorIdStr);
+  // The person who made the edit knows of it.
+  recipientIdSet.delete(actorIdStr);
 
   for (const uidStr of recipientIdSet) {
     const uid = toId(uidStr);
     if (!(await isEnabled(uid, 'BILL_UPDATED'))) continue;
 
-    const isActor = uidStr === actorIdStr;
     const isOwner = ownerIdStr !== '' && uidStr === ownerIdStr;
 
-    const title = isActor
-      ? 'คุณแก้ไขบิลแล้ว'
-      : isOwner
-        ? 'บิลของคุณมีการแก้ไข'
-        : 'บิลมีการแก้ไข';
+    const title = isOwner ? 'บิลของคุณมีการแก้ไข' : 'บิลมีการแก้ไข';
 
-    const message = isActor
+    const message = isOwner
       ? hint
-        ? `คุณแก้ไขบิล "${bill.title}": ${hint}`
-        : `คุณแก้ไขบิล "${bill.title}"`
-      : isOwner
-        ? hint
-          ? `${actorName} แก้ไขบิล "${bill.title}": ${hint}`
-          : `${actorName} แก้ไขบิล "${bill.title}"`
-        : hint
-          ? `บิล "${bill.title}" มีการแก้ไข: ${hint}`
-          : `บิล "${bill.title}" มีการแก้ไขรายละเอียด`;
+        ? `${actorName} แก้ไขบิล "${bill.title}": ${hint}`
+        : `${actorName} แก้ไขบิล "${bill.title}"`
+      : hint
+        ? `บิล "${bill.title}" มีการแก้ไข: ${hint}`
+        : `บิล "${bill.title}" มีการแก้ไขรายละเอียด`;
 
     const created = await createOnce({
       userId: uid,
@@ -465,11 +457,7 @@ export async function notifyBillUpdated(params: { billId: ObjectIdLike; actorUse
     });
 
     if (created) {
-      const lineHeading = isActor
-        ? '✏️ คุณแก้ไขบิลนี้แล้ว'
-        : isOwner
-          ? `✏️ บิลของคุณถูกแก้ไขโดย ${actorName}`
-          : '✏️ บิลถูกแก้ไข';
+      const lineHeading = isOwner ? `✏️ บิลของคุณถูกแก้ไขโดย ${actorName}` : '✏️ บิลถูกแก้ไข';
 
       const detail = isOwner ? buildLineOwnerDetail(bill).detail : buildLineBillDetail(bill, uid).detail;
 
