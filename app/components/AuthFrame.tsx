@@ -80,13 +80,13 @@ function PhoneIntro() {
         <div className="[&_a]:text-white">
           <Wordmark href="/" />
         </div>
-        <p className="mt-3 font-display text-[2.25rem] font-bold leading-[1.15]">{HEADLINE}</p>
-        <p className="mt-2 text-[0.9375rem] leading-relaxed text-white/85">{ABOUT}</p>
-        <div aria-hidden="true" className="-mb-6 mt-6 grid select-none grid-cols-3 text-ink short:hidden">
+        <p className="mt-3 compact:mt-2 font-display text-[2.25rem] compact:text-[1.875rem] font-bold leading-[1.15]">{HEADLINE}</p>
+        <p className="mt-2 compact:mt-1 text-[0.9375rem] leading-relaxed compact:leading-snug text-white/85">{ABOUT}</p>
+        <div aria-hidden="true" className="-mb-6 mt-6 compact:mt-3 grid select-none grid-cols-3 text-ink short:hidden">
           {PIECES.map(({ digit, name, paid, tear }) => (
-            <div key={name} className={`torn-piece bg-paper pb-14 pt-3 text-center ${tear}`}>
-              <p className="font-display text-[4.5rem] font-bold leading-[0.95] tracking-tight">{digit}</p>
-              <p className="mx-4 mt-2 border-t-2 border-dashed border-line pt-2 text-sm leading-snug text-ink-soft">{name}</p>
+            <div key={name} className={`torn-piece bg-paper pb-14 pt-3 compact:pb-12 compact:pt-2 text-center ${tear}`}>
+              <p className="font-display text-[4.5rem] compact:text-[3.25rem] font-bold leading-[0.95] tracking-tight">{digit}</p>
+              <p className="mx-4 mt-2 compact:mt-1 border-t-2 border-dashed border-line pt-2 compact:pt-1 text-sm leading-snug text-ink-soft">{name}</p>
               <p className="amount text-lg font-bold leading-snug">100.00</p>
               <p className={`font-display text-sm font-bold leading-snug ${paid ? 'text-paid' : 'text-owe'}`}>{paid ? 'จ่ายแล้ว' : 'ยังไม่จ่าย'}</p>
             </div>
@@ -132,7 +132,7 @@ export default function AuthFrame({
 
       {intro ? <PhoneIntro /> : null}
 
-      <main className={`flex flex-col px-5 sm:px-10 lg:justify-center lg:py-10 ${intro ? 'torn-head relative bg-table pb-8 pt-9 lg:bg-transparent lg:pt-10' : 'justify-center py-10'}`}>
+      <main className={`flex flex-col px-5 sm:px-10 lg:justify-center lg:py-10 ${intro ? 'torn-head relative bg-table pb-8 pt-9 max-lg:compact:pt-6 lg:bg-transparent lg:pt-10' : 'justify-center py-10'}`}>
         <div className="mx-auto w-full max-w-sm">
           {intro ? null : (
             <div className="lg:hidden">
