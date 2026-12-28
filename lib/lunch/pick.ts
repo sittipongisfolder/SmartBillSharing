@@ -103,6 +103,14 @@ export function pickOne<T>(pool: T[], random: () => number = Math.random): T | n
   return pool.length === 0 ? null : pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
 }
 
+/** Up to `most` shops of the pool, drawn at random, each once: the short list of a shared round. */
+export function drawSome<T>(pool: T[], most: number, random: () => number = Math.random): T[] {
+  const left = [...pool];
+  const drawn: T[] = [];
+  while (drawn.length < most && left.length > 0) drawn.push(...left.splice(Math.min(left.length - 1, Math.floor(random() * left.length)), 1));
+  return drawn;
+}
+
 /** "350 ม." or "1.2 กม.". */
 export function distanceText(metres: number): string {
   const tens = Math.max(10, Math.round(metres / 10) * 10);

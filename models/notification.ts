@@ -8,6 +8,7 @@ export type NotificationType =
   | 'BILL_CLOSED'
   | 'DAILY_UNPAID_SUMMARY'
   | 'PAYMENT_REMINDER'
+  | 'LUNCH_ROUND'
   | 'TRIP_ADDED'
   | 'TRIP_UPDATED'
   | 'TRIP_SUMMED'

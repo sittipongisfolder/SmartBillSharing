@@ -18,6 +18,7 @@ vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("@/lib/notify", () => {
   const send = vi.fn(async () => undefined);
   return {
+    sendLunchNotice: send,
     notifyBillCreatedOwner: send,
     notifyBillAddedYou: send,
     notifyBillUpdated: send,
@@ -85,7 +86,12 @@ const CLASSES: Record<string, Class> = {
   "ocr/upload-receipt": "user",
   "lunch": "user",
   "lunch/places": "user",
+  "lunch/turn": "user",
   "lunch/places/[placeId]": "user",
+  "lunch/rounds": "user",
+  "lunch/rounds/[roundId]": "user",
+  "lunch/rounds/[roundId]/strike": "user",
+  "lunch/rounds/[roundId]/spin": "user",
   "trips": "user",
   "trips/[tripId]": "user",
   "trips/[tripId]/bills": "user",
@@ -150,6 +156,8 @@ const activeBill = id();
 const draftBill = id();
 const guestDraft = id();
 const ownPlace = id();
+const ownRound = id();
+const ROUND_SHOPS = [1, 2, 3].map((n) => ({ key: `osm:node/${n}`, name: `Shop ${n}` }));
 const emptyTrip = id();
 const billTrip = id(); // holds tripBill
 const tripBill = id();
@@ -233,6 +241,7 @@ async function seed() {
   const transfer = (_id: mongoose.Types.ObjectId, fromId: mongoose.Types.ObjectId, toId: mongoose.Types.ObjectId) => ({ _id, fromId, toId, amount: 60, status: "unpaid" });
   const trip = (_id: mongoose.Types.ObjectId, extra: object = {}) => ({ _id, name: "Trip", makerId: me, people: [me, friend], status: "open", transfers: [], createdAt: new Date(), ...extra });
   await db().collection("lunchplaces").insertOne({ _id: ownPlace, ownerId: me, name: "Mine", mapUrl: "", createdAt: new Date() });
+  await db().collection("lunchrounds").insertOne({ _id: ownRound, makerId: me, people: [me, friend], shops: ROUND_SHOPS, strikes: [], results: [], expiresAt: new Date(Date.now() + 3_600_000), createdAt: new Date(), __v: 0 });
   await db().collection("trips").insertMany([
     trip(emptyTrip),
     trip(billTrip),
@@ -253,7 +262,7 @@ async function wholeDatabase() {
 // call gets through the guard (so a 403 from some later check cannot hide a
 // missing guard), and whether it does write with a User session.
 // ---------------------------------------------------------------------------
-type Scenario = { place?: mongoose.Types.ObjectId; bill?: mongoose.Types.ObjectId; trip?: mongoose.Types.ObjectId; transfer?: mongoose.Types.ObjectId; writes: boolean; build: () => { url?: string; body?: unknown; form?: FormData } };
+type Scenario = { round?: mongoose.Types.ObjectId; place?: mongoose.Types.ObjectId; bill?: mongoose.Types.ObjectId; trip?: mongoose.Types.ObjectId; transfer?: mongoose.Types.ObjectId; writes: boolean; build: () => { url?: string; body?: unknown; form?: FormData } };
 const participantsWithShares = [
   { kind: "user", userId: String(me), name: "Owner", amount: 72 },
   { kind: "user", userId: String(friend), name: "Friend", amount: 48 },
@@ -368,8 +377,23 @@ const SCENARIOS: Record<string, Partial<Record<Method, Scenario>>> = {
     POST: { trip: summedTrip, transfer: fromMe, writes: false, build: () => ({ form: imageForm() }) },
   },
   lunch: { GET: { writes: false, build: () => ({}) } },
+  "lunch/turn": { GET: { writes: false, build: () => ({}) } },
   "lunch/places": { POST: { writes: true, build: () => ({ body: { name: "Noodles" } }) } },
   "lunch/places/[placeId]": { DELETE: { place: ownPlace, writes: true, build: () => ({}) } },
+  "lunch/rounds": {
+    GET: { writes: false, build: () => ({}) },
+    POST: { writes: true, build: () => ({ body: { people: [String(friend)], shops: ROUND_SHOPS } }) },
+  },
+  "lunch/rounds/[roundId]": {
+    GET: { round: ownRound, writes: false, build: () => ({}) },
+    DELETE: { round: ownRound, writes: true, build: () => ({}) },
+  },
+  "lunch/rounds/[roundId]/strike": {
+    POST: { round: ownRound, writes: true, build: () => ({ body: { key: "osm:node/1" } }) },
+    // Nothing struck yet: there is nothing to take back.
+    DELETE: { round: ownRound, writes: false, build: () => ({}) },
+  },
+  "lunch/rounds/[roundId]/spin": { POST: { round: ownRound, writes: true, build: () => ({}) } },
   users: { GET: { writes: false, build: () => ({ url: "http://localhost/api/users?q=Fri" }) } },
 };
 
@@ -400,7 +424,7 @@ async function userCalls() {
 async function call(c: { handler: Handler; scenario: Scenario; method: Method }, session: unknown) {
   getServerSession.mockResolvedValueOnce(session);
   const res = await c.handler(requestFor(c.method, c.scenario), {
-    params: Promise.resolve({ billId: String(c.scenario.bill ?? activeBill), tripId: String(c.scenario.trip), placeId: String(c.scenario.place), transferId: String(c.scenario.transfer) }),
+    params: Promise.resolve({ billId: String(c.scenario.bill ?? activeBill), tripId: String(c.scenario.trip), placeId: String(c.scenario.place), roundId: String(c.scenario.round), transferId: String(c.scenario.transfer) }),
   });
   const text = await res.text();
   let body: { error?: string; message?: string } = {};

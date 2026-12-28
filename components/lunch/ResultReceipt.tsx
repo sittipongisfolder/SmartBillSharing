@@ -3,8 +3,11 @@ import { formatThaiDate } from '@/lib/dates';
 import { distanceText, walkText, type Shop, type ShopStats } from '@/lib/lunch/pick';
 import { formatAmount } from '@/lib/money';
 
+/** Whose turn it is to pay, as the page shows it: names, and how often each has paid. */
+export type TurnLine = { names: string[]; paid: Array<{ name: string; times: number }> };
+
 /** The shop the spin gave, printed as the bill it will be: its items are still blank. */
-export default function ResultReceipt({ shop, stats, turn, people }: { shop: Shop; stats?: ShopStats; turn: number; people: string[] }) {
+export default function ResultReceipt({ shop, stats, turn, people, payer }: { shop: Shop; stats?: ShopStats; turn: number; people: string[]; payer?: TurnLine | null }) {
   const about = [shop.own ? 'ร้านของเรา' : shop.kind, shop.distanceM === undefined ? '' : [distanceText(shop.distanceM), walkText(shop.distanceM)].filter(Boolean).join(' ')].filter(Boolean);
   return (
     <div>
@@ -44,6 +47,14 @@ export default function ResultReceipt({ shop, stats, turn, people }: { shop: Sho
             <p className="text-[0.9375rem] wrap-anywhere">
               ไปกับ <span className="font-semibold">{people.join(', ')}</span>
             </p>
+            {payer ? (
+              <div className="mt-3 rounded-[0.625rem] bg-table px-3 py-2.5">
+                <p className="font-display text-[1.0625rem] font-bold text-ink wrap-anywhere">ตานี้ {payer.names.join(' หรือ ')} จ่าย</p>
+                <p className="text-sm text-ink-soft wrap-anywhere">
+                  จากบิลเก่าของกลุ่มนี้: {payer.paid.map((p) => `${p.name} จ่าย ${p.times} ครั้ง`).join(', ')}
+                </p>
+              </div>
+            ) : null}
           </div>
         </Receipt>
       </div>

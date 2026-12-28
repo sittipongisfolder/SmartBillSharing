@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { distanceM, distanceText, overpassQuery, pickOne, poolOf, shopsFromOverpass, statsText, walkText, type Shop } from "@/lib/lunch/pick";
+import { distanceM, drawSome, distanceText, overpassQuery, pickOne, poolOf, shopsFromOverpass, statsText, walkText, type Shop } from "@/lib/lunch/pick";
 import { cleanPlace, googleMapsUrl, mapLinkOf } from "@/lib/lunch/place";
 
 const ARI = { lat: 13.7797, lon: 100.5446 };
@@ -132,5 +132,17 @@ describe("the shop of a bill", () => {
     expect(mapLinkOf({ name: "A", mapUrl: "https://maps.app.goo.gl/abc", lat: 1, lon: 2 })).toBe("https://maps.app.goo.gl/abc");
     expect(mapLinkOf({ name: "A", lat: 13.7, lon: 100.5 })).toBe("https://www.google.com/maps/search/?api=1&query=13.7%2C100.5");
     expect(mapLinkOf({ name: "ครัว ป้า" })).toBe(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent("ครัว ป้า")}`);
+  });
+});
+
+describe("the short list of a shared round", () => {
+  it("draws each shop once, at most as many as asked, and leaves the pool as it was", () => {
+    const pool = [1, 2, 3, 4, 5];
+    const rolls = [0.99, 0, 0.5, 0.5, 0];
+    expect(drawSome(pool, 3, () => rolls.shift()!)).toEqual([5, 1, 3]);
+    expect(pool).toEqual([1, 2, 3, 4, 5]);
+    expect(drawSome(pool, 8).sort()).toEqual(pool);
+    expect(drawSome([], 8)).toEqual([]);
+    expect(drawSome(pool, 0)).toEqual([]);
   });
 });
