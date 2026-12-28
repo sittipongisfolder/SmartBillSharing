@@ -139,15 +139,19 @@ const storeWithLines = (ann: Partial<t.Row> = {}, bob: Partial<t.Row> = {}, over
 describe("the daily unpaid summary", () => {
   const threeDays = () => new Date(Date.now() - 3 * 86_400_000 - 60_000);
   const subscribe = () => t.db().collection("notificationsettings").insertOne({ userId: t.ann, dailySummaryEnabled: true });
-  const text = (due: string) => `สรุปยอดค้างรายวัน\nคุณค้างจ่าย 1 บิล\nยอดรวม ${due} บาท\nค้างสูงสุด 3 วัน`;
+  // The heading is the week's since #166; the figures are as before #94.
+  const text = (due: string) => `สรุปยอดค้างประจำสัปดาห์\nคุณค้างจ่าย 1 บิล\nยอดรวม ${due} บาท\nค้างสูงสุด 3 วัน`;
 
   it.each<[string, () => Promise<unknown>, string]>([
     ["without lines", () => t.storeBill([t.row.olive(), t.row.ann()], { createdAt: threeDays() }), "100.00"],
     ["with lines, part of the Share paid", () => storeWithLines({ paidAmount: 100 }, {}, { createdAt: threeDays() }), "231.12"],
-  ])("is the text from before #94: %s", async (_name, store, due) => {
+  ])("has the figures from before #94: %s", async (_name, store, due) => {
+    // A Monday afternoon in Bangkok: the one day the summary goes to LINE.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-28T09:00:00Z") });
     await store();
     await subscribe();
     await summary();
+    vi.useRealTimers();
     expect(sent).toEqual([["Ann", text(due)]]);
   });
 });
